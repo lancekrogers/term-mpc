@@ -1,0 +1,16 @@
+{
+  "name": "term-mpc",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Terminal MPC-style sample device TUI",
+  "scripts": {
+    "start": "node --experimental-strip-types src/app.ts",
+    "build": "scriptc src/app.ts -o term-mpc"
+  },
+  "dependencies": {
+    "tui": "^0.2.0"
+  },
+  "devDependencies": {
+    "scriptc": "^0.5.0"
+  }
+}
