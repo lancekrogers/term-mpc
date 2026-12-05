@@ -64,3 +64,13 @@ node --experimental-strip-types src/latency.ts   # trigger overhead probe
 TERM_MPC_SMOKE=1 node --experimental-strip-types src/app.ts  # TUI smoke
 node --experimental-strip-types src/app.ts       # interactive (wsad/space)
 ```
+
+## Follow-up (implemented)
+
+The full app now supersedes the spike's placeholder UI: real WAV peak envelopes
+(`src/wav.ts`), an ffmpeg-rendered TRIM/FILTER path plus instant `afplay -r`
+TUNE (`src/audio.ts`), a real 16-step per-pad sequencer, bank switching, undo/redo,
+and a hardware-style pad grid with hit animation and mouse. The original
+constant-tone placeholder samples were replaced with synthesized drum one-shots
+(kick/snare/hihat/clap) so both the waveform display and playback read as an
+instrument.
