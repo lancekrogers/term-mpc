@@ -16,6 +16,8 @@ export interface KnobValues {
   tune: number;
   /** 1 = fully open (bypass); lower = lower low-pass cutoff. */
   filter: number;
+  /** Per-pad velocity, 0..1, multiplied into the playback volume. 1 by default. */
+  velocity?: number;
 }
 
 const CACHE_DIR = join(tmpdir(), "term-mpc-cache");
@@ -84,7 +86,8 @@ export function triggerSample(sample: Sample, knobs: KnobValues, onReady: () => 
   const args: string[] = [];
   const rate = rateOf(knobs.tune);
   if (Math.abs(rate - 1) > 0.001) args.push("-r", rate.toFixed(4));
-  if (sample.gain > 1.01) args.push("-v", sample.gain.toFixed(2));
+  const volume = sample.gain * (knobs.velocity ?? 1);
+  if (Math.abs(volume - 1) > 0.01) args.push("-v", Math.max(0, volume).toFixed(3));
   args.push(src);
   spawn("afplay", args, { stdio: "ignore" }).on("error", () => {
     /* ignore */

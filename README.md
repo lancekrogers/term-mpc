@@ -32,6 +32,7 @@ the hardware, with the display **above** the pads.
 | Arrow keys | Move the pad selection |
 | `space` | Play / stop the loop |
 | `ctrl+r` | Record (overdub) — arms and starts playback; pad hits are written to the current step |
+| `ctrl+e` | Sample the audio input into the selected pad (macOS mic / line-in) |
 | `m` | Metronome on / off (click on each beat) |
 | `l` | Loop length: 4 / 8 / 16 / 32 steps |
 | `g` | Swing: 0 / 20 / 40 / 60 % |
@@ -39,10 +40,14 @@ the hardware, with the display **above** the pads.
 | `,` `.` | Move the step cursor |
 | `backspace` | Clear the selected pad's steps |
 | `delete` | Clear the bank's steps |
+| `b` | Mute the selected pad in the pattern (manual hits still sound) |
+| `-` `=` | Pad velocity down / up |
+| `n` | Cycle the selected pad's sample |
+| `p` | Append the current bank to the song chain |
+| `ctrl+p` | Song mode on / off (play the chain, one bank per loop) |
 | `tab` / `shift+tab` | Select the Q-Link knob (K1–K3) |
 | `[` `]` | Adjust the selected knob |
 | `shift+A` `shift+B` `shift+C` | Switch bank |
-| `n` | Cycle the selected pad's sample |
 | `t` | Tap tempo |
 | `ctrl+z` / `ctrl+y` | Undo / redo |
 | `ctrl+s` / `ctrl+o` | Save / load `state.json` |
@@ -57,8 +62,33 @@ the hardware, with the display **above** the pads.
    the current step.
 3. Arrows pick a pad; `shift+A/B/C` switch banks; `n` swaps a pad's sample.
 4. `m` for a metronome while you play; `l` for loop length, `g` for swing.
-5. `ctrl+s` saves — and quitting saves automatically to `state.json`, reloaded
+5. `b` mutes a pad's part; `-`/`=` set its velocity (shown as a bar on the pad's bottom edge).
+6. `ctrl+s` saves — and quitting saves automatically to `state.json`, reloaded
    on the next launch.
+
+### Song mode
+
+Banks A/B/C each carry their own pad assignments and patterns. Build an
+arrangement with the song chain:
+
+- `p` appends the current bank to the chain (e.g. `A A B A`).
+- `ctrl+p` toggles song mode; while it plays, the transport advances to the
+  next bank in the chain at the end of every loop.
+
+The chain shows in the display (`SONG 1/4  A B C A`) and persists in `state.json`.
+
+### Sampling
+
+`ctrl+e` records from the system audio input into the selected pad. It uses
+`ffmpeg`'s avfoundation backend and saves a mono 44.1 kHz WAV under
+`recordings/`. Recordings become normal samples — they show in the waveform,
+can be tuned/filtered with the knobs, and persist across launches.
+
+- The default input is device `:0` (system default). Override with
+  `TERM_MPC_INPUT`, e.g. `TERM_MPC_INPUT=':1' npm start`.
+- macOS will ask for microphone permission the first time; ffmpeg's error is
+  shown in the status line if the device can't be opened.
+- Recording runs until you press `ctrl+e` again (30 s safety cap).
 
 The knobs are real:
 
@@ -96,7 +126,10 @@ node --experimental-strip-types src/latency.ts   # trigger overhead probe
 | `src/app.ts` | The TUI: state, input, layout, drawing |
 | `src/wav.ts` | WAV parsing + peak envelope for the waveform |
 | `src/audio.ts` | afplay/ffmpeg playback engine |
+| `src/sampler.ts` | Audio-input sampling via ffmpeg/avfoundation |
 | `samples/` | Synthesized drum one-shots (kick, snare, hihat, clap, tick) |
+| `recordings/` | Samples captured with `ctrl+e` (gitignored) |
+| `state.json` | Saved project: pads, patterns, mute/velocity, chain (gitignored) |
 
 ## Reference Documents
 

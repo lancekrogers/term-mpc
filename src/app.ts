@@ -4,14 +4,16 @@
 // real waveform, Q-Link knobs, per-pad step pattern) and the 4x4 pad grid along
 // the bottom, with a header/transport and a status line.
 //
-// Music workflow: a 16-step (4/8/16/32) pattern per pad per bank, looping
-// transport with swing and a metronome, live overdub recording, undo/redo, and
-// save/load to state.json.
+// Music workflow: a step pattern per pad per bank, a looping transport with
+// swing and a metronome, live overdub recording, per-pad mute and velocity,
+// a bank chain (song mode), sampling from the audio input into a pad,
+// undo/redo, and save/load to state.json.
 //
-// Audio: afplay one-shots (polyphonic). TUNE is instant (playback rate);
-// TRIM and FILTER are rendered by ffmpeg into a cache. See src/audio.ts.
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+// Audio: afplay one-shots (polyphonic). TUNE is instant (playback rate); TRIM
+// and FILTER are rendered by ffmpeg into a cache. Sampling records through
+// ffmpeg's avfoundation backend. See src/audio.ts and src/sampler.ts.
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { isAbsolute, join, relative } from "node:path";
 import {
   center,
   createSpring,
@@ -30,10 +32,13 @@ import {
   type StyleInput,
 } from "tui";
 import { playFile, triggerSample } from "./audio.ts";
+import { startRecording, type Recording } from "./sampler.ts";
 import { loadWav, type Sample } from "./wav.ts";
 
 const SAMPLE_DIR = join(import.meta.dirname, "..", "samples");
-const STATE_PATH = join(import.meta.dirname, "..", "state.json");
+const PROJECT_ROOT = join(import.meta.dirname, "..");
+const RECORD_DIR = join(PROJECT_ROOT, "recordings");
+const STATE_PATH = join(PROJECT_ROOT, "state.json");
 const SAMPLE_FILES = ["kick.wav", "snare.wav", "hihat.wav", "clap.wav"];
 const SMOKE = process.env.TERM_MPC_SMOKE === "1";
 
@@ -57,6 +62,7 @@ const SAMPLE_COLORS: Record<string, string> = {
   "clap.wav": "#c77dff",
   "tick.wav": "#9fe870",
 };
+const PALETTE = ["#ff6b6b", "#ffd166", "#4dd0e1", "#c77dff", "#9fe870", "#ff9f6b", "#6ba7ff", "#ff6bd6"];
 
 const C = {
   bg: "#0e0f12",
@@ -79,6 +85,8 @@ const metroSample = loadWav(join(SAMPLE_DIR, "tick.wav"));
 interface Snapshot {
   pads: number[][];
   seq: boolean[][][];
+  mute: boolean[][];
+  vel: number[][];
 }
 
 interface HitRect extends Rect {
@@ -95,6 +103,10 @@ interface State {
   pads: number[][];
   /** [bank][pad][step] = on/off (length MAX_STEPS; only patternLen loops). */
   seq: boolean[][][];
+  /** [bank][pad] = mute the pad in the pattern. */
+  mute: boolean[][];
+  /** [bank][pad] = velocity 0..1. */
+  vel: number[][];
   /** [trim, tune, filter], each 0..1. */
   knobs: number[];
   knob: number;
@@ -105,6 +117,9 @@ interface State {
   metronome: boolean;
   swing: number;
   patternLen: number;
+  songMode: boolean;
+  chain: number[];
+  chainPos: number;
   playStart: number;
   nextStepAt: number;
   step: number;
@@ -114,6 +129,8 @@ interface State {
   flash: Spring[];
   padHits: HitRect[];
   help: boolean;
+  sampling: Recording | null;
+  samplingStart: number;
 }
 
 function makeState(): State {
@@ -124,12 +141,16 @@ function makeState(): State {
   const seq = Array.from({ length: BANKS }, () =>
     Array.from({ length: PADS }, () => new Array<boolean>(MAX_STEPS).fill(false)),
   );
+  const mute = Array.from({ length: BANKS }, () => new Array<boolean>(PADS).fill(false));
+  const vel = Array.from({ length: BANKS }, () => new Array<number>(PADS).fill(1));
   return {
     bank: 0,
     cursor: 0,
     stepCursor: 0,
     pads,
     seq,
+    mute,
+    vel,
     knobs: [0, 0.5, 1], // no trim, unity tune, filter open
     knob: 0,
     bpm: DEFAULT_BPM,
@@ -139,15 +160,20 @@ function makeState(): State {
     metronome: false,
     swing: 0,
     patternLen: DEFAULT_PATTERN,
+    songMode: false,
+    chain: [0, 1, 2],
+    chainPos: 0,
     playStart: -1,
     nextStepAt: 0,
     step: -1,
-    status: "space: play   ctrl+r: record   ?: help",
+    status: "space: play   ctrl+r: record   ctrl+e: sample   ?: help",
     undo: [],
     redo: [],
     flash: Array.from({ length: PADS }, () => createSpring(0, { stiffness: 320, damping: 26 })),
     padHits: [],
     help: false,
+    sampling: null,
+    samplingStart: 0,
   };
 }
 
@@ -159,7 +185,11 @@ function sampleOf(state: State, pad: number): Sample | undefined {
 }
 
 function colorOf(sample: Sample | undefined): string {
-  return (sample && SAMPLE_COLORS[sample.name]) || C.muted;
+  if (!sample) return C.muted;
+  if (SAMPLE_COLORS[sample.name]) return SAMPLE_COLORS[sample.name];
+  let h = 0;
+  for (let i = 0; i < sample.name.length; i++) h = (h * 31 + sample.name.charCodeAt(i)) >>> 0;
+  return PALETTE[h % PALETTE.length];
 }
 
 function clamp01(v: unknown): number {
@@ -174,12 +204,16 @@ function snapshot(state: State): Snapshot {
   return {
     pads: state.pads.map((row) => [...row]),
     seq: state.seq.map((bank) => bank.map((pad) => [...pad])),
+    mute: state.mute.map((bank) => [...bank]),
+    vel: state.vel.map((bank) => [...bank]),
   };
 }
 
 function restore(state: State, snap: Snapshot): void {
   state.pads = snap.pads.map((row) => [...row]);
   state.seq = snap.seq.map((bank) => bank.map((pad) => [...pad]));
+  state.mute = snap.mute.map((bank) => [...bank]);
+  state.vel = snap.vel.map((bank) => [...bank]);
 }
 
 function pushUndo(state: State): void {
@@ -226,7 +260,11 @@ function fire(state: State, pad: number, select: boolean, silent = false): void 
   spring.set(1);
   spring.to(0);
   if (!SMOKE) {
-    triggerSample(sample, { trim: state.knobs[0], tune: state.knobs[1], filter: state.knobs[2] }, onAudioReady);
+    triggerSample(
+      sample,
+      { trim: state.knobs[0], tune: state.knobs[1], filter: state.knobs[2], velocity: state.vel[state.bank][pad] },
+      onAudioReady,
+    );
   }
   if (silent) return;
   state.status = `▸ pad ${pad + 1}  ${sample.name}`;
@@ -243,7 +281,9 @@ function playClick(accent: boolean): void {
 
 function fireStep(state: State, step: number): void {
   for (let pad = 0; pad < PADS; pad++) {
-    if (state.seq[state.bank][pad][step]) fire(state, pad, false, true);
+    if (state.seq[state.bank][pad][step] && !state.mute[state.bank][pad]) {
+      fire(state, pad, false, true);
+    }
   }
   if (state.metronome && step % 4 === 0) playClick(step === 0);
 }
@@ -259,7 +299,13 @@ function advanceTransport(state: State, frame: Frame): void {
   const stepMs = 60000 / state.bpm / 4;
   let guard = 0;
   while (frame.time >= state.nextStepAt && guard++ < 8) {
-    const next = (state.step + 1) % state.patternLen;
+    const prev = state.step;
+    const next = (prev + 1) % state.patternLen;
+    // Song mode: at the end of a loop, move to the next bank in the chain.
+    if (next === 0 && prev === state.patternLen - 1 && state.songMode && state.chain.length > 1) {
+      state.chainPos = (state.chainPos + 1) % state.chain.length;
+      state.bank = state.chain[state.chainPos];
+    }
     state.step = next;
     fireStep(state, next);
     // Swing: even steps on the grid, odd steps pushed later.
@@ -303,6 +349,58 @@ function toggleRecord(state: State): void {
 }
 
 // ---------------------------------------------------------------------------
+// Sampling
+// ---------------------------------------------------------------------------
+
+function startSample(state: State): void {
+  if (state.sampling) {
+    finishSample(state);
+    return;
+  }
+  if (SMOKE) {
+    state.status = "sampling disabled in smoke mode";
+    return;
+  }
+  try {
+    mkdirSync(RECORD_DIR, { recursive: true });
+  } catch {
+    /* ignore */
+  }
+  pushUndo(state);
+  const path = join(RECORD_DIR, `rec-${Date.now()}.wav`);
+  state.sampling = startRecording(path);
+  state.samplingStart = Date.now();
+  state.status = "● sampling input — ctrl+e to stop";
+  const rec = state.sampling;
+  // Safety net if ffmpeg hits its own max duration.
+  setTimeout(() => {
+    if (state.sampling === rec) finishSample(state);
+  }, 31000);
+}
+
+function finishSample(state: State): void {
+  const rec = state.sampling;
+  if (!rec) return;
+  state.sampling = null;
+  state.status = "reading sample…";
+  rec.stop().then((res) => {
+    if (res.ok) {
+      const s = loadWav(rec.path);
+      if (s) {
+        samples.push(s);
+        state.pads[state.bank][state.cursor] = samples.length - 1;
+        state.status = `sampled → pad ${state.cursor + 1}  (${s.duration.toFixed(2)}s)`;
+      } else {
+        state.status = "sample read failed";
+      }
+    } else {
+      state.status = `sample failed: ${res.error ?? "unknown"}  (TERM_MPC_INPUT)`;
+    }
+    appRef?.redraw();
+  });
+}
+
+// ---------------------------------------------------------------------------
 // Editing
 // ---------------------------------------------------------------------------
 
@@ -329,6 +427,36 @@ function clearBank(state: State): void {
   pushUndo(state);
   for (let pad = 0; pad < PADS; pad++) state.seq[state.bank][pad].fill(false);
   state.status = `cleared bank ${BANK_NAMES[state.bank]}`;
+}
+
+function toggleMute(state: State): void {
+  const pad = state.cursor;
+  state.mute[state.bank][pad] = !state.mute[state.bank][pad];
+  state.status = `pad ${pad + 1} ${state.mute[state.bank][pad] ? "muted in pattern" : "unmuted"}`;
+}
+
+function adjustVelocity(state: State, delta: number): void {
+  const pad = state.cursor;
+  const next = Math.min(1, Math.max(0.1, Math.round((state.vel[state.bank][pad] + delta) * 10) / 10));
+  state.vel[state.bank][pad] = next;
+  state.status = `pad ${pad + 1} velocity ${Math.round(next * 100)}%`;
+}
+
+function appendChain(state: State): void {
+  if (state.chain.length >= 16) state.chain.shift();
+  state.chain.push(state.bank);
+  state.chainPos = Math.min(state.chainPos, state.chain.length - 1);
+  state.status = `song: ${state.chain.map((b) => BANK_NAMES[b]).join(" ")}`;
+}
+
+function toggleSong(state: State): void {
+  state.songMode = !state.songMode;
+  if (state.songMode) {
+    if (state.chain.length === 0) state.chain = [state.bank];
+    state.chainPos = 0;
+    state.bank = state.chain[0];
+  }
+  state.status = `song mode ${state.songMode ? "on" : "off"}`;
 }
 
 function cyclePadSample(state: State): void {
@@ -409,6 +537,37 @@ function sanitizeSeq(raw: unknown): boolean[][][] | null {
   return out;
 }
 
+function sanitizeBools(raw: unknown): boolean[][] | null {
+  if (!Array.isArray(raw) || raw.length !== BANKS) return null;
+  const out: boolean[][] = [];
+  for (const row of raw) {
+    if (!Array.isArray(row) || row.length !== PADS) return null;
+    out.push(row.map(Boolean));
+  }
+  return out;
+}
+
+function sanitizeVel(raw: unknown): number[][] | null {
+  if (!Array.isArray(raw) || raw.length !== BANKS) return null;
+  const out: number[][] = [];
+  for (const row of raw) {
+    if (!Array.isArray(row) || row.length !== PADS) return null;
+    out.push(row.map((v) => Math.min(1, Math.max(0.1, clamp01(v) || 1))));
+  }
+  return out;
+}
+
+function rebuildLibrary(raw: unknown): void {
+  if (!Array.isArray(raw)) return;
+  const loaded: Sample[] = [];
+  for (const p of raw) {
+    if (typeof p !== "string") continue;
+    const full = isAbsolute(p) ? p : join(PROJECT_ROOT, p);
+    loaded.push(loadWav(full) ?? samples[0] ?? metroSample ?? ({ name: "missing", path: "", sampleRate: 44100, channels: 1, bits: 16, duration: 0, peaks: new Float32Array(1), gain: 1 } as Sample));
+  }
+  if (loaded.length) samples.splice(0, samples.length, ...loaded);
+}
+
 function saveState(state: State): void {
   if (SMOKE) return;
   try {
@@ -421,9 +580,14 @@ function saveState(state: State): void {
         patternLen: state.patternLen,
         swing: state.swing,
         metronome: state.metronome,
+        songMode: state.songMode,
+        chain: state.chain,
         knobs: state.knobs,
         pads: state.pads,
         seq: state.seq,
+        mute: state.mute,
+        vel: state.vel,
+        library: samples.map((s) => (s.path ? relative(PROJECT_ROOT, s.path) : s.name)),
       }),
     );
   } catch {
@@ -435,6 +599,7 @@ function loadState(state: State): boolean {
   if (!existsSync(STATE_PATH)) return false;
   try {
     const raw = JSON.parse(readFileSync(STATE_PATH, "utf8")) as Record<string, unknown>;
+    rebuildLibrary(raw.library);
     if (typeof raw.bank === "number") state.bank = Math.min(BANKS - 1, Math.max(0, raw.bank | 0));
     if (typeof raw.bpm === "number") state.bpm = Math.min(240, Math.max(40, Math.round(raw.bpm)));
     if (typeof raw.patternLen === "number" && PATTERN_LENGTHS.includes(raw.patternLen)) {
@@ -442,11 +607,20 @@ function loadState(state: State): boolean {
     }
     if (typeof raw.swing === "number" && SWINGS.includes(raw.swing)) state.swing = raw.swing;
     if (typeof raw.metronome === "boolean") state.metronome = raw.metronome;
+    if (typeof raw.songMode === "boolean") state.songMode = raw.songMode;
+    if (Array.isArray(raw.chain)) {
+      const chain = raw.chain.filter((b): b is number => typeof b === "number" && b >= 0 && b < BANKS);
+      if (chain.length) state.chain = chain;
+    }
     if (Array.isArray(raw.knobs) && raw.knobs.length === KNOB_COUNT) state.knobs = raw.knobs.map(clamp01);
     const pads = sanitizePads(raw.pads);
     if (pads) state.pads = pads;
     const seq = sanitizeSeq(raw.seq);
     if (seq) state.seq = seq;
+    const mute = sanitizeBools(raw.mute);
+    if (mute) state.mute = mute;
+    const vel = sanitizeVel(raw.vel);
+    if (vel) state.vel = vel;
     return true;
   } catch {
     return false;
@@ -477,6 +651,10 @@ function handleKey(state: State, key: Key): boolean {
   }
 
   if (key.name === "escape" || matchesShortcut(key, "ctrl+c")) {
+    if (state.sampling) {
+      state.sampling.cancel();
+      state.sampling = null;
+    }
     saveState(state);
     appRef?.exit(0);
     return true;
@@ -485,6 +663,8 @@ function handleKey(state: State, key: Key): boolean {
   if (key.name === "mouse") return handleMouse(state, key);
 
   if (matchesShortcut(key, "ctrl+r")) return (toggleRecord(state), true);
+  if (matchesShortcut(key, "ctrl+e")) return (startSample(state), true);
+  if (matchesShortcut(key, "ctrl+p")) return (toggleSong(state), true);
   if (matchesShortcut(key, "ctrl+s")) return (saveState(state), (state.status = "saved state.json"), true);
   if (matchesShortcut(key, "ctrl+o")) return (loadState(state), (state.status = "loaded state.json"), true);
   if (matchesShortcut(key, "ctrl+z")) return (doUndo(state), true);
@@ -528,9 +708,14 @@ function handleKey(state: State, key: Key): boolean {
     if (ch === ".") return (moveStep(state, 1), true);
     if (ch === "[") return (adjustKnob(state, -0.05), true);
     if (ch === "]") return (adjustKnob(state, 0.05), true);
+    if (ch === "-" || ch === "_") return (adjustVelocity(state, -0.1), true);
+    if (ch === "=" || ch === "+") return (adjustVelocity(state, 0.1), true);
     if (ch === "t") return (tapTempo(state), true);
     if (ch === "n") return (cyclePadSample(state), true);
-    if (ch === "m") return (state.metronome = !state.metronome, (state.status = `metronome ${state.metronome ? "on" : "off"}`), true);
+    if (ch === "b") return (toggleMute(state), true);
+    if (ch === "p") return (appendChain(state), true);
+    if (ch === "m")
+      return (state.metronome = !state.metronome, (state.status = `metronome ${state.metronome ? "on" : "off"}`), true);
     if (ch === "l") return (cyclePatternLen(state), true);
     if (ch === "g") return (cycleSwing(state), true);
     if (ch === "?") return (state.help = true, true);
@@ -593,8 +778,10 @@ function drawHeader(state: State, frame: Frame, rect: Rect): void {
   text(frame, tx, 0, transport, { fg: state.playing ? C.play : C.muted, bold: true });
 
   const indicators: [string, string][] = [];
+  if (state.sampling) indicators.push(["● SMP", C.rec]);
   if (state.recording) indicators.push(["● REC", C.rec]);
   if (state.metronome) indicators.push(["MET", C.muted]);
+  if (state.songMode) indicators.push(["SONG", C.play]);
   indicators.push([`LOOP ${state.patternLen}`, C.muted]);
   if (state.swing > 0) indicators.push([`SW ${Math.round(state.swing * 100)}`, C.muted]);
   let ix = tx - 2;
@@ -617,16 +804,15 @@ function drawScreen(state: State, frame: Frame, rect: Rect): void {
   const info: Rect = { x: inside.x + 1, y: inside.y, columns: inside.columns - 2, rows: 1 };
   if (sample) {
     const ch = sample.channels === 1 ? "mono" : "stereo";
-    text(
-      frame,
-      info.x,
-      info.y,
-      `${sample.name.toUpperCase()}   pad ${state.cursor + 1}   ${(sample.sampleRate / 1000).toFixed(
-        1,
-      )}kHz ${ch}   ${sample.duration.toFixed(2)}s`,
-      { fg: C.text, bold: true },
-      info,
-    );
+    let line = `${sample.name.toUpperCase()}   pad ${state.cursor + 1}   ${(sample.sampleRate / 1000).toFixed(
+      1,
+    )}kHz ${ch}   ${sample.duration.toFixed(2)}s`;
+    if (state.songMode && state.chain.length) {
+      line += `   SONG ${state.chainPos + 1}/${state.chain.length}  ${state.chain
+        .map((b) => BANK_NAMES[b])
+        .join(" ")}`;
+    }
+    text(frame, info.x, info.y, line, { fg: C.text, bold: true }, info);
   }
 
   const rest: Rect = { x: inside.x + 1, y: inside.y + 1, columns: inside.columns - 2, rows: inside.rows - 1 };
@@ -782,8 +968,9 @@ function drawPads(state: State, frame: Frame, rect: Rect): void {
       const sample = sampleOf(state, pad);
       const color = colorOf(sample);
       const selected = pad === state.cursor;
+      const muted = state.mute[state.bank][pad];
       const v = Math.min(1, Math.max(0, state.flash[pad].update(frame)));
-      const live = state.playing && state.seq[state.bank][pad][Math.max(0, state.step)];
+      const live = state.playing && !muted && state.seq[state.bank][pad][Math.max(0, state.step)];
 
       const inner = drawBox(frame.cells, box, {
         border: selected ? "heavy" : "rounded",
@@ -792,15 +979,25 @@ function drawPads(state: State, frame: Frame, rect: Rect): void {
 
       paint(frame, inner, { bg: v > 0.02 ? color : C.panel });
       const hot = v > 0.5;
-      const nameFg = hot ? "#000000" : selected ? C.selected : color;
+      const nameFg = hot ? "#000000" : muted ? C.faint : selected ? C.selected : color;
       text(frame, inner.x + 1, inner.y, String(pad + 1).padStart(2, " "), { fg: nameFg, bold: true });
       text(frame, inner.x + 4, inner.y, (sample?.name.replace(".wav", "") ?? "—").toUpperCase(), {
         fg: nameFg,
         bold: selected || hot,
       });
-      const used = state.seq[state.bank][pad].slice(0, state.patternLen).some(Boolean);
-      if (used && inner.columns > 6) {
-        text(frame, inner.x + inner.columns - 2, inner.y, "▪", { fg: nameFg });
+
+      if (inner.columns > 6) {
+        const used = state.seq[state.bank][pad].slice(0, state.patternLen).some(Boolean);
+        const markColor = muted ? C.rec : used ? color : C.faint;
+        text(frame, inner.x + inner.columns - 2, inner.y, muted ? "M" : used ? "▪" : " ", { fg: markColor, bold: muted });
+      }
+
+      // Velocity as a heavy segment along the bottom border (only when reduced).
+      const velocity = state.vel[state.bank][pad];
+      if (velocity < 0.995 && box.columns > 4) {
+        const barY = box.y + box.rows - 1;
+        const filled = Math.max(1, Math.round(velocity * (box.columns - 2)));
+        for (let i = 0; i < filled; i++) text(frame, box.x + 1 + i, barY, "━", { fg: color });
       }
 
       state.padHits.push({ ...box, pad });
@@ -810,8 +1007,10 @@ function drawPads(state: State, frame: Frame, rect: Rect): void {
 
 function drawStatus(state: State, frame: Frame, rect: Rect): void {
   paint(frame, rect, { bg: C.panel });
-  text(frame, 1, rect.y, state.status || "ready", { fg: state.recording ? C.rec : C.text }, rect);
-  const hint = "? help   space play   ctrl+r rec   m metro   l loop   g swing";
+  let status = state.status;
+  if (state.sampling) status = `● sampling ${((Date.now() - state.samplingStart) / 1000).toFixed(1)}s — ctrl+e to stop`;
+  text(frame, 1, rect.y, status || "ready", { fg: state.recording || state.sampling ? C.rec : C.text }, rect);
+  const hint = "? help   space play   ctrl+r rec   ctrl+e sample   m metro   b mute   l loop   p song";
   const hx = rect.columns - hint.length - 2;
   if (hx > 44) text(frame, hx, rect.y, hint, { fg: C.faint }, rect);
 }
@@ -823,15 +1022,19 @@ function drawHelp(state: State, frame: Frame): void {
     ["arrows", "select pad"],
     ["space", "play / stop"],
     ["ctrl+r", "record (overdub) while playing"],
+    ["ctrl+e", "sample the audio input into the pad"],
+    ["b", "mute pad in the pattern"],
+    ["-  =", "pad velocity down / up"],
     ["m", "metronome on / off"],
     ["l", "loop length: 4 / 8 / 16 / 32"],
     ["g", "swing: 0 / 20 / 40 / 60 %"],
+    ["p", "append bank to the song chain"],
+    ["ctrl+p", "song mode on / off"],
     ["enter", "toggle the current step"],
     [",  .", "move the step cursor"],
     ["backspace", "clear selected pad's steps"],
     ["delete", "clear the bank's steps"],
-    ["tab", "select knob K1-K3"],
-    ["[  ]", "adjust the selected knob"],
+    ["tab  [  ]", "select / adjust the Q-Link knobs"],
     ["shift + A/B/C", "switch bank"],
     ["n", "cycle the pad's sample"],
     ["t", "tap tempo"],
@@ -841,7 +1044,7 @@ function drawHelp(state: State, frame: Frame): void {
   ];
   const keyW = Math.max(...items.map((i) => i[0].length));
   const descW = Math.max(...items.map((i) => i[1].length));
-  const width = Math.min(keyW + descW + 4, frame.rect.columns - 4, 76);
+  const width = Math.min(keyW + descW + 4, frame.rect.columns - 4, 80);
   const maxRows = Math.max(4, frame.rect.rows - 4);
   const shown = items.slice(0, maxRows - 2);
   const height = shown.length + 3;
@@ -898,18 +1101,23 @@ function smoke(): void {
   app.press("l"); // loop length
   app.press("g"); // swing
   app.press("m"); // metronome
+  app.press("b"); // mute
+  app.press("="); // velocity up
+  app.press("-"); // velocity down
+  app.press("p"); // append to song chain
+  app.press("ctrl+p"); // song mode
   app.press("t");
   app.press("t");
   app.press("ctrl+r"); // record (starts playback)
   const recScreen = app.screen().join("\n");
-  app.press("5");
   app.press("a");
   app.advance(400); // run a few steps
   app.press("space"); // stop
-  app.press("backspace"); // clear pad
-  app.press("delete"); // clear bank
-  app.press("ctrl+z"); // undo
-  app.press("ctrl+y"); // redo
+  app.press("ctrl+e"); // sampling (disabled in smoke)
+  app.press("backspace");
+  app.press("delete");
+  app.press("ctrl+z");
+  app.press("ctrl+y");
   app.press("?");
   const help = app.screen().join("\n");
   if (process.env.TERM_MPC_DUMP_HELP) console.log(help + "\n");
