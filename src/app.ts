@@ -32,7 +32,7 @@ import {
   type StyleInput,
 } from "tui";
 import { playFile, triggerSample } from "./audio.ts";
-import { startRecording, type Recording } from "./sampler.ts";
+import { listAudioDevices, startRecording, type AudioDevice, type Recording } from "./sampler.ts";
 import { loadWav, type Sample } from "./wav.ts";
 
 const SAMPLE_DIR = join(import.meta.dirname, "..", "samples");
@@ -131,6 +131,14 @@ interface State {
   help: boolean;
   sampling: Recording | null;
   samplingStart: number;
+  /** avfoundation audio device index, or null until chosen. */
+  inputIndex: number | null;
+  inputName: string;
+  devices: AudioDevice[];
+  picking: boolean;
+  pickMode: "sample" | "choose";
+  deviceCursor: number;
+  loadingDevices: boolean;
 }
 
 function makeState(): State {
@@ -174,6 +182,13 @@ function makeState(): State {
     help: false,
     sampling: null,
     samplingStart: 0,
+    inputIndex: envInputIndex(),
+    inputName: "",
+    devices: [],
+    picking: false,
+    pickMode: "sample",
+    deviceCursor: 0,
+    loadingDevices: false,
   };
 }
 
@@ -194,6 +209,13 @@ function colorOf(sample: Sample | undefined): string {
 
 function clamp01(v: unknown): number {
   return typeof v === "number" && Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0;
+}
+
+function envInputIndex(): number | null {
+  const spec = process.env.TERM_MPC_INPUT;
+  if (!spec) return null;
+  const match = /^:?(\d+)$/.exec(spec.trim());
+  return match ? Number(match[1]) : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -352,13 +374,76 @@ function toggleRecord(state: State): void {
 // Sampling
 // ---------------------------------------------------------------------------
 
-function startSample(state: State): void {
+function openPicker(state: State, mode: "sample" | "choose"): void {
+  state.picking = true;
+  state.pickMode = mode;
+  state.deviceCursor = 0;
+  if (SMOKE) {
+    state.devices = [{ index: 0, name: "smoke device" }];
+    state.loadingDevices = false;
+    return;
+  }
+  state.devices = [];
+  state.loadingDevices = true;
+  listAudioDevices().then((devices) => {
+    state.devices = devices;
+    state.loadingDevices = false;
+    const at = devices.findIndex((d) => d.index === state.inputIndex);
+    state.deviceCursor = at >= 0 ? at : 0;
+    appRef?.redraw();
+  });
+}
+
+function chooseDevice(state: State): void {
+  const device = state.devices[state.deviceCursor];
+  if (!device) return;
+  state.inputIndex = device.index;
+  state.inputName = device.name;
+  state.picking = false;
+  if (state.pickMode === "sample") startSample(state);
+  else state.status = `input: [${device.index}] ${device.name}`;
+}
+
+function handlePickerKey(state: State, key: Key): boolean {
+  if (key.name === "escape") {
+    state.picking = false;
+    return true;
+  }
+  const count = Math.max(1, state.devices.length);
+  if (key.name === "up") {
+    state.deviceCursor = (state.deviceCursor + count - 1) % count;
+    return true;
+  }
+  if (key.name === "down") {
+    state.deviceCursor = (state.deviceCursor + 1) % count;
+    return true;
+  }
+  if (key.name === "enter") {
+    chooseDevice(state);
+    return true;
+  }
+  return true;
+}
+
+function requestSample(state: State): void {
   if (state.sampling) {
     finishSample(state);
     return;
   }
+  if (state.inputIndex === null) {
+    openPicker(state, "sample");
+    return;
+  }
+  startSample(state);
+}
+
+function startSample(state: State): void {
   if (SMOKE) {
     state.status = "sampling disabled in smoke mode";
+    return;
+  }
+  if (state.inputIndex === null) {
+    state.status = "choose an input first (ctrl+d)";
     return;
   }
   try {
@@ -368,9 +453,9 @@ function startSample(state: State): void {
   }
   pushUndo(state);
   const path = join(RECORD_DIR, `rec-${Date.now()}.wav`);
-  state.sampling = startRecording(path);
+  state.sampling = startRecording(path, state.inputIndex);
   state.samplingStart = Date.now();
-  state.status = "● sampling input — ctrl+e to stop";
+  state.status = `● sampling input ${state.inputIndex} — ctrl+e to stop`;
   const rec = state.sampling;
   // Safety net if ffmpeg hits its own max duration.
   setTimeout(() => {
@@ -381,20 +466,26 @@ function startSample(state: State): void {
 function finishSample(state: State): void {
   const rec = state.sampling;
   if (!rec) return;
+  const elapsed = (Date.now() - state.samplingStart) / 1000;
   state.sampling = null;
   state.status = "reading sample…";
   rec.stop().then((res) => {
-    if (res.ok) {
-      const s = loadWav(rec.path);
-      if (s) {
-        samples.push(s);
-        state.pads[state.bank][state.cursor] = samples.length - 1;
-        state.status = `sampled → pad ${state.cursor + 1}  (${s.duration.toFixed(2)}s)`;
+    const s = res.ok ? loadWav(rec.path) : null;
+    if (s) {
+      samples.push(s);
+      state.pads[state.bank][state.cursor] = samples.length - 1;
+      const silent = Math.max(...s.peaks) < 0.01;
+      if (silent) {
+        state.status = `sampled → pad ${state.cursor + 1} — silent, try another input (ctrl+d)`;
+      } else if (s.duration < elapsed * 0.7) {
+        state.status = `sampled → pad ${state.cursor + 1} (${s.duration.toFixed(2)}s of ${elapsed.toFixed(
+          1,
+        )}s) — device rate looks wrong, try another input`;
       } else {
-        state.status = "sample read failed";
+        state.status = `sampled → pad ${state.cursor + 1}  (${s.duration.toFixed(2)}s)`;
       }
     } else {
-      state.status = `sample failed: ${res.error ?? "unknown"}  (TERM_MPC_INPUT)`;
+      state.status = `sample failed: ${res.error ?? "unknown"} (ctrl+d to pick input)`;
     }
     appRef?.redraw();
   });
@@ -581,6 +672,8 @@ function saveState(state: State): void {
         swing: state.swing,
         metronome: state.metronome,
         songMode: state.songMode,
+        inputIndex: state.inputIndex,
+        inputName: state.inputName,
         chain: state.chain,
         knobs: state.knobs,
         pads: state.pads,
@@ -607,6 +700,8 @@ function loadState(state: State): boolean {
     }
     if (typeof raw.swing === "number" && SWINGS.includes(raw.swing)) state.swing = raw.swing;
     if (typeof raw.metronome === "boolean") state.metronome = raw.metronome;
+    if (typeof raw.inputIndex === "number") state.inputIndex = raw.inputIndex;
+    if (typeof raw.inputName === "string") state.inputName = raw.inputName;
     if (typeof raw.songMode === "boolean") state.songMode = raw.songMode;
     if (Array.isArray(raw.chain)) {
       const chain = raw.chain.filter((b): b is number => typeof b === "number" && b >= 0 && b < BANKS);
@@ -650,6 +745,9 @@ function handleKey(state: State, key: Key): boolean {
     return true;
   }
 
+  // The input-device picker takes its own keys.
+  if (state.picking) return handlePickerKey(state, key);
+
   if (key.name === "escape" || matchesShortcut(key, "ctrl+c")) {
     if (state.sampling) {
       state.sampling.cancel();
@@ -663,7 +761,8 @@ function handleKey(state: State, key: Key): boolean {
   if (key.name === "mouse") return handleMouse(state, key);
 
   if (matchesShortcut(key, "ctrl+r")) return (toggleRecord(state), true);
-  if (matchesShortcut(key, "ctrl+e")) return (startSample(state), true);
+  if (matchesShortcut(key, "ctrl+e")) return (requestSample(state), true);
+  if (matchesShortcut(key, "ctrl+d")) return (openPicker(state, "choose"), true);
   if (matchesShortcut(key, "ctrl+p")) return (toggleSong(state), true);
   if (matchesShortcut(key, "ctrl+s")) return (saveState(state), (state.status = "saved state.json"), true);
   if (matchesShortcut(key, "ctrl+o")) return (loadState(state), (state.status = "loaded state.json"), true);
@@ -753,6 +852,7 @@ function view(state: State, frame: Frame): void {
   drawStatus(state, frame, { x: 0, y: rect.rows - 1, columns: rect.columns, rows: 1 });
 
   if (state.help) drawHelp(state, frame);
+  if (state.picking) drawPicker(state, frame);
 }
 
 function drawHeader(state: State, frame: Frame, rect: Rect): void {
@@ -782,6 +882,7 @@ function drawHeader(state: State, frame: Frame, rect: Rect): void {
   if (state.recording) indicators.push(["● REC", C.rec]);
   if (state.metronome) indicators.push(["MET", C.muted]);
   if (state.songMode) indicators.push(["SONG", C.play]);
+  if (state.inputIndex !== null) indicators.push([`IN${state.inputIndex}`, C.muted]);
   indicators.push([`LOOP ${state.patternLen}`, C.muted]);
   if (state.swing > 0) indicators.push([`SW ${Math.round(state.swing * 100)}`, C.muted]);
   let ix = tx - 2;
@@ -1023,6 +1124,7 @@ function drawHelp(state: State, frame: Frame): void {
     ["space", "play / stop"],
     ["ctrl+r", "record (overdub) while playing"],
     ["ctrl+e", "sample the audio input into the pad"],
+    ["ctrl+d", "choose the input device"],
     ["b", "mute pad in the pattern"],
     ["-  =", "pad velocity down / up"],
     ["m", "metronome on / off"],
@@ -1061,6 +1163,47 @@ function drawHelp(state: State, frame: Frame): void {
     text(frame, inner.x, inner.y + 1 + i, k, { fg: C.text, bold: true }, inner);
     text(frame, inner.x + keyW + 2, inner.y + 1 + i, d, { fg: C.muted }, inner);
   });
+}
+
+function drawPicker(state: State, frame: Frame): void {
+  const maxList = Math.max(3, frame.rect.rows - 8);
+  const rows = Math.min(Math.max(1, state.devices.length), maxList);
+  const width = Math.min(56, frame.rect.columns - 4);
+  const box = center(frame.rect, width, rows + 4);
+  paint(frame, box, { bg: C.bg });
+  const inner = drawBox(frame.cells, box, {
+    border: "double",
+    style: frame.styles.style({ fg: C.accent }),
+    title: " INPUT ",
+    titleStyle: frame.styles.style({ fg: C.accent, bold: true }),
+  });
+  if (state.loadingDevices) {
+    text(frame, inner.x, inner.y, "listing audio devices…", { fg: C.muted }, inner);
+    return;
+  }
+  if (state.devices.length === 0) {
+    text(frame, inner.x, inner.y, "no audio devices found", { fg: C.muted }, inner);
+    return;
+  }
+  const start = Math.max(0, Math.min(state.deviceCursor - Math.floor(rows / 2), state.devices.length - rows));
+  for (let i = 0; i < rows; i++) {
+    const device = state.devices[start + i];
+    if (!device) break;
+    const selected = start + i === state.deviceCursor;
+    const current = device.index === state.inputIndex;
+    const label = `${selected ? "▸" : " "} [${device.index}] ${device.name}${current ? "  ✓" : ""}`;
+    text(
+      frame,
+      inner.x,
+      inner.y + i,
+      label.slice(0, width - 2),
+      selected ? { fg: "#000000", bg: C.accent, bold: true } : { fg: C.text },
+      inner,
+    );
+  }
+  if (rows < inner.rows) {
+    text(frame, inner.x, inner.y + inner.rows - 1, "↑↓ choose   enter select   esc cancel", { fg: C.faint }, inner);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1113,7 +1256,10 @@ function smoke(): void {
   app.press("a");
   app.advance(400); // run a few steps
   app.press("space"); // stop
-  app.press("ctrl+e"); // sampling (disabled in smoke)
+  app.press("ctrl+e"); // no device chosen: opens the input picker
+  const pickScreen = app.screen().join("\n");
+  if (process.env.TERM_MPC_DUMP_HELP) console.log(pickScreen + "\n");
+  app.press("enter"); // choose it (sampling is disabled in smoke mode)
   app.press("backspace");
   app.press("delete");
   app.press("ctrl+z");

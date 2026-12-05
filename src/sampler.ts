@@ -1,16 +1,19 @@
-// Audio input: records from the system's default input into a WAV via ffmpeg's
+// Audio input: records from a chosen input device into a WAV via ffmpeg's
 // avfoundation backend (macOS). The recording runs in the background and is
 // stopped by writing `q` to ffmpeg's stdin (or killed as a fallback).
 //
-// Override the input device with TERM_MPC_INPUT (an avfoundation spec, e.g.
-// ":0" for default audio input, ":1" for the second device) and the ffmpeg
-// binary with TERM_MPC_FFMPEG.
+// Device indices come from `listAudioDevices` (the `[n]` in avfoundation's
+// device list). The ffmpeg binary can be overridden with TERM_MPC_FFMPEG.
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 
 const FFMPEG = process.env.TERM_MPC_FFMPEG ?? "ffmpeg";
-const INPUT = process.env.TERM_MPC_INPUT ?? ":0";
 const MAX_SECONDS = 30;
+
+export interface AudioDevice {
+  index: number;
+  name: string;
+}
 
 export interface RecordResult {
   ok: boolean;
@@ -25,7 +28,39 @@ export interface Recording {
   cancel: () => void;
 }
 
-export function startRecording(outPath: string): Recording {
+/** The avfoundation audio input devices, in device order. */
+export function listAudioDevices(): Promise<AudioDevice[]> {
+  return new Promise((resolve) => {
+    const child = spawn(FFMPEG, ["-hide_banner", "-f", "avfoundation", "-list_devices", "true", "-i", ""], {
+      stdio: ["ignore", "ignore", "pipe"],
+    });
+    let text = "";
+    child.stderr?.on("data", (chunk) => {
+      text += String(chunk);
+    });
+    child.on("error", () => resolve([]));
+    child.on("exit", () => {
+      const devices: AudioDevice[] = [];
+      let inAudio = false;
+      for (const line of text.split("\n")) {
+        if (line.includes("AVFoundation audio devices:")) {
+          inAudio = true;
+          continue;
+        }
+        if (line.includes("AVFoundation video devices:")) {
+          inAudio = false;
+          continue;
+        }
+        if (!inAudio) continue;
+        const match = line.match(/\[(\d+)\]\s+(.+?)\s*$/);
+        if (match) devices.push({ index: Number(match[1]), name: match[2] });
+      }
+      resolve(devices);
+    });
+  });
+}
+
+export function startRecording(outPath: string, inputIndex: number): Recording {
   const child = spawn(
     FFMPEG,
     [
@@ -35,7 +70,7 @@ export function startRecording(outPath: string): Recording {
       "-f",
       "avfoundation",
       "-i",
-      INPUT,
+      `:${inputIndex}`,
       "-ac",
       "1",
       "-ar",
@@ -63,7 +98,8 @@ export function startRecording(outPath: string): Recording {
     child.on("exit", (code) => {
       if (settled) return;
       settled = true;
-      if (code === 0 && existsSync(outPath)) resolve({ ok: true });
+      // A killed ffmpeg can still have written a valid file, so trust the file.
+      if (existsSync(outPath)) resolve({ ok: true });
       else {
         const tail = stderr.trim().split("\n").filter(Boolean).slice(-2).join(" ");
         resolve({ ok: false, error: tail || `ffmpeg exit ${code}` });
@@ -92,19 +128,4 @@ export function startRecording(outPath: string): Recording {
       /* ignore */
     }
   }
-}
-
-/** The avfoundation device list, as ffmpeg prints it (for diagnostics). */
-export function listInputDevices(): Promise<string> {
-  return new Promise((resolve) => {
-    const child = spawn(FFMPEG, ["-hide_banner", "-f", "avfoundation", "-list_devices", "true", "-i", ""], {
-      stdio: ["ignore", "ignore", "pipe"],
-    });
-    let text = "";
-    child.stderr?.on("data", (chunk) => {
-      text += String(chunk);
-    });
-    child.on("error", (err) => resolve(`ffmpeg not available: ${err.message}`));
-    child.on("exit", () => resolve(text));
-  });
 }

@@ -32,7 +32,8 @@ the hardware, with the display **above** the pads.
 | Arrow keys | Move the pad selection |
 | `space` | Play / stop the loop |
 | `ctrl+r` | Record (overdub) — arms and starts playback; pad hits are written to the current step |
-| `ctrl+e` | Sample the audio input into the selected pad (macOS mic / line-in) |
+| `ctrl+e` | Sample the audio input into the selected pad (opens the input picker on first use) |
+| `ctrl+d` | Choose the input device (microphone / interface) |
 | `m` | Metronome on / off (click on each beat) |
 | `l` | Loop length: 4 / 8 / 16 / 32 steps |
 | `g` | Swing: 0 / 20 / 40 / 60 % |
@@ -79,16 +80,25 @@ The chain shows in the display (`SONG 1/4  A B C A`) and persists in `state.json
 
 ### Sampling
 
-`ctrl+e` records from the system audio input into the selected pad. It uses
-`ffmpeg`'s avfoundation backend and saves a mono 44.1 kHz WAV under
-`recordings/`. Recordings become normal samples — they show in the waveform,
-can be tuned/filtered with the knobs, and persist across launches.
+`ctrl+e` records from the audio input into the selected pad. It uses `ffmpeg`'s
+avfoundation backend and saves a mono 44.1 kHz WAV under `recordings/`.
+Recordings become normal samples — they show in the waveform, tune/filter with
+the knobs, and persist across launches.
 
-- The default input is device `:0` (system default). Override with
-  `TERM_MPC_INPUT`, e.g. `TERM_MPC_INPUT=':1' npm start`.
-- macOS will ask for microphone permission the first time; ffmpeg's error is
-  shown in the status line if the device can't be opened.
+- The first `ctrl+e` opens an **input device picker** (arrow keys + `enter`);
+  `ctrl+d` reopens it any time. The choice is saved in `state.json`, and the
+  header shows `IN<index>`.
+- `TERM_MPC_INPUT=':3'` preselects a device by avfoundation index (skips the
+  picker).
+- macOS asks for microphone permission the first time; permission denials and
+  device errors appear in the status line.
 - Recording runs until you press `ctrl+e` again (30 s safety cap).
+- Heads-up: some devices report the wrong sample rate through avfoundation —
+  e.g. the Studio Display Microphone claims 96 kHz and is captured at roughly
+  half length, so it plays back sped up. If the status mentions a short capture,
+  pick a different device (a real interface like the Volt 476 behaves
+  correctly). The default `:0` is often a virtual device (eqMac) that records
+  silence, which is why choosing the input matters.
 
 The knobs are real:
 
