@@ -90,3 +90,13 @@ export function triggerSample(sample: Sample, knobs: KnobValues, onReady: () => 
     /* ignore */
   });
 }
+
+/** Plays a file once at a volume: the metronome and other plain one-shots. */
+export function playFile(path: string, volume = 1): void {
+  const args: string[] = [];
+  if (Math.abs(volume - 1) > 0.01) args.push("-v", Math.max(0, volume).toFixed(2));
+  args.push(path);
+  spawn("afplay", args, { stdio: "ignore" }).on("error", () => {
+    /* ignore */
+  });
+}

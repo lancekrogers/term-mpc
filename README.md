@@ -30,16 +30,35 @@ the hardware, with the display **above** the pads.
 | `1 2 3 4` / `q w e r` / `a s d f` / `z x c v` | Trigger the 16 pads (classic drum-rack layout) |
 | Mouse click | Trigger a pad |
 | Arrow keys | Move the pad selection |
-| `space` | Play / stop the sequencer |
+| `space` | Play / stop the loop |
+| `ctrl+r` | Record (overdub) — arms and starts playback; pad hits are written to the current step |
+| `m` | Metronome on / off (click on each beat) |
+| `l` | Loop length: 4 / 8 / 16 / 32 steps |
+| `g` | Swing: 0 / 20 / 40 / 60 % |
 | `enter` | Toggle the current step for the selected pad |
 | `,` `.` | Move the step cursor |
+| `backspace` | Clear the selected pad's steps |
+| `delete` | Clear the bank's steps |
 | `tab` / `shift+tab` | Select the Q-Link knob (K1–K3) |
 | `[` `]` | Adjust the selected knob |
 | `shift+A` `shift+B` `shift+C` | Switch bank |
 | `n` | Cycle the selected pad's sample |
 | `t` | Tap tempo |
 | `ctrl+z` / `ctrl+y` | Undo / redo |
-| `esc` / `ctrl+c` | Quit |
+| `ctrl+s` / `ctrl+o` | Save / load `state.json` |
+| `?` | Help overlay |
+| `esc` / `ctrl+c` | Quit (saves state) |
+
+### Making a beat
+
+1. `space` to start the loop (default 120 BPM, 16 steps).
+2. With a pad selected, `enter` toggles steps for it, or `ctrl+r` to record live:
+   play pads with the keyboard/mouse while the loop runs and the hits land on
+   the current step.
+3. Arrows pick a pad; `shift+A/B/C` switch banks; `n` swaps a pad's sample.
+4. `m` for a metronome while you play; `l` for loop length, `g` for swing.
+5. `ctrl+s` saves — and quitting saves automatically to `state.json`, reloaded
+   on the next launch.
 
 The knobs are real:
 
