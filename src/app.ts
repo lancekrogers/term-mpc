@@ -560,18 +560,23 @@ function seqSeconds(state: State): number {
 function openPicker(state: State, mode: "record" | "choose"): void {
   state.picking = true;
   state.pickMode = mode;
-  state.deviceCursor = 0;
+  const withSystem = (devices: AudioDevice[]): AudioDevice[] => [SYSTEM_ENTRY, ...devices];
   if (SMOKE) {
-    state.devices = [{ index: 0, name: "smoke device" }];
+    state.devices = withSystem([
+      { index: 0, name: "smoke device" },
+      { index: 1, name: "BlackHole 16ch" },
+    ]);
+    state.deviceCursor = 0;
     state.loadingDevices = false;
     return;
   }
   state.devices = [];
+  state.deviceCursor = 0;
   state.loadingDevices = true;
   listAudioDevices().then((devices) => {
-    state.devices = devices;
+    state.devices = withSystem(devices);
     state.loadingDevices = false;
-    const at = devices.findIndex((d) => d.index === state.inputIndex);
+    const at = state.devices.findIndex((d) => d.index === state.inputIndex);
     state.deviceCursor = at >= 0 ? at : 0;
     appRef?.redraw();
   });
@@ -580,15 +585,45 @@ function openPicker(state: State, mode: "record" | "choose"): void {
 function chooseDevice(state: State): void {
   const device = state.devices[state.deviceCursor];
   if (!device) return;
+  state.picking = false;
+  if (device.index === -1) {
+    const target = pickSystemDevice(state.devices.filter((d) => d.index >= 0));
+    if (!target) {
+      state.status = "no system-audio device found — install BlackHole (free) or run eqMac, then press i";
+      return;
+    }
+    state.inputIndex = target.index;
+    state.inputName = target.name;
+    state.status = `system audio ← ${target.name}  (i picks another)`;
+    return;
+  }
   state.inputIndex = device.index;
   state.inputName = device.name;
-  state.picking = false;
-  if (state.pickMode === "record") {
-    state.status = `input: [${device.index}] ${device.name} — tap a pad to record`;
-  } else {
-    state.status = `input: [${device.index}] ${device.name}`;
-  }
+  state.status =
+    state.pickMode === "record"
+      ? `input: [${device.index}] ${device.name} — tap a pad to record`
+      : `input: [${device.index}] ${device.name}`;
 }
+
+/** Devices that carry the computer's own output (virtual / loopback). */
+const SYSTEM_AUDIO_HINTS = ["eqmac", "background music", "loopback", "blackhole", "soundflower", "system audio"];
+
+function isSystemName(name: string): boolean {
+  const n = (name ?? "").toLowerCase();
+  return SYSTEM_AUDIO_HINTS.some((hint) => n.includes(hint));
+}
+
+function pickSystemDevice(devices: AudioDevice[]): AudioDevice | null {
+  for (const hint of SYSTEM_AUDIO_HINTS) {
+    const hit = devices.find((d) => d.name.toLowerCase().includes(hint));
+    if (hit) return hit;
+  }
+  return null;
+}
+
+/** Shift+S would be ambiguous in a terminal (no modifier reports), so the
+ * system-audio choice lives as the first row of the input picker instead. */
+const SYSTEM_ENTRY: AudioDevice = { index: -1, name: "SYSTEM AUDIO (the computer's output)" };
 
 function handlePickerKey(state: State, key: Key): boolean {
   const count = Math.max(1, state.devices.length);
@@ -1436,21 +1471,21 @@ function buildDeviceModel(state: State): DeviceModel {
   }
   const pages = knobPages(state);
   const page = pages[Math.min(state.knobPage, Math.max(0, pages.length - 1))];
-  const knobs = (page?.knobs ?? []).slice(0, 3).map((k) => ({ label: k.label, display: k.display, value: k.meter }));
-  while (knobs.length < 3) knobs.push({ label: `K${knobs.length + 1}`, display: "—", value: 0 });
+  const knobs = (page?.knobs ?? [])
+    .slice(0, 3)
+    .map((k, i) => ({ label: k.label, display: k.display, value: k.meter, active: i === state.knobSel }));
+  while (knobs.length < 3) knobs.push({ label: `K${knobs.length + 1}`, display: "—", value: 0, active: false });
   const pos =
     state.playing && state.step >= 0 ? `${Math.floor(state.step / 4) + 1}.${(state.step % 4) + 1}` : "--.--";
   return {
     mode: state.mode,
     bank: state.bank,
-    banks: 8,
     pads,
     cursor: state.cursor,
     knobs,
     knobTitle: page?.title ?? "KNOBS",
     knobPage: state.knobPage,
     knobPages: pages.length,
-    knobSel: state.knobSel,
     transport: {
       playing: state.playing,
       recording: state.seqRecord,
@@ -1463,146 +1498,10 @@ function buildDeviceModel(state: State): DeviceModel {
     fader: state.kit.level[state.cursor],
     shift: state.shift,
     muteMode: state.muteMode,
-    leds: {},
     status: state.status,
     hint: MODE_HINTS[state.mode],
     audioError: state.audioError,
   };
-}
-
-const LCD = {
-  text: "#d7dae0",
-  muted: "#7c828e",
-  faint: "#4a4e57",
-  accent: "#ffb454",
-  play: "#7cfc9a",
-  rec: "#ff5c5c",
-  slice: "#ffe066",
-};
-
-/** Compact mode UI drawn inside the device's LCD. */
-function drawLcdContent(state: State, frame: Frame, rect: Rect): void {
-  if (rect.rows < 1 || rect.columns < 8) return;
-  const clip = rect;
-  const row = (n: number) => rect.y + n;
-  switch (state.mode) {
-    case "chop": {
-      const s = sampleOf(state, state.chopSource);
-      const n = state.slices.length - 1;
-      text(frame, rect.x, row(0), `${(s?.name ?? "?").toUpperCase()} → ${n} slices (${state.chopType})`, { fg: LCD.text, bold: true }, clip);
-      if (rect.rows >= 3) {
-        drawWaveform(frame, { x: rect.x, y: row(1), columns: rect.columns, rows: rect.rows - 2 }, s, {
-          start: state.kit.start[state.chopSource],
-          end: state.kit.end[state.chopSource],
-          slices: state.slices,
-          sliceSel: state.cursor,
-          color: colorOf(s),
-        });
-      }
-      lcdKnobLine(state, frame, rect, clip);
-      break;
-    }
-    case "seq": {
-      text(
-        frame,
-        rect.x,
-        row(0),
-        `SEQ ${state.curSeq + 1}  ${state.patternLen} steps  ${state.bpm} BPM  ${state.playing ? "▶" : "■"}${state.seqRecord ? "  ●REC" : ""}`,
-        { fg: state.seqRecord ? LCD.rec : LCD.text, bold: true },
-        clip,
-      );
-      const labelW = 9;
-      const cellW = Math.max(1, Math.floor((rect.columns - labelW) / state.patternLen));
-      const rows = rect.rows - 1;
-      let first = 0;
-      if (rows < PADS) first = clampI(state.cursor - Math.floor(rows / 2), Math.max(0, PADS - rows));
-      for (let t = 0; t < rows; t++) {
-        const pad = first + t;
-        if (pad >= PADS) break;
-        const y = row(1 + t);
-        const sel = pad === state.cursor;
-        const name = (sampleOf(state, pad)?.name ?? "—").replace(".wav", "").toUpperCase().slice(0, 5);
-        text(frame, rect.x, y, `${String(pad + 1).padStart(2, " ")} ${name}`, { fg: sel ? "#ffffff" : LCD.muted, bold: sel }, clip);
-        const pattern = state.patterns[state.curSeq][pad];
-        for (let i = 0; i < state.patternLen; i++) {
-          const cx = rect.x + labelW + i * cellW;
-          if (cx >= rect.x + rect.columns) break;
-          const on = pattern[i];
-          const isPlay = state.playing && i === state.step;
-          const isCur = sel && i === state.stepCursor;
-          let st: StyleInput = on ? { fg: colorOf(sampleOf(state, pad)), bold: true } : { fg: LCD.faint };
-          if (isPlay) st = { fg: "#000000", bg: state.seqRecord ? LCD.rec : LCD.accent, bold: true };
-          if (isCur) st = { ...st, underline: true };
-          text(frame, cx, y, on ? "█" : "·", st, clip);
-        }
-      }
-      break;
-    }
-    case "record": {
-      const src = state.inputIndex !== null ? `[${state.inputIndex}] ${state.inputName || "input"}` : "not chosen (press i)";
-      text(frame, rect.x, row(0), `SOURCE  ${src}`, { fg: state.inputIndex !== null ? LCD.text : LCD.rec }, clip);
-      if (rect.rows > 1) {
-        text(frame, rect.x, row(1), `LENGTH  ${state.recLength === "seq" ? "SEQ" : "FREE"}   saves to recordings/`, { fg: LCD.muted }, clip);
-      }
-      if (rect.rows > 2) {
-        const msg = state.sampling
-          ? `● RECORDING pad ${state.recPad + 1} — ${((Date.now() - state.samplingStart) / 1000).toFixed(1)}s`
-          : state.inputIndex === null
-            ? "press i to choose an input"
-            : "tap a pad to record into it";
-        text(frame, rect.x, row(2), msg, { fg: state.sampling ? LCD.rec : LCD.accent, bold: true }, clip);
-      }
-      break;
-    }
-    case "song": {
-      text(frame, rect.x, row(0), `SONG — ${state.chain.length} parts${state.playChain && state.playing ? "  ▶" : ""}`, { fg: LCD.text, bold: true }, clip);
-      if (rect.rows > 1) {
-        if (state.chain.length === 0) {
-          text(frame, rect.x, row(1), `empty — enter adds SEQ ${state.curSeq + 1}`, { fg: LCD.faint }, clip);
-        } else {
-          let cx = rect.x;
-          for (let i = 0; i < state.chain.length; i++) {
-            const t = `[${state.chain[i] + 1}]`;
-            if (cx + t.length > rect.x + rect.columns) break;
-            const live = state.playing && state.playChain && i === state.songPos;
-            const on = i === state.songCursor;
-            text(frame, cx, row(1), t, live ? { fg: "#000", bg: LCD.play, bold: true } : on ? { fg: "#000", bg: LCD.accent, bold: true } : { fg: LCD.text }, clip);
-            cx += t.length + 1;
-          }
-        }
-      }
-      if (rect.rows > 2) text(frame, rect.x, row(2), "arrows pick · enter add · space play", { fg: LCD.faint }, clip);
-      break;
-    }
-    default: {
-      const s = sampleOf(state, state.cursor);
-      text(
-        frame,
-        rect.x,
-        row(0),
-        s ? `${s.name.toUpperCase()}  pad ${state.cursor + 1}  ${s.duration.toFixed(2)}s  ${(s.sampleRate / 1000).toFixed(1)}kHz` : "no sample",
-        { fg: LCD.text, bold: true },
-        clip,
-      );
-      if (rect.rows >= 3) {
-        drawWaveform(frame, { x: rect.x, y: row(1), columns: rect.columns, rows: rect.rows - 2 }, s, {
-          start: state.kit.start[state.cursor],
-          end: state.kit.end[state.cursor],
-          color: colorOf(s),
-        });
-      }
-      lcdKnobLine(state, frame, rect, clip);
-    }
-  }
-}
-
-function lcdKnobLine(state: State, frame: Frame, rect: Rect, clip: Rect): void {
-  if (rect.rows < 2) return;
-  const pages = knobPages(state);
-  const page = pages[Math.min(state.knobPage, Math.max(0, pages.length - 1))];
-  if (!page) return;
-  const t = page.knobs.map((k, i) => `K${i + 1} ${k.label} ${k.display}`).join("  ");
-  text(frame, rect.x, rect.y + rect.rows - 1, t, { fg: LCD.muted }, clip);
 }
 
 function eraseAction(state: State): void {
@@ -1721,7 +1620,7 @@ function deviceControl(state: State, id: string): void {
 const MODE_HINTS: Record<Mode, string> = {
   sample: "tap pads to play · F2 chop · F3 record · tab/[ ] knobs · o load sample",
   chop: "tap pads = slices · F1 back to your kit · l = how many slices",
-  record: "tap a pad to record into it · i = pick input · F1 back",
+  record: "tap a pad to record · i = input or system audio · F1 back",
   seq: "space play · ctrl+r record taps · enter add a hit · F1 back",
   song: "arrows pick · enter add · space play song · F1 back",
 };
@@ -1747,14 +1646,9 @@ function view(state: State, frame: Frame): void {
     state.deviceHits = drawn.controls;
     state.padHits = [];
     state.modeHits = [];
-    const content: Rect = {
-      x: drawn.lcd.x,
-      y: drawn.lcd.y + 1,
-      columns: drawn.lcd.columns,
-      rows: Math.max(1, drawn.lcd.rows - 1),
-    };
-    paint(frame, content, { bg: "#080a0e" });
-    drawLcdContent(state, frame, content);
+    const content: Rect = drawn.lcd;
+    paint(frame, content, { bg: "#05070b" });
+    drawMain(state, frame, content);
     if (state.help) drawHelp(state, frame);
     if (state.picking) drawPicker(state, frame);
     if (state.browsing) drawBrowser(state, frame);
@@ -2002,10 +1896,13 @@ function drawKnobPanel(
 function drawRecordScreen(state: State, frame: Frame, rect: Rect): void {
   const inside = boxFor(state, frame, rect, "RECORD");
   let y = inside.y;
+  const sys = isSystemName(state.inputName);
   const source =
-    state.inputIndex !== null ? `[${state.inputIndex}] ${state.inputName || "input"}` : "not chosen (i to pick)";
+    state.inputIndex !== null
+      ? `[${state.inputIndex}] ${state.inputName || "input"}${sys ? "  🖥 system" : ""}`
+      : "not chosen (i)";
   text(frame, inside.x, y++, "SOURCE  ", { fg: C.muted }, inside);
-  text(frame, inside.x + 9, y - 1, source, { fg: state.inputIndex !== null ? C.text : C.rec }, inside);
+  text(frame, inside.x + 9, y - 1, source, { fg: state.inputIndex !== null ? (sys ? C.play : C.text) : C.rec }, inside);
   const length = state.recLength === "seq" ? `SEQ (${seqSeconds(state).toFixed(1)}s)` : "FREE";
   text(frame, inside.x, y, "LENGTH  ", { fg: C.muted }, inside);
   text(frame, inside.x + 9, y, length, { fg: C.text }, inside);
@@ -2025,9 +1922,9 @@ function drawRecordScreen(state: State, frame: Frame, rect: Rect): void {
   } else {
     text(frame, inside.x, y++, "tap any pad to record into it", { fg: C.accent, bold: true }, inside);
     if (y < inside.y + inside.rows)
-      text(frame, inside.x, y++, "(pads capture audio in RECORD mode instead of playing)", { fg: C.faint }, inside);
+      text(frame, inside.x, y++, "(pads capture audio here instead of playing)", { fg: C.faint }, inside);
     if (y < inside.y + inside.rows)
-      text(frame, inside.x, y++, "enter = record into the selected pad · F1 = back to SAMPLE", { fg: C.muted }, inside);
+      text(frame, inside.x, y++, "i = input device / system audio (first row)   F1 = back", { fg: C.muted }, inside);
   }
 }
 
@@ -2228,6 +2125,7 @@ function drawHelp(state: State, frame: Frame): void {
     ["space", "play / stop the beat"],
     ["ctrl+r", "record your pad taps into the sequence"],
     ["F3 or ctrl+e", "record audio from the mic into a pad"],
+    ["i", "input device — the first row records system audio (the computer's output)"],
     ["F2", "chop the selected pad's sample across the pads"],
     ["arrows", "pick a pad (in SONG: pick a sequence)"],
     ["enter", "do the main thing here (step / add / record)"],
@@ -2367,13 +2265,15 @@ function drawPicker(state: State, frame: Frame): void {
     if (!device) break;
     const selected = start + i === state.deviceCursor;
     const current = device.index === state.inputIndex;
-    const label = `${selected ? "▸" : " "} [${device.index}] ${device.name}${current ? "  ✓" : ""}`;
+    const systemRow = device.index === -1;
+    const loopTag = device.index >= 0 && isSystemName(device.name) ? "  🖥" : "";
+    const label = `${selected ? "▸" : " "} ${systemRow ? "🖥 SYSTEM AUDIO — the computer's output" : `[${device.index}] ${device.name}${current ? "  ✓" : ""}${loopTag}`}`;
     text(
       frame,
       inner.x,
       inner.y + i,
       label.slice(0, width - 2),
-      selected ? { fg: "#000000", bg: C.accent, bold: true } : { fg: C.text },
+      selected ? { fg: "#000000", bg: C.accent, bold: true } : systemRow ? { fg: C.play, bold: true } : { fg: C.text },
       inner,
     );
   }
@@ -2454,7 +2354,9 @@ function smoke(): void {
   app.press("enter"); // add sequence
   const songScreen = app.screen().join("\n");
   app.press("f3"); // RECORD
-  app.press("enter"); // smoke-blocked recording
+  app.press("i"); // input picker — first row is SYSTEM AUDIO
+  app.press("enter"); // choose SYSTEM → resolves to a loopback device
+  app.press("enter"); // record into the selected pad (smoke-blocked)
   const recScreen = app.screen().join("\n");
   if (process.env.TERM_MPC_DUMP) {
     const which = process.env.TERM_MPC_DUMP.split(",");
@@ -2487,6 +2389,7 @@ function smoke(): void {
     seq: seqScreen.includes("steps"),
     song: songScreen.includes("parts"),
     record: recScreen.includes("record"),
+    system: recScreen.includes("system"),
     help: help.includes("HELP"),
     pads: joined.includes("KICK"),
   };

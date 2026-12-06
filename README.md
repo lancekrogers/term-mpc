@@ -99,8 +99,18 @@ Knobs are page-dependent, like the hardware's function pages:
   the folder with `TERM_MPC_RECORD_DIR`. Recording into a pad replaces that
   pad's sample (the file is kept, and the pad points at it in `state.json`).
 - Press `i` (or tap a pad when no input is chosen) to open the **input picker**;
-  the choice is saved in `state.json` (the header shows `IN<n>`).
-  `TERM_MPC_INPUT=':3'` preselects a device by index.
+  the choice is saved in `state.json`. `TERM_MPC_INPUT=':3'` preselects a
+  device by index.
+- **System audio:** the picker's **first row is `SYSTEM AUDIO`** — it records
+  whatever the computer is playing by resolving to the first loopback/virtual
+  device it finds (`eqMac`, `Background Music`, `Loopback`, `BlackHole`,
+  `Soundflower`). Your machine has eqMac, Background Music and BlackHole 16ch
+  (tagged `🖥` in the picker); pick another with the arrows if you get silence —
+  `BlackHole` only carries audio when you route the system output to it
+  (Audio MIDI Setup), while `eqMac` / `Background Music` sit in the output
+  chain already and keep your speakers working.
+  Recording system audio also captures term-mpc's own pad output if pads play
+  during the take — which is how the hardware's **Resample** works.
 - **LENGTH** is `FREE` (up to 30 s) or `SEQ` (the current sequence's length) —
   `l` toggles it. Recording auto-stops at that length, or tap the pad again.
 - macOS asks for microphone permission the first time.
