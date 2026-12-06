@@ -29,13 +29,14 @@ import {
   type StyleInput,
 } from "tui";
 import { audioBackend, cutoffOf, playFile, rateOf, setAudioErrorHandler, triggerSample, type PadSound } from "./audio.ts";
+import { drawDevice, type Control, type DeviceModel, type PadCell } from "./device.ts";
 import { listAudioDevices, startRecording, type AudioDevice, type Recording } from "./sampler.ts";
 import { loadWav, type Sample } from "./wav.ts";
 
 const SAMPLE_DIR = join(import.meta.dirname, "..", "samples");
 const PROJECT_ROOT = join(import.meta.dirname, "..");
 const RECORD_DIR = process.env.TERM_MPC_RECORD_DIR ?? join(PROJECT_ROOT, "recordings");
-const STATE_PATH = join(PROJECT_ROOT, "state.json");
+const STATE_PATH = process.env.TERM_MPC_STATE ?? join(PROJECT_ROOT, "state.json");
 const SAMPLE_FILES = ["kick.wav", "snare.wav", "hihat.wav", "clap.wav"];
 const SMOKE = process.env.TERM_MPC_SMOKE === "1";
 
@@ -172,6 +173,9 @@ interface State {
   flash: Spring[];
   padHits: HitRect[];
   modeHits: HitRect[];
+  deviceHits: Control[];
+  shift: boolean;
+  muteMode: boolean;
   // onboarding + diagnostics
   intro: boolean;
   introSeen: boolean;
@@ -244,6 +248,9 @@ function makeState(): State {
     flash: Array.from({ length: PADS }, () => createSpring(0, { stiffness: 320, damping: 26 })),
     padHits: [],
     modeHits: [],
+    deviceHits: [],
+    shift: false,
+    muteMode: false,
     intro: false,
     introSeen: false,
     audioError: null,
@@ -1130,19 +1137,27 @@ function handleMouse(state: State, key: Key): boolean {
   const m = key.mouse;
   if (!m) return true;
   if (m.action !== "press" || m.button !== "left") return true;
-  const mode = state.modeHits.find((h) => m.x >= h.x && m.x < h.x + h.columns && m.y >= h.y && m.y < h.y + h.rows);
+  const control = state.deviceHits.find((h) => insideRect(m.x, m.y, h.rect));
+  if (control) {
+    deviceControl(state, control.id);
+    return true;
+  }
+  const mode = state.modeHits.find((h) => insideRect(m.x, m.y, h));
   if (mode?.mode) {
     setMode(state, mode.mode);
     return true;
   }
-  const hit = state.padHits.find(
-    (h) => m.x >= h.x && m.x < h.x + h.columns && m.y >= h.y && m.y < h.y + h.rows,
-  );
+  const hit = state.padHits.find((h) => insideRect(m.x, m.y, h));
   if (hit && hit.pad !== undefined) tapPad(state, hit.pad);
   return true;
 }
 
 function tapPad(state: State, pad: number): void {
+  if (state.muteMode) {
+    state.cursor = pad;
+    toggleMute(state);
+    return;
+  }
   if (state.mode === "record") recordTap(state, pad);
   else if (state.mode === "chop") fireSlice(state, pad);
   else fire(state, pad, true);
@@ -1396,6 +1411,310 @@ function handleKey(state: State, key: Key): boolean {
 }
 
 // ---------------------------------------------------------------------------
+// MPC Sample chassis (device.ts): view model, compact LCD contents, clicks
+// ---------------------------------------------------------------------------
+
+function insideRect(x: number, y: number, r: Rect): boolean {
+  return x >= r.x && x < r.x + r.columns && y >= r.y && y < r.y + r.rows;
+}
+
+function buildDeviceModel(state: State): DeviceModel {
+  const chop = state.mode === "chop";
+  const sliceCount = state.slices.length - 1;
+  const pads: PadCell[] = [];
+  for (let i = 0; i < PADS; i++) {
+    const sample = sampleOf(state, chop ? state.chopSource : i);
+    const name = (sample?.name.replace(".wav", "") ?? "—").toUpperCase().slice(0, 8);
+    pads.push({
+      label: chop ? `${i + 1}${i < sliceCount ? " SLC" : ""}` : `${i + 1} ${name}`,
+      color: colorOf(sample),
+      flash: state.flash[i]?.value ?? 0,
+      muted: state.kit.mute[i] && !chop,
+      used: !chop && state.patterns[state.curSeq][i].slice(0, state.patternLen).some(Boolean),
+      slice: chop && i < sliceCount,
+    });
+  }
+  const pages = knobPages(state);
+  const page = pages[Math.min(state.knobPage, Math.max(0, pages.length - 1))];
+  const knobs = (page?.knobs ?? []).slice(0, 3).map((k) => ({ label: k.label, display: k.display, value: k.meter }));
+  while (knobs.length < 3) knobs.push({ label: `K${knobs.length + 1}`, display: "—", value: 0 });
+  const pos =
+    state.playing && state.step >= 0 ? `${Math.floor(state.step / 4) + 1}.${(state.step % 4) + 1}` : "--.--";
+  return {
+    mode: state.mode,
+    bank: state.bank,
+    banks: 8,
+    pads,
+    cursor: state.cursor,
+    knobs,
+    knobTitle: page?.title ?? "KNOBS",
+    knobPage: state.knobPage,
+    knobPages: pages.length,
+    knobSel: state.knobSel,
+    transport: {
+      playing: state.playing,
+      recording: state.seqRecord,
+      sampling: !!state.sampling,
+      song: state.playChain,
+      bpm: state.bpm,
+      pos,
+      seq: state.curSeq + 1,
+    },
+    fader: state.kit.level[state.cursor],
+    shift: state.shift,
+    muteMode: state.muteMode,
+    leds: {},
+    status: state.status,
+    hint: MODE_HINTS[state.mode],
+    audioError: state.audioError,
+  };
+}
+
+const LCD = {
+  text: "#d7dae0",
+  muted: "#7c828e",
+  faint: "#4a4e57",
+  accent: "#ffb454",
+  play: "#7cfc9a",
+  rec: "#ff5c5c",
+  slice: "#ffe066",
+};
+
+/** Compact mode UI drawn inside the device's LCD. */
+function drawLcdContent(state: State, frame: Frame, rect: Rect): void {
+  if (rect.rows < 1 || rect.columns < 8) return;
+  const clip = rect;
+  const row = (n: number) => rect.y + n;
+  switch (state.mode) {
+    case "chop": {
+      const s = sampleOf(state, state.chopSource);
+      const n = state.slices.length - 1;
+      text(frame, rect.x, row(0), `${(s?.name ?? "?").toUpperCase()} → ${n} slices (${state.chopType})`, { fg: LCD.text, bold: true }, clip);
+      if (rect.rows >= 3) {
+        drawWaveform(frame, { x: rect.x, y: row(1), columns: rect.columns, rows: rect.rows - 2 }, s, {
+          start: state.kit.start[state.chopSource],
+          end: state.kit.end[state.chopSource],
+          slices: state.slices,
+          sliceSel: state.cursor,
+          color: colorOf(s),
+        });
+      }
+      lcdKnobLine(state, frame, rect, clip);
+      break;
+    }
+    case "seq": {
+      text(
+        frame,
+        rect.x,
+        row(0),
+        `SEQ ${state.curSeq + 1}  ${state.patternLen} steps  ${state.bpm} BPM  ${state.playing ? "▶" : "■"}${state.seqRecord ? "  ●REC" : ""}`,
+        { fg: state.seqRecord ? LCD.rec : LCD.text, bold: true },
+        clip,
+      );
+      const labelW = 9;
+      const cellW = Math.max(1, Math.floor((rect.columns - labelW) / state.patternLen));
+      const rows = rect.rows - 1;
+      let first = 0;
+      if (rows < PADS) first = clampI(state.cursor - Math.floor(rows / 2), Math.max(0, PADS - rows));
+      for (let t = 0; t < rows; t++) {
+        const pad = first + t;
+        if (pad >= PADS) break;
+        const y = row(1 + t);
+        const sel = pad === state.cursor;
+        const name = (sampleOf(state, pad)?.name ?? "—").replace(".wav", "").toUpperCase().slice(0, 5);
+        text(frame, rect.x, y, `${String(pad + 1).padStart(2, " ")} ${name}`, { fg: sel ? "#ffffff" : LCD.muted, bold: sel }, clip);
+        const pattern = state.patterns[state.curSeq][pad];
+        for (let i = 0; i < state.patternLen; i++) {
+          const cx = rect.x + labelW + i * cellW;
+          if (cx >= rect.x + rect.columns) break;
+          const on = pattern[i];
+          const isPlay = state.playing && i === state.step;
+          const isCur = sel && i === state.stepCursor;
+          let st: StyleInput = on ? { fg: colorOf(sampleOf(state, pad)), bold: true } : { fg: LCD.faint };
+          if (isPlay) st = { fg: "#000000", bg: state.seqRecord ? LCD.rec : LCD.accent, bold: true };
+          if (isCur) st = { ...st, underline: true };
+          text(frame, cx, y, on ? "█" : "·", st, clip);
+        }
+      }
+      break;
+    }
+    case "record": {
+      const src = state.inputIndex !== null ? `[${state.inputIndex}] ${state.inputName || "input"}` : "not chosen (press i)";
+      text(frame, rect.x, row(0), `SOURCE  ${src}`, { fg: state.inputIndex !== null ? LCD.text : LCD.rec }, clip);
+      if (rect.rows > 1) {
+        text(frame, rect.x, row(1), `LENGTH  ${state.recLength === "seq" ? "SEQ" : "FREE"}   saves to recordings/`, { fg: LCD.muted }, clip);
+      }
+      if (rect.rows > 2) {
+        const msg = state.sampling
+          ? `● RECORDING pad ${state.recPad + 1} — ${((Date.now() - state.samplingStart) / 1000).toFixed(1)}s`
+          : state.inputIndex === null
+            ? "press i to choose an input"
+            : "tap a pad to record into it";
+        text(frame, rect.x, row(2), msg, { fg: state.sampling ? LCD.rec : LCD.accent, bold: true }, clip);
+      }
+      break;
+    }
+    case "song": {
+      text(frame, rect.x, row(0), `SONG — ${state.chain.length} parts${state.playChain && state.playing ? "  ▶" : ""}`, { fg: LCD.text, bold: true }, clip);
+      if (rect.rows > 1) {
+        if (state.chain.length === 0) {
+          text(frame, rect.x, row(1), `empty — enter adds SEQ ${state.curSeq + 1}`, { fg: LCD.faint }, clip);
+        } else {
+          let cx = rect.x;
+          for (let i = 0; i < state.chain.length; i++) {
+            const t = `[${state.chain[i] + 1}]`;
+            if (cx + t.length > rect.x + rect.columns) break;
+            const live = state.playing && state.playChain && i === state.songPos;
+            const on = i === state.songCursor;
+            text(frame, cx, row(1), t, live ? { fg: "#000", bg: LCD.play, bold: true } : on ? { fg: "#000", bg: LCD.accent, bold: true } : { fg: LCD.text }, clip);
+            cx += t.length + 1;
+          }
+        }
+      }
+      if (rect.rows > 2) text(frame, rect.x, row(2), "arrows pick · enter add · space play", { fg: LCD.faint }, clip);
+      break;
+    }
+    default: {
+      const s = sampleOf(state, state.cursor);
+      text(
+        frame,
+        rect.x,
+        row(0),
+        s ? `${s.name.toUpperCase()}  pad ${state.cursor + 1}  ${s.duration.toFixed(2)}s  ${(s.sampleRate / 1000).toFixed(1)}kHz` : "no sample",
+        { fg: LCD.text, bold: true },
+        clip,
+      );
+      if (rect.rows >= 3) {
+        drawWaveform(frame, { x: rect.x, y: row(1), columns: rect.columns, rows: rect.rows - 2 }, s, {
+          start: state.kit.start[state.cursor],
+          end: state.kit.end[state.cursor],
+          color: colorOf(s),
+        });
+      }
+      lcdKnobLine(state, frame, rect, clip);
+    }
+  }
+}
+
+function lcdKnobLine(state: State, frame: Frame, rect: Rect, clip: Rect): void {
+  if (rect.rows < 2) return;
+  const pages = knobPages(state);
+  const page = pages[Math.min(state.knobPage, Math.max(0, pages.length - 1))];
+  if (!page) return;
+  const t = page.knobs.map((k, i) => `K${i + 1} ${k.label} ${k.display}`).join("  ");
+  text(frame, rect.x, rect.y + rect.rows - 1, t, { fg: LCD.muted }, clip);
+}
+
+function eraseAction(state: State): void {
+  if (state.mode === "song") songRemove(state);
+  else if (state.mode === "seq") clearPadPattern(state);
+  else if (state.mode === "chop") {
+    state.chopType = "regions";
+    state.regions = 8;
+    computeSlices(state);
+    state.status = "chop reset to 8 regions";
+  } else resetPad(state);
+}
+
+function deviceControl(state: State, id: string): void {
+  if (id.startsWith("pad:")) {
+    tapPad(state, Number(id.slice(4)));
+    return;
+  }
+  switch (id) {
+    case "mode:sample":
+      setMode(state, "sample");
+      break;
+    case "mode:seq":
+      setMode(state, "seq");
+      break;
+    case "mode:padfx":
+    case "mode:flexbeat":
+    case "mode:fxselect":
+      state.status = "Pad FX / Flex Beat / Knob FX are not implemented yet";
+      break;
+    case "padplay:chop":
+      setMode(state, state.mode === "chop" ? "sample" : "chop");
+      break;
+    case "padplay:mute":
+      state.muteMode = !state.muteMode;
+      state.status = `mute mode ${state.muteMode ? "on — tap pads to mute them" : "off"}`;
+      break;
+    case "padplay:noteon":
+    case "padplay:reverse":
+    case "padplay:16levels":
+      state.status = "not implemented yet";
+      break;
+    case "shift":
+      state.shift = !state.shift;
+      state.status = `shift ${state.shift ? "on (secondary functions)" : "off"}`;
+      break;
+    case "padbank":
+      state.bank = (state.bank + 1) % 8;
+      state.status = `pad bank ${"ABCDEFGH"[state.bank]} (kit is global for now)`;
+      break;
+    case "b1":
+    case "b2":
+    case "b3": {
+      const pages = knobPages(state);
+      state.knobPage = Math.min(Number(id[1]) - 1, Math.max(0, pages.length - 1));
+      state.knobSel = 0;
+      state.status = `${pages[state.knobPage]?.title ?? ""} knobs`;
+      break;
+    }
+    case "knob0":
+    case "knob1":
+    case "knob2":
+      state.knobSel = Number(id[4]);
+      state.status = `K${state.knobSel + 1} selected — press [ or ] to turn`;
+      break;
+    case "sampleselect":
+      openBrowser(state);
+      break;
+    case "taptempo":
+      tapTempo(state);
+      break;
+    case "encoder": {
+      const pages = knobPages(state);
+      if (pages.length > 1) {
+        state.knobPage = (state.knobPage + 1) % pages.length;
+        state.knobSel = 0;
+        state.status = `${pages[state.knobPage].title} knobs`;
+      }
+      break;
+    }
+    case "undo":
+      doUndo(state);
+      break;
+    case "redo":
+      doRedo(state);
+      break;
+    case "samplerecord":
+      setMode(state, state.mode === "record" ? "sample" : "record");
+      break;
+    case "seqrecord":
+      toggleSeqRecord(state);
+      break;
+    case "stop":
+      if (state.playing) togglePlay(state);
+      else state.status = "already stopped";
+      break;
+    case "play":
+      if (!state.playing) togglePlay(state);
+      else state.status = "playing";
+      break;
+    case "erase":
+      eraseAction(state);
+      break;
+    case "noterepeat":
+      state.status = "not implemented yet";
+      break;
+    default:
+      break;
+  }
+}
+
+// ---------------------------------------------------------------------------
 // View
 // ---------------------------------------------------------------------------
 
@@ -1421,6 +1740,28 @@ function view(state: State, frame: Frame): void {
   paint(frame, rect, { bg: C.bg });
   advanceTransport(state, frame);
   if (state.sampling) frame.animate();
+
+  // The MPC Sample chassis when the terminal has room; a compact console otherwise.
+  const drawn = drawDevice(frame, rect, buildDeviceModel(state));
+  if (drawn) {
+    state.deviceHits = drawn.controls;
+    state.padHits = [];
+    state.modeHits = [];
+    const content: Rect = {
+      x: drawn.lcd.x,
+      y: drawn.lcd.y + 1,
+      columns: drawn.lcd.columns,
+      rows: Math.max(1, drawn.lcd.rows - 1),
+    };
+    paint(frame, content, { bg: "#080a0e" });
+    drawLcdContent(state, frame, content);
+    if (state.help) drawHelp(state, frame);
+    if (state.picking) drawPicker(state, frame);
+    if (state.browsing) drawBrowser(state, frame);
+    if (state.intro) drawIntro(state, frame);
+    return;
+  }
+  state.deviceHits = [];
 
   const padsRows = ROWS * 3;
   const legendY = rect.rows - 1;
@@ -2141,7 +2482,7 @@ function smoke(): void {
   const joined = screen.join("\n");
   const found = {
     title: joined.includes("term-mpc"),
-    modes: joined.includes("SAMPLE") && joined.includes("SEQ") && joined.includes("SONG"),
+    modes: joined.includes("SAMPLE") && joined.includes("SEQ") && joined.includes("CHOP"),
     waveform: chopScreen.includes("slices"),
     seq: seqScreen.includes("steps"),
     song: songScreen.includes("parts"),

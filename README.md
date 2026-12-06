@@ -4,6 +4,22 @@ A terminal take on the **Akai MPC Sample** workflow: sixteen pads, eight
 sequences, chopping, sampling, and a song list — laid out like the hardware,
 with the screen above the pads.
 
+## The device
+
+With a large terminal (≥ 88×32) term-mpc draws the **whole MPC Sample**: the
+black top band (AKAI, MAIN VOLUME, the B1-B3 function buttons, the LCD, the
+speaker grille and the MPC SAMPLE logo), the cream body with the MODE buttons,
+the K1-K3 knobs, the PAD PLAY buttons, the 4×4 RGB pads with the hardware's
+shift labels printed between them, the fader, the encoder, the −/+ buttons, the
+record buttons and the STOP/PLAY transport.
+
+**Every control is clickable**, and the key printed on each button is its
+shortcut (so the interface is its own cheat sheet). Smaller terminals fall back
+to a compact console.
+
+Controls that the hardware has but term-mpc hasn't implemented yet are drawn
+dim: PAD FX / FLEX BEAT / FX SELECT, NOTE ON, REVERSE, 16 LEVELS, NOTE REPEAT.
+
 It is **mode-based** (like the device's mode buttons), so you never have to
 memorize a wall of shortcuts: the bottom of the screen always shows what the
 current mode's keys do.
@@ -105,6 +121,9 @@ those are processed and tend to sound dull.
 launch loads it. It stores the kit (pad assignments + per-pad trim/tune/filter/
 level/mute), all eight sequences, the song chain, tempo/swing, the chop settings,
 and the sample library. Recordings live in `recordings/` (gitignored).
+
+`TERM_MPC_STATE` overrides the project file and `TERM_MPC_RECORD_DIR` the
+recordings folder — useful for keeping tests away from your real project.
 
 ## Audio
 
