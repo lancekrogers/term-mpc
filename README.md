@@ -91,6 +91,16 @@ polyphonic. TUNE, LEVEL and the trim END are instant `afplay` flags; the START
 offset and FILTER pre-render a segment through `ffmpeg` into a cache. Requires
 `afplay` and `ffmpeg` on `PATH` (override with `TERM_MPC_FFMPEG`).
 
+Every child process is tracked in `src/proc.ts` so it can never outlive the
+app or pile up: at most 64 at a time (the oldest is killed to make room), a
+child still alive past its expected end is assumed wedged in the audio output
+and killed, and exit — quit, crash, or any termination signal — kills
+everything. Quitting or killing term-mpc leaves no `afplay` behind. Overrides:
+`TERM_MPC_MAX_PROCS`, `TERM_MPC_STUCK_MS`, `TERM_MPC_AFPLAY`.
+
+Run the lifecycle tests with `npm test`; they use a fake `afplay`, so no audio
+hardware is involved.
+
 ## Running
 
 ```sh

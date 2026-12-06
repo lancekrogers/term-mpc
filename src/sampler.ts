@@ -5,14 +5,17 @@
 // process and writes a correct WAV ourselves. That is deliberate: writing to a
 // file and stopping ffmpeg with `q`/signals proved unreliable (stdin isn't a
 // TTY, and some audio drivers block SIGINT/SIGTERM), which left processes
-// holding the device and truncated files.
-import { spawn } from "node:child_process";
+// holding the device and truncated files. Both spawns also go through proc.ts
+// so quitting mid-record can never leave ffmpeg holding the device either.
+import { envInt, spawnWatched } from "./proc.ts";
 import { writeFileSync } from "node:fs";
 
 const FFMPEG = process.env.TERM_MPC_FFMPEG ?? "ffmpeg";
 const SAMPLE_RATE = 44100;
 const CHANNELS = 1;
 const BYTES_PER_SAMPLE = 2;
+/** Listing devices is quick; a wedged probe dies and reports "none". */
+const PROBE_STUCK_MS = envInt("TERM_MPC_PROBE_STUCK_MS", 15000);
 
 export interface AudioDevice {
   index: number;
@@ -36,7 +39,7 @@ export interface Recording {
 /** The avfoundation audio input devices, in device order. */
 export function listAudioDevices(): Promise<AudioDevice[]> {
   return new Promise((resolve) => {
-    const child = spawn(FFMPEG, ["-hide_banner", "-f", "avfoundation", "-list_devices", "true", "-i", ""], {
+    const child = spawnWatched(PROBE_STUCK_MS, FFMPEG, ["-hide_banner", "-f", "avfoundation", "-list_devices", "true", "-i", ""], {
       stdio: ["ignore", "ignore", "pipe"],
     });
     let text = "";
@@ -85,7 +88,11 @@ function wavFromPcm(pcm: Buffer): Buffer {
 
 /** Starts capturing from avfoundation device `inputIndex` to `outPath`. */
 export function startRecording(outPath: string, inputIndex: number, maxSeconds = 30): Recording {
-  const child = spawn(
+  const seconds = Math.max(1, Math.round(maxSeconds));
+  const child = spawnWatched(
+    // The recorder may legitimately run the full -t; the grace covers driver
+    // shutdown. Never capped: a one-shot must not be able to kill a take.
+    (seconds + 15) * 1000,
     FFMPEG,
     [
       "-hide_banner",
@@ -101,7 +108,7 @@ export function startRecording(outPath: string, inputIndex: number, maxSeconds =
       "-ar",
       String(SAMPLE_RATE),
       "-t",
-      String(Math.max(1, Math.round(maxSeconds))),
+      String(seconds),
       "-f",
       "s16le",
       "-",

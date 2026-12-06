@@ -3,16 +3,23 @@
 // LEVEL (volume) are instant afplay flags. START offset and FILTER need real
 // processing, so those render the segment through ffmpeg into a cache and play
 // the cached file once ready (the original plays until then).
-import { spawn } from "node:child_process";
+//
+// Every child goes through proc.ts: capped concurrency, a stuck watchdog, and
+// reaping on exit/signals — afplay spawned here once left 531 orphans behind.
+import { spawnTracked, STUCK_MS, envInt } from "./proc.ts";
 import { existsSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import type { Sample } from "./wav.ts";
 
 const FFMPEG = process.env.TERM_MPC_FFMPEG ?? "ffmpeg";
+const AFPLAY = process.env.TERM_MPC_AFPLAY ?? "afplay";
 const CACHE_DIR = join(tmpdir(), "term-mpc-cache");
 const CACHE = new Map<string, string>();
 const PENDING = new Set<string>();
+
+/** Cache renders of a short segment are fast; a stuck ffmpeg dies quickly. */
+const RENDER_STUCK_MS = envInt("TERM_MPC_RENDER_STUCK_MS", 15000);
 
 /** How a pad plays its sample. All positions are fractions of the sample. */
 export interface PadSound {
@@ -67,7 +74,7 @@ function resolveSource(sample: Sample, startSec: number, filter: number, onReady
     const cutoff = cutoffOf(filter);
     if (cutoff) args.push("-af", `lowpass=f=${cutoff}`);
     args.push("-c:a", "pcm_s16le", out);
-    const child = spawn(FFMPEG, args, { stdio: "ignore" });
+    const child = spawnTracked(RENDER_STUCK_MS, FFMPEG, args);
     child.on("error", () => PENDING.delete(key));
     child.on("exit", (code) => {
       PENDING.delete(key);
@@ -89,23 +96,23 @@ export function triggerSample(sample: Sample, snd: PadSound, onReady: () => void
 
   const src = resolveSource(sample, startSec, snd.filter, onReady);
   const args: string[] = [];
-  if (lengthSec < sample.duration - 0.03) args.push("-t", lengthSec.toFixed(3));
+  const cut = lengthSec < sample.duration - 0.03;
+  if (cut) args.push("-t", lengthSec.toFixed(3));
   const rate = rateOf(snd.tune);
   if (Math.abs(rate - 1) > 0.001) args.push("-r", rate.toFixed(4));
   const volume = sample.gain * clamp(snd.level, 0.05, 4);
   if (Math.abs(volume - 1) > 0.02) args.push("-v", volume.toFixed(3));
   args.push(src);
-  spawn("afplay", args, { stdio: "ignore" }).on("error", () => {
-    /* ignore */
-  });
+  // afplay's -t is media time, so a voice lives media/rate plus CoreAudio
+  // startup; anything still alive past that plus STUCK_MS is wedged.
+  const mediaSec = cut ? lengthSec : sample.duration - startSec;
+  spawnTracked((mediaSec / rate) * 1000 + STUCK_MS, AFPLAY, args);
 }
 
 /** Plays a file once at a volume: the metronome and other plain one-shots. */
-export function playFile(path: string, volume = 1): void {
+export function playFile(path: string, volume = 1, mediaSec = 1): void {
   const args: string[] = [];
   if (Math.abs(volume - 1) > 0.01) args.push("-v", Math.max(0, volume).toFixed(2));
   args.push(path);
-  spawn("afplay", args, { stdio: "ignore" }).on("error", () => {
-    /* ignore */
-  });
+  spawnTracked(mediaSec * 1000 + STUCK_MS, AFPLAY, args);
 }

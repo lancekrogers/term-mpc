@@ -371,7 +371,7 @@ function fireSlice(state: State, pad: number): void {
 
 function playClick(accent: boolean): void {
   if (SMOKE || !metroSample) return;
-  playFile(metroSample.path, metroSample.gain * (accent ? 1 : 0.55));
+  playFile(metroSample.path, metroSample.gain * (accent ? 1 : 0.55), metroSample.duration);
 }
 
 function fireStep(state: State, step: number): void {
