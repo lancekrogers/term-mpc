@@ -9,7 +9,7 @@
 //
 // Pads are always visible and (except in RECORD mode) always playable.
 // Audio: afplay one-shots; START/FILTER segments pre-rendered via ffmpeg.
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
 import {
   center,
@@ -28,7 +28,7 @@ import {
   type Spring,
   type StyleInput,
 } from "tui";
-import { cutoffOf, playFile, rateOf, triggerSample, type PadSound } from "./audio.ts";
+import { audioBackend, cutoffOf, playFile, rateOf, setAudioErrorHandler, triggerSample, type PadSound } from "./audio.ts";
 import { listAudioDevices, startRecording, type AudioDevice, type Recording } from "./sampler.ts";
 import { loadWav, type Sample } from "./wav.ts";
 
@@ -110,6 +110,12 @@ interface HitRect extends Rect {
   mode?: Mode;
 }
 
+interface BrowseEntry {
+  path: string;
+  label: string;
+  where: string;
+}
+
 interface State {
   mode: Mode;
   /** Selected pad (0..15). In CHOP mode this is also the selected slice. */
@@ -166,6 +172,14 @@ interface State {
   flash: Spring[];
   padHits: HitRect[];
   modeHits: HitRect[];
+  // onboarding + diagnostics
+  intro: boolean;
+  introSeen: boolean;
+  audioError: string | null;
+  // sample browser
+  browsing: boolean;
+  browseFiles: BrowseEntry[];
+  browseCursor: number;
 }
 
 function makeState(): State {
@@ -230,6 +244,12 @@ function makeState(): State {
     flash: Array.from({ length: PADS }, () => createSpring(0, { stiffness: 320, damping: 26 })),
     padHits: [],
     modeHits: [],
+    intro: false,
+    introSeen: false,
+    audioError: null,
+    browsing: false,
+    browseFiles: [],
+    browseCursor: 0,
   };
 }
 
@@ -241,6 +261,7 @@ function envInputIndex(): number | null {
 }
 
 let appRef: { redraw: () => void; exit: (code?: number) => void } | null = null;
+let backend = { afplay: true, ffmpeg: true };
 const onAudioReady = () => appRef?.redraw();
 
 function sampleOf(state: State, pad: number): Sample | undefined {
@@ -1031,6 +1052,7 @@ function saveState(state: State): void {
         threshold: state.threshold,
         inputIndex: state.inputIndex,
         inputName: state.inputName,
+        introSeen: state.introSeen,
         kit: state.kit,
         patterns: state.patterns,
         library: samples.map((s) => (s.path ? relative(PROJECT_ROOT, s.path) : s.name)),
@@ -1063,6 +1085,7 @@ function loadState(state: State): boolean {
     if (typeof raw.threshold === "number") state.threshold = clamp(raw.threshold, 0.05, 0.95);
     if (typeof raw.inputIndex === "number") state.inputIndex = raw.inputIndex;
     if (typeof raw.inputName === "string") state.inputName = raw.inputName;
+    if (raw.introSeen === true) state.introSeen = true;
 
     if (raw.kit && typeof raw.kit === "object") {
       const kit = raw.kit as Record<string, unknown>;
@@ -1146,19 +1169,96 @@ function contextEnter(state: State): void {
   }
 }
 
+function quitApp(state: State): void {
+  if (state.sampling) {
+    state.sampling.cancel();
+    state.sampling = null;
+  }
+  saveState(state);
+  appRef?.exit(0);
+}
+
+/** esc: leave the current screen/overlay rather than the app. */
+function goBack(state: State): void {
+  if (state.mode !== "sample") {
+    setMode(state, "sample");
+    state.status = "back to SAMPLE · ctrl+c quits";
+  } else {
+    state.status = "esc = back · ctrl+c = quit · F1-F5 = modes";
+  }
+}
+
+function scanSamples(): BrowseEntry[] {
+  const entries: BrowseEntry[] = [];
+  const dirs: [string, string][] = [
+    [SAMPLE_DIR, "samples"],
+    [RECORD_DIR, "recordings"],
+  ];
+  for (const [dir, label] of dirs) {
+    let names: string[] = [];
+    try {
+      names = readdirSync(dir).filter((f) => f.toLowerCase().endsWith(".wav"));
+    } catch {
+      continue;
+    }
+    names.sort();
+    for (const name of names) entries.push({ path: join(dir, name), label: name, where: label });
+  }
+  return entries;
+}
+
+function openBrowser(state: State): void {
+  state.browsing = true;
+  state.browseFiles = scanSamples();
+  state.browseCursor = 0;
+  state.status = state.browseFiles.length
+    ? `pick a .wav to load into pad ${state.cursor + 1}`
+    : "no .wav files in samples/ or recordings/";
+}
+
+function handleBrowseKey(state: State, key: Key): boolean {
+  const count = Math.max(1, state.browseFiles.length);
+  if (key.name === "escape") state.browsing = false;
+  else if (key.name === "up") state.browseCursor = (state.browseCursor + count - 1) % count;
+  else if (key.name === "down") state.browseCursor = (state.browseCursor + 1) % count;
+  else if (key.name === "enter") loadBrowseFile(state);
+  return true;
+}
+
+function loadBrowseFile(state: State): void {
+  const entry = state.browseFiles[state.browseCursor];
+  if (!entry) return;
+  const existing = samples.findIndex((s) => s.path === entry.path);
+  const sample = existing >= 0 ? samples[existing] : loadWav(entry.path);
+  state.browsing = false;
+  if (!sample) {
+    state.status = `could not read ${entry.label}`;
+    return;
+  }
+  pushUndo(state);
+  if (existing < 0) samples.push(sample);
+  state.kit.pads[state.cursor] = existing >= 0 ? existing : samples.length - 1;
+  state.status = `loaded ${entry.label} → pad ${state.cursor + 1}`;
+}
+
 function handleKey(state: State, key: Key): boolean {
+  if (matchesShortcut(key, "ctrl+c") || matchesShortcut(key, "ctrl+q")) {
+    quitApp(state);
+    return true;
+  }
+  if (state.intro) {
+    state.intro = false;
+    state.introSeen = true;
+    return true;
+  }
   if (state.picking) return handlePickerKey(state, key);
+  if (state.browsing) return handleBrowseKey(state, key);
   if (state.help) {
     state.help = false;
     return true;
   }
-  if (key.name === "escape" || matchesShortcut(key, "ctrl+c")) {
-    if (state.sampling) {
-      state.sampling.cancel();
-      state.sampling = null;
-    }
-    saveState(state);
-    appRef?.exit(0);
+  if (key.name === "escape") {
+    goBack(state);
     return true;
   }
   if (key.name === "mouse") return handleMouse(state, key);
@@ -1270,6 +1370,7 @@ function handleKey(state: State, key: Key): boolean {
     if (ch === "=" || ch === "+") return (switchSeq(state, state.curSeq + 1), true);
     if (ch === "t") return (tapTempo(state), true);
     if (ch === "n") return (cyclePadSample(state), true);
+    if (ch === "o") return (openBrowser(state), true);
     if (ch === "b") return (toggleMute(state), true);
     if (ch === "i") return (openPicker(state, "choose"), true);
     if (ch === "g") return (cycleSwing(state), true);
@@ -1299,11 +1400,11 @@ function handleKey(state: State, key: Key): boolean {
 // ---------------------------------------------------------------------------
 
 const MODE_HINTS: Record<Mode, string> = {
-  sample: "F2:chop  F3:record  tab/[ ]:knob  p:page  n:sample  b:mute",
-  chop: "pads=slices  [ ]:chop  l:regions  backspace:reset  F1:kit",
-  record: "tap pad=record  i:input  l:length  F1:view",
-  seq: "space:play  ctrl+r:rec  enter:step  , .:move  -/=:sequence",
-  song: "arrows:pick  enter:add  , .:pos  backspace:remove  space:play",
+  sample: "tap pads to play · F2 chop · F3 record · tab/[ ] knobs · o load sample",
+  chop: "tap pads = slices · F1 back to your kit · l = how many slices",
+  record: "tap a pad to record into it · i = pick input · F1 back",
+  seq: "space play · ctrl+r record taps · enter add a hit · F1 back",
+  song: "arrows pick · enter add · space play song · F1 back",
 };
 
 function view(state: State, frame: Frame): void {
@@ -1334,6 +1435,8 @@ function view(state: State, frame: Frame): void {
 
   if (state.help) drawHelp(state, frame);
   if (state.picking) drawPicker(state, frame);
+  if (state.browsing) drawBrowser(state, frame);
+  if (state.intro) drawIntro(state, frame);
 }
 
 function drawHeader(state: State, frame: Frame, rect: Rect): void {
@@ -1366,15 +1469,21 @@ function drawModeBar(state: State, frame: Frame, rect: Rect): void {
   }
 
   const indicators: [string, string][] = [];
+  if (state.audioError) indicators.push(["! AUDIO", C.rec]);
   if (state.sampling) indicators.push(["● SMP", C.rec]);
   if (state.seqRecord) indicators.push(["● REC", C.rec]);
   if (state.metronome) indicators.push(["MET", C.muted]);
   if (state.inputIndex !== null) indicators.push([`IN${state.inputIndex}`, C.faint]);
-  let ix = rect.columns - 2;
+
+  // Always-visible essentials on the right, then status indicators left of them.
+  const essentials = "? help   ctrl+c quit";
+  let ix = rect.columns - essentials.length - 2;
+  if (ix > x + 1) text(frame, ix, rect.y, essentials, { fg: C.muted });
+  else ix = rect.columns - 2;
   for (const [label, color] of indicators) {
     ix -= label.length + 1;
     if (ix <= x + 1) break;
-    text(frame, ix, rect.y, label, { fg: color, bold: label.startsWith("●") });
+    text(frame, ix, rect.y, label, { fg: color, bold: label.startsWith("●") || label.startsWith("!") });
   }
 }
 
@@ -1770,46 +1879,125 @@ function drawLegend(state: State, frame: Frame, rect: Rect): void {
 }
 
 function drawHelp(state: State, frame: Frame): void {
-  const items: [string, string][] = [
-    ["F1..F5", "modes: SAMPLE / CHOP / RECORD / SEQ / SONG"],
-    ["pads", "1-4 qwer asdf zxcv or click (play)"],
-    ["arrows", "select pad  (SONG: pick sequence)"],
-    ["space", "play / stop  (in SONG: play the song)"],
-    ["tab  [  ]", "select / adjust the K1-K3 knobs"],
-    ["p", "next knob page (SAMPLE: TRIM/FX)"],
-    ["enter", "context action (step / add / record)"],
-    ["backspace", "context: reset pad / clear step / remove"],
-    ["delete", "clear the sequence / clear the song"],
+  const keys: [string, string][] = [
+    ["F1..F5", "switch mode: SAMPLE / CHOP / RECORD / SEQ / SONG"],
+    ["esc", "back (leave the current screen)"],
+    ["ctrl+c", "quit (saves everything)"],
+    ["pads", "1-4 / qwer / asdf / zxcv, or click — play that pad"],
+    ["space", "play / stop the beat"],
+    ["ctrl+r", "record your pad taps into the sequence"],
+    ["F3 or ctrl+e", "record audio from the mic into a pad"],
+    ["F2", "chop the selected pad's sample across the pads"],
+    ["arrows", "pick a pad (in SONG: pick a sequence)"],
+    ["enter", "do the main thing here (step / add / record)"],
+    ["tab  then  [ ]", "choose a knob, then turn it down / up"],
+    ["p", "next knob page (SAMPLE has TRIM and FX)"],
+    ["o", "load a .wav from disk into the selected pad"],
+    ["n", "cycle to the next already-loaded sound"],
+    ["b", "mute this pad in the pattern"],
     ["-  =", "previous / next sequence"],
-    ["n", "cycle the pad's sample"],
-    ["b", "mute the pad in patterns"],
-    ["m  g  t", "metronome / swing / tap tempo"],
-    ["l", "length: pattern / regions / record"],
-    ["ctrl+r", "record into the sequence"],
-    ["ctrl+e", "jump to RECORD and capture a pad"],
-    ["i  ctrl+d", "choose the audio input device"],
-    ["ctrl+z / y", "undo / redo"],
-    ["ctrl+s / o", "save / load state.json"],
-    ["esc", "quit (saves)"],
+    ["ctrl+z  ctrl+y", "undo / redo"],
+    ["ctrl+s  ctrl+o", "save / load state.json"],
   ];
-  const keyW = Math.max(...items.map((i) => i[0].length));
-  const descW = Math.max(...items.map((i) => i[1].length));
-  const width = Math.min(keyW + descW + 4, frame.rect.columns - 4, 84);
+  const keyW = Math.max(...keys.map((k) => k[0].length));
+  const rows: [string, string?][] = [
+    ["A sampler, like an Akai MPC. Pads play sounds; F1-F5 switch modes."],
+    [""],
+    ["KEYS", ""],
+    ...keys,
+    [""],
+    ["WHERE THINGS ARE", ""],
+    [`sounds live in   ${relative(PROJECT_ROOT, SAMPLE_DIR)}/ and ${relative(PROJECT_ROOT, RECORD_DIR)}/`],
+    [`your project is   ${relative(PROJECT_ROOT, STATE_PATH)}`],
+    [`audio backend     ${backend.afplay ? "afplay ok" : "afplay MISSING"} · ${backend.ffmpeg ? "ffmpeg ok" : "ffmpeg missing"}`],
+  ];
+  if (state.audioError) rows.push([`last audio error   ${state.audioError.slice(0, 60)}`]);
+
+  const descW = Math.max(0, ...keys.map((k) => k[1].length));
+  const plainW = Math.max(0, ...rows.filter((r) => r[1] === undefined).map((r) => r[0].length));
+  const width = Math.min(96, Math.max(keyW + descW + 4, plainW + 4), frame.rect.columns - 4);
   const maxRows = Math.max(4, frame.rect.rows - 4);
-  const shown = items.slice(0, maxRows - 2);
-  const box = center(frame.rect, width, shown.length + 3);
+  const shown = rows.slice(0, maxRows - 1);
+  const box = center(frame.rect, width, shown.length + 2);
   paint(frame, box, { bg: C.bg });
   const inner = drawBox(frame.cells, box, {
     border: "double",
     style: frame.styles.style({ fg: C.accent }),
-    title: " HELP ",
+    title: " HELP — any key closes ",
     titleStyle: frame.styles.style({ fg: C.accent, bold: true }),
   });
-  text(frame, inner.x, inner.y, `any key closes  ·  current mode: ${state.mode}`, { fg: C.faint }, inner);
-  shown.forEach(([k, d], i) => {
-    text(frame, inner.x, inner.y + 1 + i, k, { fg: C.text, bold: true }, inner);
-    text(frame, inner.x + keyW + 2, inner.y + 1 + i, d, { fg: C.muted }, inner);
+  shown.forEach(([key, desc], i) => {
+    const y = inner.y + i;
+    if (desc === "") {
+      text(frame, inner.x, y, key, { fg: C.accent, bold: true }, inner);
+    } else if (desc === undefined) {
+      text(frame, inner.x, y, key, { fg: C.muted }, inner);
+    } else {
+      text(frame, inner.x, y, key, { fg: C.text, bold: true }, inner);
+      text(frame, inner.x + keyW + 2, y, desc, { fg: C.muted }, inner);
+    }
   });
+}
+
+function drawIntro(state: State, frame: Frame): void {
+  const lines: string[] = [
+    "term-mpc is a sampler — like an Akai MPC, in your terminal.",
+    "",
+    "  1.  Tap the pads to hear sounds.",
+    "      keys: 1 2 3 4 / q w e r / a s d f / z x c v   (or click)",
+    "  2.  space plays the beat. ctrl+r records what you tap.",
+    "  3.  F3 records your mic into a pad. F2 slices a sample.",
+    "      F5 arranges a song. F4 is the step sequencer.",
+    "",
+    "  F1-F5 switch modes · esc goes back · ? help · ctrl+c quit",
+  ];
+  const width = Math.min(76, frame.rect.columns - 4);
+  const box = center(frame.rect, width, lines.length + 3);
+  paint(frame, box, { bg: C.bg });
+  const inner = drawBox(frame.cells, box, {
+    border: "double",
+    style: frame.styles.style({ fg: C.accent, bold: true }),
+    title: " GETTING STARTED ",
+    titleStyle: frame.styles.style({ fg: C.accent, bold: true }),
+  });
+  lines.forEach((line, i) => text(frame, inner.x, inner.y + i, line, { fg: C.text }, inner));
+  text(frame, inner.x, inner.y + inner.rows - 1, "press any key to start", { fg: C.faint }, inner);
+}
+
+function drawBrowser(state: State, frame: Frame): void {
+  const maxList = Math.max(3, frame.rect.rows - 8);
+  const rows = Math.min(Math.max(1, state.browseFiles.length), maxList);
+  const width = Math.min(60, frame.rect.columns - 4);
+  const box = center(frame.rect, width, rows + 4);
+  paint(frame, box, { bg: C.bg });
+  const inner = drawBox(frame.cells, box, {
+    border: "double",
+    style: frame.styles.style({ fg: C.accent }),
+    title: ` LOAD SAMPLE into pad ${state.cursor + 1} `,
+    titleStyle: frame.styles.style({ fg: C.accent, bold: true }),
+  });
+  if (state.browseFiles.length === 0) {
+    text(frame, inner.x, inner.y, "no .wav files in samples/ or recordings/", { fg: C.muted }, inner);
+    return;
+  }
+  const start = Math.max(0, Math.min(state.browseCursor - Math.floor(rows / 2), state.browseFiles.length - rows));
+  for (let i = 0; i < rows; i++) {
+    const entry = state.browseFiles[start + i];
+    if (!entry) break;
+    const selected = start + i === state.browseCursor;
+    const label = `${selected ? "▸" : " "} ${entry.label.padEnd(22)} ${entry.where}/`;
+    text(
+      frame,
+      inner.x,
+      inner.y + i,
+      label.slice(0, width - 2),
+      selected ? { fg: "#000000", bg: C.accent, bold: true } : { fg: C.text },
+      inner,
+    );
+  }
+  if (rows < inner.rows) {
+    text(frame, inner.x, inner.y + inner.rows - 1, "↑↓ choose   enter load   esc cancel", { fg: C.faint }, inner);
+  }
 }
 
 function drawPicker(state: State, frame: Frame): void {
@@ -1863,7 +2051,22 @@ function main(): void {
     return;
   }
   const state = makeState();
-  if (loadState(state)) state.status = "loaded state.json — F4 SEQ, F5 SONG";
+  setAudioErrorHandler((message) => {
+    state.audioError = message;
+    state.status = message;
+    appRef?.redraw();
+  });
+  backend = audioBackend();
+  const loaded = loadState(state);
+  if (!backend.afplay) {
+    state.audioError = "afplay not found";
+    state.status = "NO SOUND: afplay not found (macOS). Press ? for help.";
+  } else if (!backend.ffmpeg) {
+    state.status = "note: ffmpeg not found — recording/chop/trim need it";
+  } else if (loaded) {
+    state.status = "loaded state.json — F4 SEQ, F5 SONG · ? help";
+  }
+  state.intro = !state.introSeen;
   appRef = runApp({
     view: (frame) => view(state, frame),
     keys: (key) => handleKey(state, key),
@@ -1873,6 +2076,7 @@ function main(): void {
 
 function smoke(): void {
   const state = makeState();
+  if (process.env.TERM_MPC_INTRO === "1") state.intro = true;
   const cols = Number(process.env.TERM_MPC_COLS) || 100;
   const rows = Number(process.env.TERM_MPC_ROWS) || 32;
   const app = createTestApp({
@@ -1882,6 +2086,16 @@ function smoke(): void {
     columns: cols,
     rows,
   });
+  if (process.env.TERM_MPC_INTRO === "1") {
+    if (process.env.TERM_MPC_DUMP_HELP) console.log(app.screen().join("\n") + "\n");
+    app.press("x"); // dismiss the intro
+  }
+  if (process.env.TERM_MPC_BROWSE === "1") {
+    app.press("o");
+    app.settle();
+    if (process.env.TERM_MPC_DUMP_HELP) console.log(app.screen().join("\n") + "\n");
+    app.press("escape"); // close the browser
+  }
   app.press("1"); // trigger pad
   app.press("f2"); // CHOP
   app.press("l"); // regions

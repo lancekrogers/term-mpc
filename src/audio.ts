@@ -7,6 +7,7 @@
 // Every child goes through proc.ts: capped concurrency, a stuck watchdog, and
 // reaping on exit/signals — afplay spawned here once left 531 orphans behind.
 import { spawnTracked, STUCK_MS, envInt } from "./proc.ts";
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -38,6 +39,28 @@ export interface PadSound {
 export const defaultSound = (): PadSound => ({ start: 0, end: 1, tune: 0.5, filter: 1, level: 1 });
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+
+/** Where playback failures are reported (so the UI can say "no sound because…"). */
+let errorHandler: ((message: string) => void) | null = null;
+export function setAudioErrorHandler(handler: ((message: string) => void) | null): void {
+  errorHandler = handler;
+}
+function noteError(what: string, err: unknown): void {
+  const message = err instanceof Error ? err.message : String(err);
+  errorHandler?.(`${what} failed: ${message}`);
+}
+
+/** Whether the audio backends are on PATH — used to warn instead of silently failing. */
+export function audioBackend(): { afplay: boolean; ffmpeg: boolean } {
+  const has = (bin: string) => {
+    try {
+      return spawnSync("which", [bin], { stdio: "ignore" }).status === 0;
+    } catch {
+      return false;
+    }
+  };
+  return { afplay: has(AFPLAY), ffmpeg: has(FFMPEG) };
+}
 
 export function rateOf(tune: number): number {
   return Math.pow(2, (clamp(tune, 0, 1) - 0.5) * 2);
@@ -75,7 +98,10 @@ function resolveSource(sample: Sample, startSec: number, filter: number, onReady
     if (cutoff) args.push("-af", `lowpass=f=${cutoff}`);
     args.push("-c:a", "pcm_s16le", out);
     const child = spawnTracked(RENDER_STUCK_MS, FFMPEG, args);
-    child.on("error", () => PENDING.delete(key));
+    child.on("error", (err) => {
+      PENDING.delete(key);
+      noteError("ffmpeg", err);
+    });
     child.on("exit", (code) => {
       PENDING.delete(key);
       if (code === 0 && existsSync(out)) {
@@ -106,7 +132,8 @@ export function triggerSample(sample: Sample, snd: PadSound, onReady: () => void
   // afplay's -t is media time, so a voice lives media/rate plus CoreAudio
   // startup; anything still alive past that plus STUCK_MS is wedged.
   const mediaSec = cut ? lengthSec : sample.duration - startSec;
-  spawnTracked((mediaSec / rate) * 1000 + STUCK_MS, AFPLAY, args);
+  const child = spawnTracked((mediaSec / rate) * 1000 + STUCK_MS, AFPLAY, args);
+  child.on("error", (err) => noteError("afplay", err));
 }
 
 /** Plays a file once at a volume: the metronome and other plain one-shots. */
@@ -114,5 +141,6 @@ export function playFile(path: string, volume = 1, mediaSec = 1): void {
   const args: string[] = [];
   if (Math.abs(volume - 1) > 0.01) args.push("-v", Math.max(0, volume).toFixed(2));
   args.push(path);
-  spawnTracked(mediaSec * 1000 + STUCK_MS, AFPLAY, args);
+  const child = spawnTracked(mediaSec * 1000 + STUCK_MS, AFPLAY, args);
+  child.on("error", (err) => noteError("afplay", err));
 }

@@ -39,6 +39,20 @@ Switch with **F1–F5**, or click the mode bar.
 
 Pads are always visible and — except in RECORD mode — always playable.
 
+## Getting around
+
+The mode bar's right edge always shows **`? help`** and **`ctrl+c quit`**, and
+the line just above the pads explains what the keys do **in the current mode**.
+
+- **`space`** play / stop · **`esc`** **back** (leaves the current screen) · **`?`** help
+- **pads**: `1 2 3 4` / `q w e r` / `a s d f` / `z x c v`, or click them
+- **`o`** load a `.wav` from `samples/` or `recordings/` into the selected pad
+  (the browser shows each file's folder)
+- **`ctrl+c`** (or `ctrl+q`) **quit** — your project saves automatically
+
+On first run you get a **GETTING STARTED** screen; `?` brings up the full list,
+including where sounds live (`samples/`, `recordings/`) and the project file.
+
 ## Making a beat
 
 1. `F4` (SEQ), `space` to play. Tap pads while playing to hear the kit.
