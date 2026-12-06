@@ -6,19 +6,24 @@ with the screen above the pads.
 
 ## The device
 
-With a large terminal (≥ 88×32) term-mpc draws the **whole MPC Sample**: the
-black top band (AKAI, MAIN VOLUME, the B1-B3 function buttons, the LCD, the
-speaker grille and the MPC SAMPLE logo), the cream body with the MODE buttons,
-the K1-K3 knobs, the PAD PLAY buttons, the 4×4 RGB pads with the hardware's
-shift labels printed between them, the fader, the encoder, the −/+ buttons, the
-record buttons and the STOP/PLAY transport.
+With a large terminal (≥ 88×36) term-mpc draws the **whole MPC Sample layout**:
+the top band (AKAI, the MAIN VOLUME slider, the B1-B3 function buttons and a
+large SCREEN), the MODE buttons on the left, the K1-K3 sliders and the 4×4 pad
+grid in the middle (with the hardware's shift labels printed between the rows),
+the PAD PLAY buttons and the sampler/transport on the right, and the LEVEL fader
+plus ERASE/NOTE REP on the left. It **scales with the window** — a taller
+terminal gets a bigger screen and taller pads instead of empty space.
 
-**Every control is clickable**, and the key printed on each button is its
-shortcut (so the interface is its own cheat sheet). Smaller terminals fall back
-to a compact console.
+**Every control is clickable, and the sliders are draggable**: press and drag
+the K1-K3 sliders, the MAIN volume and the LEVEL fader. The key printed on each
+button is its shortcut.
 
-Controls that the hardware has but term-mpc hasn't implemented yet are drawn
-dim: PAD FX / FLEX BEAT / FX SELECT, NOTE ON, REVERSE, 16 LEVELS, NOTE REPEAT.
+Colour follows **your terminal's palette** (ANSI colours, default background) —
+no baked-in theme — and a fill is used only for a hit or the one active control,
+so nothing glares.
+
+Controls the hardware has but term-mpc hasn't implemented yet are drawn dim:
+PAD FX / FLEX BEAT / FX SELECT, NOTE ON, REVERSE, 16 LEVELS, NOTE REPEAT.
 
 It is **mode-based** (like the device's mode buttons), so you never have to
 memorize a wall of shortcuts: the bottom of the screen always shows what the
@@ -101,16 +106,16 @@ Knobs are page-dependent, like the hardware's function pages:
 - Press `i` (or tap a pad when no input is chosen) to open the **input picker**;
   the choice is saved in `state.json`. `TERM_MPC_INPUT=':3'` preselects a
   device by index.
-- **System audio:** the picker's **first row is `SYSTEM AUDIO`** — it records
-  whatever the computer is playing by resolving to the first loopback/virtual
-  device it finds (`eqMac`, `Background Music`, `Loopback`, `BlackHole`,
-  `Soundflower`). Your machine has eqMac, Background Music and BlackHole 16ch
-  (tagged `🖥` in the picker); pick another with the arrows if you get silence —
-  `BlackHole` only carries audio when you route the system output to it
-  (Audio MIDI Setup), while `eqMac` / `Background Music` sit in the output
-  chain already and keep your speakers working.
-  Recording system audio also captures term-mpc's own pad output if pads play
-  during the take — which is how the hardware's **Resample** works.
+- **`ctrl+t` tests the input**: it plays a sound and listens on the chosen
+  device, then reports the level (`input test OK — [5] … heard it` or
+  `SILENT …`). Use it to confirm a device before recording.
+- **Routing matters for system audio.** If your output goes straight to your
+  speakers (on this machine it does — “Studio Display Speakers”), then *no*
+  loopback device carries any audio, so recording eqMac/Background Music/
+  BlackHole gives silence. Route the output through the loopback first: in
+  **Audio MIDI Setup** create a **Multi-Output Device** (BlackHole 16ch + your
+  speakers) and select it, or run **eqMac / Background Music**. Then pick that
+  device and `ctrl+t` should hear it.
 - **LENGTH** is `FREE` (up to 30 s) or `SEQ` (the current sequence's length) —
   `l` toggles it. Recording auto-stops at that length, or tap the pad again.
 - macOS asks for microphone permission the first time.

@@ -9,7 +9,7 @@
 //
 // Pads are always visible and (except in RECORD mode) always playable.
 // Audio: afplay one-shots; START/FILTER segments pre-rendered via ffmpeg.
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
 import {
   center,
@@ -59,28 +59,28 @@ const MODES = [
 ] as const;
 type Mode = (typeof MODES)[number]["id"];
 
-const SAMPLE_COLORS: Record<string, string> = {
-  "kick.wav": "#ff6b6b",
-  "snare.wav": "#ffd166",
-  "hihat.wav": "#4dd0e1",
-  "clap.wav": "#c77dff",
-  "tick.wav": "#9fe870",
+const SAMPLE_COLORS: Record<string, number> = {
+  "kick.wav": 9,
+  "snare.wav": 11,
+  "hihat.wav": 14,
+  "clap.wav": 13,
+  "tick.wav": 10,
 };
-const PALETTE = ["#ff6b6b", "#ffd166", "#4dd0e1", "#c77dff", "#9fe870", "#ff9f6b", "#6ba7ff", "#ff6bd6"];
+const PALETTE = [9, 11, 14, 13, 10, 12, 6, 5];
 
 const C = {
-  bg: "#0e0f12",
-  panel: "#15171c",
-  line: "#3a3d45",
-  text: "#d7dae0",
-  muted: "#7c828e",
-  faint: "#4a4e57",
-  accent: "#ffb454",
-  play: "#7cfc9a",
-  rec: "#ff5c5c",
-  slice: "#ffe066",
-  selected: "#ffffff",
-};
+  bg: "default",
+  panel: 0,
+  line: 8,
+  text: 7,
+  muted: 8,
+  faint: 8,
+  accent: 11,
+  play: 10,
+  rec: 9,
+  slice: 14,
+  selected: 15,
+} as const;
 
 const samples: Sample[] = SAMPLE_FILES.map((f) => loadWav(join(SAMPLE_DIR, f))).filter(
   (s): s is Sample => s !== null,
@@ -176,6 +176,12 @@ interface State {
   deviceHits: Control[];
   shift: boolean;
   muteMode: boolean;
+  /** Slider control id being dragged with the mouse. */
+  dragId: string | null;
+  /** Main output volume, 0..1. */
+  master: number;
+  /** True while an input self-test is running. */
+  testing: boolean;
   // onboarding + diagnostics
   intro: boolean;
   introSeen: boolean;
@@ -251,6 +257,9 @@ function makeState(): State {
     deviceHits: [],
     shift: false,
     muteMode: false,
+    dragId: null,
+    master: 1,
+    testing: false,
     intro: false,
     introSeen: false,
     audioError: null,
@@ -275,8 +284,8 @@ function sampleOf(state: State, pad: number): Sample | undefined {
   return samples[state.kit.pads[pad]];
 }
 
-function colorOf(sample: Sample | undefined): string {
-  if (!sample) return C.muted;
+function colorOf(sample: Sample | undefined): number {
+  if (!sample) return 8;
   if (SAMPLE_COLORS[sample.name]) return SAMPLE_COLORS[sample.name];
   let h = 0;
   for (let i = 0; i < sample.name.length; i++) h = (h * 31 + sample.name.charCodeAt(i)) >>> 0;
@@ -285,7 +294,13 @@ function colorOf(sample: Sample | undefined): string {
 
 function soundOf(state: State, pad: number): PadSound {
   const k = state.kit;
-  return { start: k.start[pad], end: k.end[pad], tune: k.tune[pad], filter: k.filter[pad], level: k.level[pad] };
+  return {
+    start: k.start[pad],
+    end: k.end[pad],
+    tune: k.tune[pad],
+    filter: k.filter[pad],
+    level: k.level[pad] * state.master,
+  };
 }
 
 function pct(v: number): string {
@@ -696,7 +711,9 @@ function finishSample(state: State, then?: () => void): void {
       const rel = relative(PROJECT_ROOT, rec.path);
       const silent = Math.max(...s.peaks) < 0.01;
       if (silent) {
-        state.status = `recorded pad ${recPad + 1} — silent, try another input (i) · ${rel}`;
+        state.status = isSystemName(state.inputName)
+          ? `pad ${recPad + 1}: SILENT. System audio must be routed through a loopback — in Audio MIDI Setup make a Multi-Output Device (BlackHole 16ch + your speakers) and select it, or run eqMac / Background Music. ctrl+t tests it.`
+          : `recorded pad ${recPad + 1} — silent, try another input (i) · ${rel}`;
       } else if (s.duration < elapsed * 0.45) {
         state.status = `pad ${recPad + 1}: only ${s.duration.toFixed(2)}s of ${elapsed.toFixed(1)}s captured — check the input (i)`;
       } else {
@@ -835,9 +852,11 @@ function adjustKnob(state: State, dir: number): void {
 interface KnobDef {
   label: string;
   display: string;
-  /** 0..1 for the meter. */
+  /** 0..1 for the slider position. */
   meter: number;
   apply: (dir: number) => void;
+  /** Set from a 0..1 slider drag, when the value is continuous. */
+  set?: (v: number) => void;
 }
 interface KnobPage {
   title: string;
@@ -893,6 +912,9 @@ function knobPages(state: State): KnobPage[] {
               k.tune[src] = clamp(k.tune[src] + d * 0.05, 0, 1);
               state.status = `tune ${rateOf(k.tune[src]).toFixed(2)}x`;
             },
+            set: (v) => {
+              k.tune[src] = clamp(v, 0, 1);
+            },
           },
         ],
       },
@@ -911,6 +933,9 @@ function knobPages(state: State): KnobPage[] {
               state.bpm = clamp(state.bpm + d, 40, 240);
               state.status = `BPM ${state.bpm}`;
             },
+            set: (v) => {
+              state.bpm = clamp(Math.round(40 + v * 200), 40, 240);
+            },
           },
           {
             label: "SWING",
@@ -919,6 +944,9 @@ function knobPages(state: State): KnobPage[] {
             apply: (d) => {
               state.swing = clamp(state.swing + d * 0.1, 0, 0.6);
               state.status = `swing ${Math.round(state.swing * 100)}%`;
+            },
+            set: (v) => {
+              state.swing = clamp(v * 0.6, 0, 0.6);
             },
           },
           {
@@ -970,6 +998,9 @@ function knobPages(state: State): KnobPage[] {
             k.start[p] = clamp(k.start[p] + d * 0.02, 0, k.end[p] - 0.03);
             state.status = `start ${pct(k.start[p])}`;
           },
+          set: (v) => {
+            k.start[p] = clamp(v, 0, k.end[p] - 0.03);
+          },
         },
         {
           label: "END",
@@ -979,6 +1010,9 @@ function knobPages(state: State): KnobPage[] {
             k.end[p] = clamp(k.end[p] + d * 0.02, k.start[p] + 0.03, 1);
             state.status = `end ${pct(k.end[p])}`;
           },
+          set: (v) => {
+            k.end[p] = clamp(v, k.start[p] + 0.03, 1);
+          },
         },
         {
           label: "TUNE",
@@ -987,6 +1021,9 @@ function knobPages(state: State): KnobPage[] {
           apply: (d) => {
             k.tune[p] = clamp(k.tune[p] + d * 0.05, 0, 1);
             state.status = `tune ${rateOf(k.tune[p]).toFixed(2)}x`;
+          },
+          set: (v) => {
+            k.tune[p] = clamp(v, 0, 1);
           },
         },
       ],
@@ -1003,6 +1040,9 @@ function knobPages(state: State): KnobPage[] {
             const hz = cutoffOf(k.filter[p]);
             state.status = `filter ${hz ? hz + "Hz" : "open"}`;
           },
+          set: (v) => {
+            k.filter[p] = clamp(v, 0, 1);
+          },
         },
         {
           label: "LEVEL",
@@ -1012,6 +1052,9 @@ function knobPages(state: State): KnobPage[] {
             k.level[p] = clamp(k.level[p] + d * 0.05, 0.05, 1);
             state.status = `level ${pct(k.level[p])}`;
           },
+          set: (v) => {
+            k.level[p] = clamp(v, 0.05, 1);
+          },
         },
         {
           label: "SWING",
@@ -1020,6 +1063,9 @@ function knobPages(state: State): KnobPage[] {
           apply: (d) => {
             state.swing = clamp(state.swing + d * 0.1, 0, 0.6);
             state.status = `swing ${Math.round(state.swing * 100)}%`;
+          },
+          set: (v) => {
+            state.swing = clamp(v * 0.6, 0, 0.6);
           },
         },
       ],
@@ -1168,23 +1214,120 @@ function loadState(state: State): boolean {
 // Input
 // ---------------------------------------------------------------------------
 
+function isSliderId(id: string): boolean {
+  return id === "mainvolume" || id === "fader" || /^knob[0-2]$/.test(id);
+}
+
+/** Sets a slider from the pointer position: x for horizontal, y for the fader. */
+function applySlider(state: State, id: string, mx: number, my: number, rect: Rect): void {
+  if (id === "fader") {
+    const frac = 1 - (my - rect.y) / Math.max(1, rect.rows - 1);
+    state.kit.level[state.cursor] = clamp(frac, 0.05, 1);
+    state.status = `pad ${state.cursor + 1} level ${Math.round(state.kit.level[state.cursor] * 100)}%`;
+    return;
+  }
+  const innerW = Math.max(1, rect.columns - 2);
+  const frac = clamp((mx - (rect.x + 1)) / Math.max(1, innerW - 1), 0, 1);
+  if (id === "mainvolume") {
+    state.master = frac;
+    state.status = `master volume ${Math.round(frac * 100)}%`;
+    return;
+  }
+  const idx = Number(id.slice(4));
+  state.knobSel = idx;
+  const pages = knobPages(state);
+  const page = pages[Math.min(state.knobPage, Math.max(0, pages.length - 1))];
+  const knob = page?.knobs[idx];
+  if (knob?.set) {
+    knob.set(frac);
+    const fresh = knobPages(state)[Math.min(state.knobPage, Math.max(0, pages.length - 1))]?.knobs[idx];
+    state.status = `K${idx + 1} ${fresh?.label ?? knob.label} ${fresh?.display ?? ""}`;
+  }
+}
+
 function handleMouse(state: State, key: Key): boolean {
   const m = key.mouse;
   if (!m) return true;
-  if (m.action !== "press" || m.button !== "left") return true;
-  const control = state.deviceHits.find((h) => insideRect(m.x, m.y, h.rect));
-  if (control) {
-    deviceControl(state, control.id);
+  if (m.action === "press" && m.button === "left") {
+    const control = state.deviceHits.find((h) => insideRect(m.x, m.y, h.rect));
+    if (control) {
+      if (isSliderId(control.id)) {
+        state.dragId = control.id;
+        applySlider(state, control.id, m.x, m.y, control.rect);
+      } else {
+        deviceControl(state, control.id);
+      }
+      return true;
+    }
+    const mode = state.modeHits.find((h) => insideRect(m.x, m.y, h));
+    if (mode?.mode) {
+      setMode(state, mode.mode);
+      return true;
+    }
+    const hit = state.padHits.find((h) => insideRect(m.x, m.y, h));
+    if (hit && hit.pad !== undefined) tapPad(state, hit.pad);
     return true;
   }
-  const mode = state.modeHits.find((h) => insideRect(m.x, m.y, h));
-  if (mode?.mode) {
-    setMode(state, mode.mode);
+  if (m.action === "drag" && state.dragId) {
+    const control = state.deviceHits.find((h) => h.id === state.dragId);
+    if (control) applySlider(state, state.dragId, m.x, m.y, control.rect);
     return true;
   }
-  const hit = state.padHits.find((h) => insideRect(m.x, m.y, h));
-  if (hit && hit.pad !== undefined) tapPad(state, hit.pad);
+  if (m.action === "release") {
+    state.dragId = null;
+    return true;
+  }
   return true;
+}
+
+/** ctrl+t: play a test sound and listen on the chosen input, then report the level. */
+function testInput(state: State): void {
+  if (state.testing) return;
+  if (state.sampling) {
+    finishSample(state);
+    return;
+  }
+  if (state.inputIndex === null) {
+    state.status = "choose an input first (i), then ctrl+t to test it";
+    return;
+  }
+  if (SMOKE) {
+    state.status = "input test skipped in smoke mode";
+    return;
+  }
+  try {
+    mkdirSync(RECORD_DIR, { recursive: true });
+  } catch {
+    /* ignore */
+  }
+  const path = join(RECORD_DIR, `test-${Date.now()}.wav`);
+  const tone = join(SAMPLE_DIR, "kick.wav");
+  for (let i = 0; i < 5; i++) setTimeout(() => playFile(tone, 1, 0.6), i * 320);
+  const rec = startRecording(path, state.inputIndex, 5);
+  state.testing = true;
+  const label = `[${state.inputIndex}] ${state.inputName || "input"}`;
+  const sys = isSystemName(state.inputName);
+  state.status = `testing ${label} — playing a test sound…`;
+  setTimeout(() => {
+    rec.stop().then((res) => {
+      state.testing = false;
+      const w = res.ok ? loadWav(path) : null;
+      const peak = w ? Math.max(...w.peaks) : 0;
+      try {
+        rmSync(path, { force: true });
+      } catch {
+        /* ignore */
+      }
+      if (peak > 0.01) {
+        state.status = `input test OK — ${label} heard it (peak ${peak.toFixed(2)})`;
+      } else if (sys) {
+        state.status = `input test: ${label} is SILENT. System audio must be routed through a loopback: in Audio MIDI Setup make a Multi-Output Device (BlackHole 16ch + your speakers) and select it, or run eqMac / Background Music.`;
+      } else {
+        state.status = `input test: ${label} is SILENT — try another input (i)`;
+      }
+      appRef?.redraw();
+    });
+  }, 2000);
 }
 
 function tapPad(state: State, pad: number): void {
@@ -1320,6 +1463,7 @@ function handleKey(state: State, key: Key): boolean {
     return true;
   }
 
+  if (matchesShortcut(key, "ctrl+t")) return (testInput(state), true);
   if (matchesShortcut(key, "ctrl+r")) return (toggleSeqRecord(state), true);
   if (matchesShortcut(key, "ctrl+e"))
     return (
@@ -1464,6 +1608,7 @@ function buildDeviceModel(state: State): DeviceModel {
       label: chop ? `${i + 1}${i < sliceCount ? " SLC" : ""}` : `${i + 1} ${name}`,
       color: colorOf(sample),
       flash: state.flash[i]?.value ?? 0,
+      level: state.kit.level[i],
       muted: state.kit.mute[i] && !chop,
       used: !chop && state.patterns[state.curSeq][i].slice(0, state.patternLen).some(Boolean),
       slice: chop && i < sliceCount,
@@ -1483,6 +1628,8 @@ function buildDeviceModel(state: State): DeviceModel {
     pads,
     cursor: state.cursor,
     knobs,
+    masterVolume: state.master,
+    dragging: state.dragId,
     knobTitle: page?.title ?? "KNOBS",
     knobPage: state.knobPage,
     knobPages: pages.length,
@@ -1620,7 +1767,7 @@ function deviceControl(state: State, id: string): void {
 const MODE_HINTS: Record<Mode, string> = {
   sample: "tap pads to play · F2 chop · F3 record · tab/[ ] knobs · o load sample",
   chop: "tap pads = slices · F1 back to your kit · l = how many slices",
-  record: "tap a pad to record · i = input or system audio · F1 back",
+  record: "tap a pad to record · i = input · ctrl+t = test it · F1 back",
   seq: "space play · ctrl+r record taps · enter add a hit · F1 back",
   song: "arrows pick · enter add · space play song · F1 back",
 };
@@ -2126,6 +2273,8 @@ function drawHelp(state: State, frame: Frame): void {
     ["ctrl+r", "record your pad taps into the sequence"],
     ["F3 or ctrl+e", "record audio from the mic into a pad"],
     ["i", "input device — the first row records system audio (the computer's output)"],
+    ["ctrl+t", "test the input: plays a sound and reports what it heard"],
+    ["drag", "click-drag the sliders, K1-K3, the LEVEL fader and MAIN volume"],
     ["F2", "chop the selected pad's sample across the pads"],
     ["arrows", "pick a pad (in SONG: pick a sequence)"],
     ["enter", "do the main thing here (step / add / record)"],
@@ -2313,6 +2462,17 @@ function main(): void {
     keys: (key) => handleKey(state, key),
     mouse: true,
   });
+  // TERM_MPC_INPUT gives only an index; look the name up so labels and the
+  // system-audio guidance know which device it is.
+  if (state.inputIndex !== null && !state.inputName) {
+    listAudioDevices().then((devices) => {
+      const match = devices.find((d) => d.index === state.inputIndex);
+      if (match) {
+        state.inputName = match.name;
+        appRef?.redraw();
+      }
+    });
+  }
 }
 
 function smoke(): void {
@@ -2354,6 +2514,7 @@ function smoke(): void {
   app.press("enter"); // add sequence
   const songScreen = app.screen().join("\n");
   app.press("f3"); // RECORD
+  app.press("ctrl+t"); // input self-test (no-op in smoke)
   app.press("i"); // input picker — first row is SYSTEM AUDIO
   app.press("enter"); // choose SYSTEM → resolves to a loopback device
   app.press("enter"); // record into the selected pad (smoke-blocked)
