@@ -1,48 +1,52 @@
 // Audio engine. Fast path is a fresh `afplay` per trigger (validated at ~2ms
-// overhead, inherently polyphonic). TUNE maps onto afplay's playback rate for
-// instant pitch/speed. TRIM (start offset) and FILTER (low-pass) aren't possible
-// with afplay alone, so those two are rendered on demand by ffmpeg into a cache
-// and played back once ready; the original is used until then.
+// overhead, inherently polyphonic). TUNE (playback rate), LENGTH (-t) and
+// LEVEL (volume) are instant afplay flags. START offset and FILTER need real
+// processing, so those render the segment through ffmpeg into a cache and play
+// the cached file once ready (the original plays until then).
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import type { Sample } from "./wav.ts";
 
-export interface KnobValues {
-  /** 0 = no trim, 1 = start 90% in. */
-  trim: number;
-  /** 0.5 = unity; maps to 0.5x..2x playback rate. */
-  tune: number;
-  /** 1 = fully open (bypass); lower = lower low-pass cutoff. */
-  filter: number;
-  /** Per-pad velocity, 0..1, multiplied into the playback volume. 1 by default. */
-  velocity?: number;
-}
-
+const FFMPEG = process.env.TERM_MPC_FFMPEG ?? "ffmpeg";
 const CACHE_DIR = join(tmpdir(), "term-mpc-cache");
 const CACHE = new Map<string, string>();
 const PENDING = new Set<string>();
 
+/** How a pad plays its sample. All positions are fractions of the sample. */
+export interface PadSound {
+  /** Start point, 0..1. */
+  start: number;
+  /** End point, 0..1 (must be > start). */
+  end: number;
+  /** 0.5 = unity; maps to 0.5x..2x playback rate. */
+  tune: number;
+  /** 1 = fully open (bypass); lower = lower low-pass cutoff. */
+  filter: number;
+  /** Playback level 0..1 (multiplied with the sample's makeup gain). */
+  level: number;
+}
+
+export const defaultSound = (): PadSound => ({ start: 0, end: 1, tune: 0.5, filter: 1, level: 1 });
+
+const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+
 export function rateOf(tune: number): number {
-  return Math.pow(2, (tune - 0.5) * 2);
+  return Math.pow(2, (clamp(tune, 0, 1) - 0.5) * 2);
 }
 
 /** 0..1 -> 200Hz..20kHz, or 0 for bypass. */
-function cutoffOf(filter: number): number {
+export function cutoffOf(filter: number): number {
   if (filter >= 0.995) return 0;
-  return Math.round(200 * Math.pow(2, filter * 6.6439));
+  return Math.round(200 * Math.pow(2, clamp(filter, 0, 1) * 6.6439));
 }
 
-function render(
-  src: string,
-  key: string,
-  trim: number,
-  filter: number,
-  duration: number,
-  onReady: () => void,
-): string {
-  if (trim <= 0.002 && filter >= 0.995) return src;
+/** Renders [startSec..] of the sample with a low-pass when needed; else the original. */
+function resolveSource(sample: Sample, startSec: number, filter: number, onReady: () => void): string {
+  const needsRender = startSec > 0.01 || cutoffOf(filter) !== 0;
+  if (!needsRender) return sample.path;
+  const key = `${basename(sample.path, ".wav")}-${Math.round(startSec * 50)}-${Math.round(filter * 64)}`;
   const cached = CACHE.get(key);
   if (cached) return cached;
   const out = join(CACHE_DIR, `${key}.wav`);
@@ -58,13 +62,12 @@ function render(
       /* ignore */
     }
     const args = ["-hide_banner", "-loglevel", "error", "-y"];
-    const ss = trim * duration;
-    if (ss > 0.01) args.push("-ss", ss.toFixed(3));
-    args.push("-i", src);
+    if (startSec > 0.01) args.push("-ss", startSec.toFixed(3));
+    args.push("-i", sample.path);
     const cutoff = cutoffOf(filter);
     if (cutoff) args.push("-af", `lowpass=f=${cutoff}`);
     args.push("-c:a", "pcm_s16le", out);
-    const child = spawn(process.env.TERM_MPC_FFMPEG ?? "ffmpeg", args, { stdio: "ignore" });
+    const child = spawn(FFMPEG, args, { stdio: "ignore" });
     child.on("error", () => PENDING.delete(key));
     child.on("exit", (code) => {
       PENDING.delete(key);
@@ -74,20 +77,23 @@ function render(
       }
     });
   }
-  return src;
+  return sample.path;
 }
 
-/** Triggers a pad: instantly starts afplay on the best available audio for the knobs. */
-export function triggerSample(sample: Sample, knobs: KnobValues, onReady: () => void): void {
-  const key = `${basename(sample.path, ".wav")}-${Math.round(knobs.trim * 128)}-${Math.round(
-    knobs.filter * 128,
-  )}`;
-  const src = render(sample.path, key, knobs.trim, knobs.filter, sample.duration, onReady);
+/** Plays a pad: instantly starts afplay honoring the pad's trim/tune/filter/level. */
+export function triggerSample(sample: Sample, snd: PadSound, onReady: () => void): void {
+  const start = clamp(snd.start, 0, 0.97);
+  const end = clamp(Math.max(snd.end, start + 0.02), 0, 1);
+  const startSec = start * sample.duration;
+  const lengthSec = (end - start) * sample.duration;
+
+  const src = resolveSource(sample, startSec, snd.filter, onReady);
   const args: string[] = [];
-  const rate = rateOf(knobs.tune);
+  if (lengthSec < sample.duration - 0.03) args.push("-t", lengthSec.toFixed(3));
+  const rate = rateOf(snd.tune);
   if (Math.abs(rate - 1) > 0.001) args.push("-r", rate.toFixed(4));
-  const volume = sample.gain * (knobs.velocity ?? 1);
-  if (Math.abs(volume - 1) > 0.01) args.push("-v", Math.max(0, volume).toFixed(3));
+  const volume = sample.gain * clamp(snd.level, 0.05, 4);
+  if (Math.abs(volume - 1) > 0.02) args.push("-v", volume.toFixed(3));
   args.push(src);
   spawn("afplay", args, { stdio: "ignore" }).on("error", () => {
     /* ignore */

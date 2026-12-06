@@ -1,14 +1,18 @@
-// Audio input: records from a chosen input device into a WAV via ffmpeg's
-// avfoundation backend (macOS). The recording runs in the background and is
-// stopped by writing `q` to ffmpeg's stdin (or killed as a fallback).
+// Audio input: records from a chosen input device with ffmpeg's avfoundation
+// backend (macOS).
 //
-// Device indices come from `listAudioDevices` (the `[n]` in avfoundation's
-// device list). The ffmpeg binary can be overridden with TERM_MPC_FFMPEG.
+// ffmpeg streams raw PCM to stdout and we keep it in memory; stopping kills the
+// process and writes a correct WAV ourselves. That is deliberate: writing to a
+// file and stopping ffmpeg with `q`/signals proved unreliable (stdin isn't a
+// TTY, and some audio drivers block SIGINT/SIGTERM), which left processes
+// holding the device and truncated files.
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 
 const FFMPEG = process.env.TERM_MPC_FFMPEG ?? "ffmpeg";
-const MAX_SECONDS = 30;
+const SAMPLE_RATE = 44100;
+const CHANNELS = 1;
+const BYTES_PER_SAMPLE = 2;
 
 export interface AudioDevice {
   index: number;
@@ -18,13 +22,14 @@ export interface AudioDevice {
 export interface RecordResult {
   ok: boolean;
   error?: string;
+  bytes?: number;
 }
 
 export interface Recording {
   path: string;
-  /** Gracefully stops ffmpeg and resolves when the file is written (or fails). */
+  /** Stops, writes the WAV, and resolves once it is on disk. */
   stop: () => Promise<RecordResult>;
-  /** Kills ffmpeg now, without waiting: for quitting mid-record. */
+  /** Kills the capture now without writing anything: for quitting mid-record. */
   cancel: () => void;
 }
 
@@ -60,72 +65,115 @@ export function listAudioDevices(): Promise<AudioDevice[]> {
   });
 }
 
-export function startRecording(outPath: string, inputIndex: number): Recording {
+function wavFromPcm(pcm: Buffer): Buffer {
+  const header = Buffer.alloc(44);
+  header.write("RIFF", 0);
+  header.writeUInt32LE(36 + pcm.length, 4);
+  header.write("WAVE", 8);
+  header.write("fmt ", 12);
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20); // PCM
+  header.writeUInt16LE(CHANNELS, 22);
+  header.writeUInt32LE(SAMPLE_RATE, 24);
+  header.writeUInt32LE(SAMPLE_RATE * CHANNELS * BYTES_PER_SAMPLE, 28);
+  header.writeUInt16LE(CHANNELS * BYTES_PER_SAMPLE, 32);
+  header.writeUInt16LE(16, 34);
+  header.write("data", 36);
+  header.writeUInt32LE(pcm.length, 40);
+  return Buffer.concat([header, pcm]);
+}
+
+/** Starts capturing from avfoundation device `inputIndex` to `outPath`. */
+export function startRecording(outPath: string, inputIndex: number, maxSeconds = 30): Recording {
   const child = spawn(
     FFMPEG,
     [
       "-hide_banner",
       "-loglevel",
       "error",
+      "-nostdin",
       "-f",
       "avfoundation",
       "-i",
       `:${inputIndex}`,
       "-ac",
-      "1",
+      String(CHANNELS),
       "-ar",
-      "44100",
+      String(SAMPLE_RATE),
       "-t",
-      String(MAX_SECONDS),
-      "-y",
-      outPath,
+      String(Math.max(1, Math.round(maxSeconds))),
+      "-f",
+      "s16le",
+      "-",
     ],
-    { stdio: ["pipe", "ignore", "pipe"] },
+    { stdio: ["ignore", "pipe", "pipe"] },
   );
 
+  const chunks: Buffer[] = [];
+  let bytes = 0;
   let stderr = "";
+  child.stdout?.on("data", (chunk: Buffer) => {
+    chunks.push(chunk);
+    bytes += chunk.length;
+  });
   child.stderr?.on("data", (chunk) => {
     stderr += String(chunk);
     if (stderr.length > 4000) stderr = stderr.slice(-4000);
   });
 
   let settled = false;
+  let resolveDone: (result: RecordResult) => void = () => {};
   const done = new Promise<RecordResult>((resolve) => {
-    child.on("error", (err) => {
-      settled = true;
-      resolve({ ok: false, error: err.message });
-    });
-    child.on("exit", (code) => {
-      if (settled) return;
-      settled = true;
-      // A killed ffmpeg can still have written a valid file, so trust the file.
-      if (existsSync(outPath)) resolve({ ok: true });
-      else {
-        const tail = stderr.trim().split("\n").filter(Boolean).slice(-2).join(" ");
-        resolve({ ok: false, error: tail || `ffmpeg exit ${code}` });
-      }
-    });
+    resolveDone = resolve;
   });
 
-  return {
-    path: outPath,
-    stop: () => {
+  function finalize(code: number | null): void {
+    if (settled) return;
+    settled = true;
+    if (bytes > 0) {
       try {
-        child.stdin?.write("q");
-      } catch {
-        /* ignore */
+        writeFileSync(outPath, wavFromPcm(Buffer.concat(chunks)));
+        resolveDone({ ok: true, bytes });
+        return;
+      } catch (err) {
+        resolveDone({ ok: false, error: (err as Error).message });
+        return;
       }
-      const timer = setTimeout(() => cancel(), 1500);
-      return done.finally(() => clearTimeout(timer));
-    },
-    cancel,
-  };
+    }
+    const tail = stderr.trim().split("\n").filter(Boolean).slice(-2).join(" ");
+    resolveDone({ ok: false, error: tail || `ffmpeg exit ${code}` });
+  }
 
-  function cancel() {
+  child.on("error", (err) => {
+    if (settled) return;
+    settled = true;
+    resolveDone({ ok: false, error: err.message });
+  });
+  child.on("close", (code) => finalize(code));
+
+  function kill(signal: NodeJS.Signals): void {
     try {
-      child.kill("SIGINT");
+      child.kill(signal);
     } catch {
       /* ignore */
     }
   }
+
+  return {
+    path: outPath,
+    stop: () => {
+      kill("SIGKILL");
+      // If SIGKILL is somehow ignored (a blocked driver), force-close the pipe
+      // so ffmpeg gets SIGPIPE and exits; finalize resolves either way.
+      const guard = setTimeout(() => {
+        try {
+          child.stdout?.destroy();
+        } catch {
+          /* ignore */
+        }
+      }, 500);
+      return done.finally(() => clearTimeout(guard));
+    },
+    cancel: () => kill("SIGKILL"),
+  };
 }
