@@ -14,6 +14,30 @@ const FFMPEG = process.env.TERM_MPC_FFMPEG ?? "ffmpeg";
 const SAMPLE_RATE = 44100;
 const CHANNELS = 1;
 const BYTES_PER_SAMPLE = 2;
+const COMMON_RATES = [8000, 11025, 16000, 22050, 32000, 44100, 48000, 88200, 96000, 192000];
+
+/**
+ * The device's true sample rate, derived from the samples actually captured over
+ * wall-clock time. avfoundation can misreport a device's rate (e.g. the Studio
+ * Display Microphone claims 96 kHz but runs ~44.1 kHz); forcing `-ar` against a
+ * wrong rate resamples with a low-pass at the wrong frequency, which both muffles
+ * the audio and halves its length. So we capture at the native rate and label the
+ * file with the rate we measured, snapping to the nearest common rate.
+ */
+function estimateRate(samples: number, spanSec: number): number {
+  if (spanSec < 0.12) return SAMPLE_RATE;
+  const est = samples / spanSec;
+  let best = SAMPLE_RATE;
+  let bestErr = Infinity;
+  for (const rate of COMMON_RATES) {
+    const err = Math.abs(est - rate) / rate;
+    if (err < bestErr) {
+      bestErr = err;
+      best = rate;
+    }
+  }
+  return bestErr <= 0.06 ? best : Math.round(est / 50) * 50;
+}
 /** Listing devices is quick; a wedged probe dies and reports "none". */
 const PROBE_STUCK_MS = envInt("TERM_MPC_PROBE_STUCK_MS", 15000);
 
@@ -26,6 +50,8 @@ export interface RecordResult {
   ok: boolean;
   error?: string;
   bytes?: number;
+  /** The sample rate we wrote the WAV at (measured from the capture). */
+  rate?: number;
 }
 
 export interface Recording {
@@ -68,7 +94,7 @@ export function listAudioDevices(): Promise<AudioDevice[]> {
   });
 }
 
-function wavFromPcm(pcm: Buffer): Buffer {
+function wavFromPcm(pcm: Buffer, sampleRate: number): Buffer {
   const header = Buffer.alloc(44);
   header.write("RIFF", 0);
   header.writeUInt32LE(36 + pcm.length, 4);
@@ -77,8 +103,8 @@ function wavFromPcm(pcm: Buffer): Buffer {
   header.writeUInt32LE(16, 16);
   header.writeUInt16LE(1, 20); // PCM
   header.writeUInt16LE(CHANNELS, 22);
-  header.writeUInt32LE(SAMPLE_RATE, 24);
-  header.writeUInt32LE(SAMPLE_RATE * CHANNELS * BYTES_PER_SAMPLE, 28);
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(sampleRate * CHANNELS * BYTES_PER_SAMPLE, 28);
   header.writeUInt16LE(CHANNELS * BYTES_PER_SAMPLE, 32);
   header.writeUInt16LE(16, 34);
   header.write("data", 36);
@@ -105,8 +131,6 @@ export function startRecording(outPath: string, inputIndex: number, maxSeconds =
       `:${inputIndex}`,
       "-ac",
       String(CHANNELS),
-      "-ar",
-      String(SAMPLE_RATE),
       "-t",
       String(seconds),
       "-f",
@@ -118,8 +142,12 @@ export function startRecording(outPath: string, inputIndex: number, maxSeconds =
 
   const chunks: Buffer[] = [];
   let bytes = 0;
+  let firstAt = 0;
+  let lastAt = 0;
   let stderr = "";
   child.stdout?.on("data", (chunk: Buffer) => {
+    if (firstAt === 0) firstAt = Date.now();
+    lastAt = Date.now();
     chunks.push(chunk);
     bytes += chunk.length;
   });
@@ -139,8 +167,10 @@ export function startRecording(outPath: string, inputIndex: number, maxSeconds =
     settled = true;
     if (bytes > 0) {
       try {
-        writeFileSync(outPath, wavFromPcm(Buffer.concat(chunks)));
-        resolveDone({ ok: true, bytes });
+        const spanSec = firstAt > 0 && lastAt > firstAt ? (lastAt - firstAt) / 1000 : 0;
+        const rate = estimateRate(bytes / BYTES_PER_SAMPLE, spanSec);
+        writeFileSync(outPath, wavFromPcm(Buffer.concat(chunks), rate));
+        resolveDone({ ok: true, bytes, rate });
         return;
       } catch (err) {
         resolveDone({ ok: false, error: (err as Error).message });

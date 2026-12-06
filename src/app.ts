@@ -34,7 +34,7 @@ import { loadWav, type Sample } from "./wav.ts";
 
 const SAMPLE_DIR = join(import.meta.dirname, "..", "samples");
 const PROJECT_ROOT = join(import.meta.dirname, "..");
-const RECORD_DIR = join(PROJECT_ROOT, "recordings");
+const RECORD_DIR = process.env.TERM_MPC_RECORD_DIR ?? join(PROJECT_ROOT, "recordings");
 const STATE_PATH = join(PROJECT_ROOT, "state.json");
 const SAMPLE_FILES = ["kick.wav", "snare.wav", "hihat.wav", "clap.wav"];
 const SMOKE = process.env.TERM_MPC_SMOKE === "1";
@@ -630,13 +630,14 @@ function finishSample(state: State, then?: () => void): void {
     if (s) {
       samples.push(s);
       state.kit.pads[recPad] = samples.length - 1;
+      const rel = relative(PROJECT_ROOT, rec.path);
       const silent = Math.max(...s.peaks) < 0.01;
       if (silent) {
-        state.status = `recorded pad ${recPad + 1} — silent, try another input (i)`;
-      } else if (s.duration < elapsed * 0.7) {
-        state.status = `pad ${recPad + 1}: ${s.duration.toFixed(2)}s of ${elapsed.toFixed(1)}s — device rate looks wrong (i)`;
+        state.status = `recorded pad ${recPad + 1} — silent, try another input (i) · ${rel}`;
+      } else if (s.duration < elapsed * 0.45) {
+        state.status = `pad ${recPad + 1}: only ${s.duration.toFixed(2)}s of ${elapsed.toFixed(1)}s captured — check the input (i)`;
       } else {
-        state.status = `recorded → pad ${recPad + 1}  (${s.duration.toFixed(2)}s) — F1 to view`;
+        state.status = `recorded → pad ${recPad + 1} · ${s.duration.toFixed(2)}s @${s.sampleRate}Hz · ${rel}`;
       }
     } else {
       state.status = `record failed: ${res.error ?? "unknown"} (i to pick input)`;
@@ -1558,6 +1559,9 @@ function drawRecordScreen(state: State, frame: Frame, rect: Rect): void {
   const length = state.recLength === "seq" ? `SEQ (${seqSeconds(state).toFixed(1)}s)` : "FREE";
   text(frame, inside.x, y, "LENGTH  ", { fg: C.muted }, inside);
   text(frame, inside.x + 9, y, length, { fg: C.text }, inside);
+  y++;
+  text(frame, inside.x, y, "SAVES TO", { fg: C.muted }, inside);
+  text(frame, inside.x + 9, y, relative(PROJECT_ROOT, RECORD_DIR) + "/", { fg: C.faint }, inside);
   y += 2;
 
   if (state.sampling) {

@@ -62,20 +62,28 @@ Knobs are page-dependent, like the hardware's function pages:
 
 ## Sampling
 
-`F3` (RECORD) taps audio into pads via `ffmpeg`'s avfoundation backend.
+`F3` (RECORD) records audio into pads via `ffmpeg`'s avfoundation backend.
+**Tap a pad to start recording into it, tap it again to stop.**
 
+- Recordings are saved to `recordings/` (shown on the RECORD screen); override
+  the folder with `TERM_MPC_RECORD_DIR`. Recording into a pad replaces that
+  pad's sample (the file is kept, and the pad points at it in `state.json`).
 - Press `i` (or tap a pad when no input is chosen) to open the **input picker**;
   the choice is saved in `state.json` (the header shows `IN<n>`).
-- `TERM_MPC_INPUT=':3'` preselects a device by index.
+  `TERM_MPC_INPUT=':3'` preselects a device by index.
 - **LENGTH** is `FREE` (up to 30 s) or `SEQ` (the current sequence's length) —
   `l` toggles it. Recording auto-stops at that length, or tap the pad again.
 - macOS asks for microphone permission the first time.
-- Heads-up: some devices report the wrong sample rate through avfoundation (the
-  Studio Display Microphone captures at ~half length), so pick a real audio
-  interface where you can.
 
-Capture streams raw PCM from ffmpeg and is written to a WAV by the app, so
-stopping is immediate and never leaves a device held.
+Capture streams the device's **native** rate straight to the app, which writes a
+correct WAV and labels it with the rate it measures from the capture. That avoids
+a subtle ffmpeg trap: forcing `-ar 44100` against a device that misreports its
+rate (the Studio Display Microphone claims 96 kHz but runs ~44.1 kHz) resamples
+against the wrong rate and time-compresses the result. Stopping kills the capture
+and writes the file in Node, so it is immediate and never leaves the mic held.
+
+Tip: pick a real audio interface (e.g. a Volt) rather than a display/voice mic —
+those are processed and tend to sound dull.
 
 ## Persistence
 
