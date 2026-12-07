@@ -7,7 +7,7 @@
 // Every child goes through proc.ts: capped concurrency, a stuck watchdog, and
 // reaping on exit/signals — afplay spawned here once left 531 orphans behind.
 import { spawnTracked, STUCK_MS, envInt } from "./proc.ts";
-import { spawnSync } from "node:child_process";
+import { spawnSync, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -34,9 +34,18 @@ export interface PadSound {
   filter: number;
   /** Playback level 0..1 (multiplied with the sample's makeup gain). */
   level: number;
+  /** Play the trimmed segment backwards. */
+  reverse?: boolean;
 }
 
-export const defaultSound = (): PadSound => ({ start: 0, end: 1, tune: 0.5, filter: 1, level: 1 });
+export const defaultSound = (): PadSound => ({
+  start: 0,
+  end: 1,
+  tune: 0.5,
+  filter: 1,
+  level: 1,
+  reverse: false,
+});
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
@@ -72,11 +81,17 @@ export function cutoffOf(filter: number): number {
   return Math.round(200 * Math.pow(2, clamp(filter, 0, 1) * 6.6439));
 }
 
-/** Renders [startSec..] of the sample with a low-pass when needed; else the original. */
-function resolveSource(sample: Sample, startSec: number, filter: number, onReady: () => void): string {
-  const needsRender = startSec > 0.01 || cutoffOf(filter) !== 0;
+/**
+ * Resolves what afplay should play: the original file when no processing is
+ * needed, else a cached render of the pad's segment (start offset, reverse and
+ * low-pass — the things afplay can't do itself).
+ */
+function resolveSource(sample: Sample, snd: PadSound, startSec: number, lengthSec: number, onReady: () => void): string {
+  const cutoff = cutoffOf(snd.filter);
+  const reverse = snd.reverse === true;
+  const needsRender = reverse || startSec > 0.01 || cutoff !== 0;
   if (!needsRender) return sample.path;
-  const key = `${basename(sample.path, ".wav")}-${Math.round(startSec * 50)}-${Math.round(filter * 64)}`;
+  const key = `${basename(sample.path, ".wav")}-${Math.round(startSec * 50)}-${Math.round(snd.filter * 64)}${reverse ? "-rev" : ""}`;
   const cached = CACHE.get(key);
   if (cached) return cached;
   const out = join(CACHE_DIR, `${key}.wav`);
@@ -92,10 +107,22 @@ function resolveSource(sample: Sample, startSec: number, filter: number, onReady
       /* ignore */
     }
     const args = ["-hide_banner", "-loglevel", "error", "-y"];
-    if (startSec > 0.01) args.push("-ss", startSec.toFixed(3));
-    args.push("-i", sample.path);
-    const cutoff = cutoffOf(filter);
-    if (cutoff) args.push("-af", `lowpass=f=${cutoff}`);
+    if (reverse) {
+      // Cut the segment with atrim first, then reverse it — `areverse` buffers
+      // its whole input, so a top-level -ss/-t would grab the wrong section.
+      args.push("-i", sample.path);
+      const filters = [
+        `atrim=start=${startSec.toFixed(3)}:end=${(startSec + lengthSec).toFixed(3)}`,
+        "asetpts=PTS-STARTPTS",
+        "areverse",
+      ];
+      if (cutoff) filters.push(`lowpass=f=${cutoff}`);
+      args.push("-af", filters.join(","));
+    } else {
+      if (startSec > 0.01) args.push("-ss", startSec.toFixed(3));
+      args.push("-i", sample.path);
+      if (cutoff) args.push("-af", `lowpass=f=${cutoff}`);
+    }
     args.push("-c:a", "pcm_s16le", out);
     const child = spawnTracked(RENDER_STUCK_MS, FFMPEG, args);
     child.on("error", (err) => {
@@ -113,14 +140,14 @@ function resolveSource(sample: Sample, startSec: number, filter: number, onReady
   return sample.path;
 }
 
-/** Plays a pad: instantly starts afplay honoring the pad's trim/tune/filter/level. */
-export function triggerSample(sample: Sample, snd: PadSound, onReady: () => void): void {
+/** Plays a pad: instantly starts afplay honoring the pad's trim/tune/filter/level. Returns the child (for Note On). */
+export function triggerSample(sample: Sample, snd: PadSound, onReady: () => void): ChildProcess {
   const start = clamp(snd.start, 0, 0.97);
   const end = clamp(Math.max(snd.end, start + 0.02), 0, 1);
   const startSec = start * sample.duration;
   const lengthSec = (end - start) * sample.duration;
 
-  const src = resolveSource(sample, startSec, snd.filter, onReady);
+  const src = resolveSource(sample, snd, startSec, lengthSec, onReady);
   const args: string[] = [];
   const cut = lengthSec < sample.duration - 0.03;
   if (cut) args.push("-t", lengthSec.toFixed(3));
@@ -134,6 +161,7 @@ export function triggerSample(sample: Sample, snd: PadSound, onReady: () => void
   const mediaSec = cut ? lengthSec : sample.duration - startSec;
   const child = spawnTracked((mediaSec / rate) * 1000 + STUCK_MS, AFPLAY, args);
   child.on("error", (err) => noteError("afplay", err));
+  return child;
 }
 
 /** Plays a file once at a volume: the metronome and other plain one-shots. */

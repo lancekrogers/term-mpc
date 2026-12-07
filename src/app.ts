@@ -10,6 +10,7 @@
 // Pads are always visible and (except in RECORD mode) always playable.
 // Audio: afplay one-shots; START/FILTER segments pre-rendered via ffmpeg.
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import type { ChildProcess } from "node:child_process";
 import { isAbsolute, join, relative } from "node:path";
 import {
   center,
@@ -99,6 +100,10 @@ interface Kit {
   filter: number[];
   level: number[];
   mute: boolean[];
+  /** Play this pad's segment backwards. */
+  reverse: boolean[];
+  /** Sound only while the pad key is held (Note On). */
+  noteOn: boolean[];
 }
 
 interface Snapshot {
@@ -182,6 +187,12 @@ interface State {
   master: number;
   /** True while an input self-test is running. */
   testing: boolean;
+  /** 16 Levels: copy the source pad across the grid with a ramp. */
+  sixteen: boolean;
+  sixteenType: "velocity" | "filter" | "tune";
+  sixteenSource: number;
+  /** Note On: pad -> the afplay child held for that pad (killed on release). */
+  noteHeld: Map<number, ChildProcess>;
   // onboarding + diagnostics
   intro: boolean;
   introSeen: boolean;
@@ -202,6 +213,8 @@ function makeState(): State {
     filter: new Array<number>(PADS).fill(1),
     level: new Array<number>(PADS).fill(1),
     mute: new Array<boolean>(PADS).fill(false),
+    reverse: new Array<boolean>(PADS).fill(false),
+    noteOn: new Array<boolean>(PADS).fill(false),
   };
   const patterns = Array.from({ length: SEQS }, () =>
     Array.from({ length: PADS }, () => new Array<boolean>(MAX_STEPS).fill(false)),
@@ -260,6 +273,10 @@ function makeState(): State {
     dragId: null,
     master: 1,
     testing: false,
+    sixteen: false,
+    sixteenType: "velocity",
+    sixteenSource: 0,
+    noteHeld: new Map(),
     intro: false,
     introSeen: false,
     audioError: null,
@@ -281,7 +298,9 @@ let backend = { afplay: true, ffmpeg: true };
 const onAudioReady = () => appRef?.redraw();
 
 function sampleOf(state: State, pad: number): Sample | undefined {
-  return samples[state.kit.pads[pad]];
+  // In 16 Levels every pad shows (and plays) the one source sample.
+  const index = state.sixteen ? state.kit.pads[state.sixteenSource] : state.kit.pads[pad];
+  return samples[index];
 }
 
 function colorOf(sample: Sample | undefined): number {
@@ -294,12 +313,33 @@ function colorOf(sample: Sample | undefined): number {
 
 function soundOf(state: State, pad: number): PadSound {
   const k = state.kit;
+  if (state.sixteen) {
+    // 16 Levels: one sample across the grid, ramping per the chosen type
+    // (velocity: level rises across the pads; tune: pad 4 is the original pitch,
+    // pads below go down, pads above go up; filter: 1-8 from min up to the pad's
+    // current cutoff, 9-16 from there up to open).
+    const src = state.sixteenSource;
+    const rel = pad - 3;
+    const tune = rel < 0 ? clamp(0.5 - -rel * (0.5 / 3), 0, 1) : clamp(0.5 + rel * (0.5 / 12), 0, 1);
+    const pivot = k.filter[src];
+    const filter = pad < 8 ? pivot * ((pad + 1) / 8) : pivot + (1 - pivot) * ((pad - 7) / 8);
+    const level = k.level[src] * (0.1 + (0.9 * pad) / (PADS - 1));
+    return {
+      start: k.start[src],
+      end: k.end[src],
+      tune: state.sixteenType === "tune" ? tune : k.tune[src],
+      filter: state.sixteenType === "filter" ? filter : k.filter[src],
+      level: clamp(state.sixteenType === "velocity" ? level : k.level[src], 0.05, 4) * state.master,
+      reverse: k.reverse[src],
+    };
+  }
   return {
     start: k.start[pad],
     end: k.end[pad],
     tune: k.tune[pad],
     filter: k.filter[pad],
-    level: k.level[pad] * state.master,
+    level: clamp(k.level[pad], 0.05, 4) * state.master,
+    reverse: k.reverse[pad],
   };
 }
 
@@ -321,6 +361,8 @@ function snapshot(state: State): Snapshot {
       filter: [...state.kit.filter],
       level: [...state.kit.level],
       mute: [...state.kit.mute],
+      reverse: [...state.kit.reverse],
+      noteOn: [...state.kit.noteOn],
     },
     patterns: state.patterns.map((seq) => seq.map((pad) => [...pad])),
   };
@@ -335,6 +377,8 @@ function restore(state: State, snap: Snapshot): void {
     filter: [...snap.kit.filter],
     level: [...snap.kit.level],
     mute: [...snap.kit.mute],
+    reverse: [...snap.kit.reverse],
+    noteOn: [...snap.kit.noteOn],
   };
   state.patterns = snap.patterns.map((seq) => seq.map((pad) => [...pad]));
 }
@@ -371,13 +415,21 @@ function doRedo(state: State): void {
 // Playback / transport
 // ---------------------------------------------------------------------------
 
-function fire(state: State, pad: number, select: boolean, silent = false): void {
+function fire(state: State, pad: number, select: boolean, silent = false, fromKey = false): void {
   if (select) state.cursor = pad;
   const sample = sampleOf(state, pad);
   if (!sample) return;
   state.flash[pad].set(1);
   state.flash[pad].to(0);
-  if (!SMOKE) triggerSample(sample, soundOf(state, pad), onAudioReady);
+  if (!SMOKE) {
+    const child = triggerSample(sample, soundOf(state, pad), onAudioReady);
+    // Note On: keep the child for a held key so we can cut it on release.
+    if (fromKey && state.kit.noteOn[pad] && !silent) {
+      const previous = state.noteHeld.get(pad);
+      if (previous) previous.kill("SIGKILL");
+      state.noteHeld.set(pad, child);
+    }
+  }
   if (silent) return;
   state.status = `▸ pad ${pad + 1}  ${sample.name}`;
   if (state.seqRecord && state.playing && state.step >= 0) {
@@ -511,6 +563,7 @@ function switchSeq(state: State, seq: number): void {
 
 function setMode(state: State, mode: Mode): void {
   if (state.mode === mode) return;
+  state.sixteen = false; // 16 Levels is a SAMPLE-mode pad behaviour
   if (state.mode === "record" && state.sampling) finishSample(state);
   state.mode = mode;
   state.knobPage = 0;
@@ -798,6 +851,34 @@ function toggleMute(state: State): void {
   state.status = `pad ${p + 1} ${state.kit.mute[p] ? "muted" : "unmuted"}`;
 }
 
+/** NOTE ON: the pad sounds only while its key is held. */
+function toggleNoteOn(state: State): void {
+  const p = state.cursor;
+  state.kit.noteOn[p] = !state.kit.noteOn[p];
+  state.status = state.kit.noteOn[p]
+    ? `pad ${p + 1} note on — hold the key to sound`
+    : `pad ${p + 1} note on off (one-shot)`;
+}
+
+/** REVERSE: the pad plays its trimmed segment backwards. */
+function toggleReverse(state: State): void {
+  const p = state.cursor;
+  state.kit.reverse[p] = !state.kit.reverse[p];
+  state.status = `pad ${p + 1} reverse ${state.kit.reverse[p] ? "on" : "off"}`;
+}
+
+/** 16 LEVELS: copy the selected pad across the grid with a ramp (K1 picks it). */
+function toggleSixteen(state: State): void {
+  if (state.sixteen) {
+    state.sixteen = false;
+    state.status = "16 LEVELS off — back to the kit";
+    return;
+  }
+  state.sixteen = true;
+  state.sixteenSource = state.cursor;
+  state.status = `16 LEVELS: ${sampleOf(state, state.cursor)?.name ?? "sample"} across pads (K1 = type)`;
+}
+
 function cyclePadSample(state: State): void {
   if (samples.length < 2) return;
   pushUndo(state);
@@ -866,6 +947,51 @@ interface KnobPage {
 function knobPages(state: State): KnobPage[] {
   const k = state.kit;
   const p = state.cursor;
+  if (state.sixteen) {
+    const src = state.sixteenSource;
+    const typeName = () => state.sixteenType.toUpperCase();
+    return [
+      {
+        title: "16 LEVELS",
+        knobs: [
+          {
+            label: "TYPE",
+            display: typeName(),
+            meter: state.sixteenType === "velocity" ? 0 : state.sixteenType === "filter" ? 0.5 : 1,
+            apply: (d) => {
+              const order = ["velocity", "filter", "tune"] as const;
+              state.sixteenType = order[clampI(order.indexOf(state.sixteenType) + (d > 0 ? 1 : -1), order.length - 1)];
+              state.status = `16 levels type: ${state.sixteenType}`;
+            },
+          },
+          {
+            label: "LEVEL",
+            display: pct(k.level[src]),
+            meter: k.level[src],
+            apply: (d) => {
+              k.level[src] = clamp(k.level[src] + d * 0.05, 0.05, 1);
+              state.status = `level ${pct(k.level[src])}`;
+            },
+            set: (v) => {
+              k.level[src] = clamp(v, 0.05, 1);
+            },
+          },
+          {
+            label: "TUNE",
+            display: `${rateOf(k.tune[src]).toFixed(2)}x`,
+            meter: k.tune[src],
+            apply: (d) => {
+              k.tune[src] = clamp(k.tune[src] + d * 0.05, 0, 1);
+              state.status = `tune ${rateOf(k.tune[src]).toFixed(2)}x`;
+            },
+            set: (v) => {
+              k.tune[src] = clamp(v, 0, 1);
+            },
+          },
+        ],
+      },
+    ];
+  }
   if (state.mode === "chop") {
     if (state.slices.length < 2) computeSlices(state);
     const src = state.chopSource;
@@ -1192,6 +1318,10 @@ function loadState(state: State): boolean {
       if (level) state.kit.level = level;
       const mute = sanitizeBoolRow(kit.mute);
       if (mute) state.kit.mute = mute;
+      const reverse = sanitizeBoolRow(kit.reverse);
+      if (reverse) state.kit.reverse = reverse;
+      const noteOn = sanitizeBoolRow(kit.noteOn);
+      if (noteOn) state.kit.noteOn = noteOn;
     } else if (raw.version === 1 && Array.isArray(raw.pads) && Array.isArray(raw.pads[0])) {
       // v1 used per-bank kits; take bank A's kit and all banks' patterns.
       const n = Math.max(1, samples.length);
@@ -1330,7 +1460,7 @@ function testInput(state: State): void {
   }, 2000);
 }
 
-function tapPad(state: State, pad: number): void {
+function tapPad(state: State, pad: number, fromKey = false): void {
   if (state.muteMode) {
     state.cursor = pad;
     toggleMute(state);
@@ -1338,7 +1468,7 @@ function tapPad(state: State, pad: number): void {
   }
   if (state.mode === "record") recordTap(state, pad);
   else if (state.mode === "chop") fireSlice(state, pad);
-  else fire(state, pad, true);
+  else fire(state, pad, true, false, fromKey);
 }
 
 function contextEnter(state: State): void {
@@ -1480,7 +1610,7 @@ function handleKey(state: State, key: Key): boolean {
   if (key.name === "char" && !key.ctrl && !key.alt && !key.shift) {
     const pad = PAD_KEYS.indexOf(key.text.toLowerCase());
     if (pad >= 0) {
-      tapPad(state, pad);
+      tapPad(state, pad, true);
       return true;
     }
   }
@@ -1566,6 +1696,9 @@ function handleKey(state: State, key: Key): boolean {
     if (ch === "n") return (cyclePadSample(state), true);
     if (ch === "o") return (openBrowser(state), true);
     if (ch === "b") return (toggleMute(state), true);
+    if (ch === "h") return (toggleNoteOn(state), true);
+    if (ch === "u") return (toggleReverse(state), true);
+    if (ch === "6") return (toggleSixteen(state), true);
     if (ch === "i") return (openPicker(state, "choose"), true);
     if (ch === "g") return (cycleSwing(state), true);
     if (ch === "m")
@@ -1609,6 +1742,8 @@ function buildDeviceModel(state: State): DeviceModel {
       color: colorOf(sample),
       flash: state.flash[i]?.value ?? 0,
       level: state.kit.level[i],
+      reverse: state.kit.reverse[i],
+      noteOn: state.kit.noteOn[i],
       muted: state.kit.mute[i] && !chop,
       used: !chop && state.patterns[state.curSeq][i].slice(0, state.patternLen).some(Boolean),
       slice: chop && i < sliceCount,
@@ -1630,6 +1765,9 @@ function buildDeviceModel(state: State): DeviceModel {
     knobs,
     masterVolume: state.master,
     dragging: state.dragId,
+    sixteen: state.sixteen,
+    noteOn: state.kit.noteOn[state.cursor],
+    reverse: state.kit.reverse[state.cursor],
     knobTitle: page?.title ?? "KNOBS",
     knobPage: state.knobPage,
     knobPages: pages.length,
@@ -1687,9 +1825,13 @@ function deviceControl(state: State, id: string): void {
       state.status = `mute mode ${state.muteMode ? "on — tap pads to mute them" : "off"}`;
       break;
     case "padplay:noteon":
+      toggleNoteOn(state);
+      break;
     case "padplay:reverse":
+      toggleReverse(state);
+      break;
     case "padplay:16levels":
-      state.status = "not implemented yet";
+      toggleSixteen(state);
       break;
     case "shift":
       state.shift = !state.shift;
@@ -1765,7 +1907,7 @@ function deviceControl(state: State, id: string): void {
 // ---------------------------------------------------------------------------
 
 const MODE_HINTS: Record<Mode, string> = {
-  sample: "tap pads to play · F2 chop · F3 record · tab/[ ] knobs · o load sample",
+  sample: "tap pads · h/u/6 = note-on/reverse/16L · tab then [ ] knobs · F3 record · o load",
   chop: "tap pads = slices · F1 back to your kit · l = how many slices",
   record: "tap a pad to record · i = input · ctrl+t = test it · F1 back",
   seq: "space play · ctrl+r record taps · enter add a hit · F1 back",
@@ -1777,6 +1919,15 @@ function view(state: State, frame: Frame): void {
   if (samples.length === 0) {
     text(frame, 1, 1, "term-mpc: no samples found in ./samples", { fg: C.accent, bold: true });
     return;
+  }
+  // Note On: cut a held pad as soon as its key is released.
+  if (state.noteHeld.size > 0) {
+    for (const [pad, child] of state.noteHeld) {
+      if (!frame.held(PAD_KEYS[pad])) {
+        child.kill("SIGKILL");
+        state.noteHeld.delete(pad);
+      }
+    }
   }
   if (rect.columns < 60 || rect.rows < 21) {
     text(frame, 1, 1, `term-mpc needs at least 60x21 (now ${rect.columns}x${rect.rows})`, { fg: C.muted });
@@ -1906,7 +2057,14 @@ function drawSampleScreen(state: State, frame: Frame, rect: Rect, chop: boolean)
   if (sample) {
     const bits = chop
       ? `${sample.name.toUpperCase()}  source pad ${pad + 1}  →  ${state.slices.length - 1} slices  (${state.chopType})`
-      : `${sample.name.toUpperCase()}  pad ${pad + 1}  ${sample.duration.toFixed(2)}s  ${(sample.sampleRate / 1000).toFixed(1)}kHz`;
+      : [
+          `${sample.name.toUpperCase()}  pad ${pad + 1}  ${sample.duration.toFixed(2)}s  ${(sample.sampleRate / 1000).toFixed(1)}kHz`,
+          state.sixteen ? `16L:${state.sixteenType}` : "",
+          state.kit.reverse[pad] ? "REV" : "",
+          state.kit.noteOn[pad] ? "NOTE ON" : "",
+        ]
+            .filter(Boolean)
+            .join("  ");
     text(frame, info.x, info.y, bits, { fg: C.text, bold: true }, info);
   }
 
@@ -2282,6 +2440,7 @@ function drawHelp(state: State, frame: Frame): void {
     ["p", "next knob page (SAMPLE has TRIM and FX)"],
     ["o", "load a .wav from disk into the selected pad"],
     ["n", "cycle to the next already-loaded sound"],
+    ["h  u  6", "note on (hold the key) / reverse / 16 levels"],
     ["b", "mute this pad in the pattern"],
     ["-  =", "previous / next sequence"],
     ["ctrl+z  ctrl+y", "undo / redo"],
@@ -2461,6 +2620,7 @@ function main(): void {
     view: (frame) => view(state, frame),
     keys: (key) => handleKey(state, key),
     mouse: true,
+    heldKeys: true, // lets Note On know when a pad key is let go
   });
   // TERM_MPC_INPUT gives only an index; look the name up so labels and the
   // system-audio guidance know which device it is.
@@ -2479,7 +2639,7 @@ function smoke(): void {
   const state = makeState();
   if (process.env.TERM_MPC_INTRO === "1") state.intro = true;
   const cols = Number(process.env.TERM_MPC_COLS) || 100;
-  const rows = Number(process.env.TERM_MPC_ROWS) || 32;
+  const rows = Number(process.env.TERM_MPC_ROWS) || 40; // tall enough for the chassis (and its sliders)
   const app = createTestApp({
     view: (frame) => view(state, frame),
     keys: (key) => handleKey(state, key),
@@ -2531,6 +2691,20 @@ function smoke(): void {
     }
   }
   app.press("f1");
+  // --- drag test: press inside K1's track and drag to the far end ---
+  let dragFlag = false;
+  const knobRect = state.deviceHits.find((h) => h.id === "knob0")?.rect;
+  if (knobRect) {
+    const cy = knobRect.y + 1;
+    const x1 = knobRect.x + 1;
+    const x2 = knobRect.x + knobRect.columns - 2;
+    app.input(`\x1b[<0;${x1 + 1};${cy + 1} M`); // press
+    app.input(`\x1b[<32;${x2 + 1};${cy + 1} M`); // drag to the end
+    app.input(`\x1b[<0;${x2 + 1};${cy + 1} m`); // release
+    app.settle();
+    dragFlag = state.kit.start[state.cursor] > 0.05;
+    state.kit.start[state.cursor] = 0; // leave the kit clean for the rest of the run
+  }
   app.press("tab");
   app.press("]");
   app.press("p"); // knob page
@@ -2540,9 +2714,16 @@ function smoke(): void {
   app.press("x");
   const loc = app.find("KICK") ?? app.find("SNARE");
   if (loc) app.click(loc.x + 2, loc.y);
+  app.press("h"); // note on for the selected pad
+  const noteOnFlag = state.kit.noteOn[state.cursor];
+  app.press("u"); // reverse
+  const reverseFlag = state.kit.reverse[state.cursor];
   const screen = app.screen();
   console.log(screen.join("\n"));
   const joined = screen.join("\n");
+  app.press("6"); // 16 Levels: one source sample ramped across the pads
+  const sixteenFlag = state.sixteen;
+  if (process.env.TERM_MPC_SIXTEEN === "1") console.log(app.screen().join("\n") + "\n");
   const found = {
     title: joined.includes("term-mpc"),
     modes: joined.includes("SAMPLE") && joined.includes("SEQ") && joined.includes("CHOP"),
@@ -2551,6 +2732,10 @@ function smoke(): void {
     song: songScreen.includes("parts"),
     record: recScreen.includes("record"),
     system: recScreen.includes("system"),
+    noteOn: noteOnFlag,
+    reverse: reverseFlag,
+    sixteen: sixteenFlag,
+    drag: dragFlag,
     help: help.includes("HELP"),
     pads: joined.includes("KICK"),
   };

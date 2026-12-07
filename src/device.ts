@@ -27,6 +27,8 @@ export interface PadCell {
   muted: boolean;
   used: boolean;
   slice: boolean;
+  reverse: boolean;
+  noteOn: boolean;
 }
 
 export interface KnobView {
@@ -64,6 +66,9 @@ export interface DeviceModel {
   fader: number;
   shift: boolean;
   muteMode: boolean;
+  sixteen: boolean;
+  noteOn: boolean;
+  reverse: boolean;
   /** true while the pointer is dragging one of the sliders. */
   dragging: string | null;
   status: string;
@@ -182,12 +187,21 @@ function padCell(frame: Frame, rect: Rect, cell: PadCell, selected: boolean): vo
   });
   if (hot) paint(frame, inner, { bg: cell.color });
   const labelFg = hot ? 0 : cell.muted ? P.grey : P.text;
-  const mark = cell.muted ? "M" : cell.used ? "▪" : "";
-  const room = Math.max(1, inner.columns - (mark ? 1 : 0));
+  const tags: string[] = [];
+  if (cell.muted) tags.push("M");
+  if (cell.reverse) tags.push("R");
+  if (cell.noteOn) tags.push("H");
+  if (tags.length === 0 && cell.used) tags.push("▪");
+  const mark = tags.join("").slice(0, 3);
+  const room = Math.max(1, inner.columns - mark.length);
   const label = cell.label.slice(0, room);
   const ly = inner.y + Math.max(0, Math.floor((inner.rows - 1) / 2));
   text(frame, inner.x, ly, label, { fg: labelFg, bold: true }, inner);
-  if (mark) text(frame, inner.x + inner.columns - 1, ly, mark, { fg: hot ? 0 : cell.color, bold: true });
+  if (mark)
+    text(frame, inner.x + inner.columns - mark.length, ly, mark, {
+      fg: hot ? 0 : cell.muted ? P.red : cell.color,
+      bold: true,
+    });
   // Level bar on the bottom edge when the pad isn't at full level.
   if (cell.level < 0.995) {
     const barY = rect.y + rect.rows - 1;
@@ -278,9 +292,9 @@ export function drawDevice(frame: Frame, rect: Rect, model: DeviceModel): { lcd:
   const padPlay: [string, string, string, boolean, boolean][] = [
     ["padplay:chop", "CHOP", "F2", model.mode === "chop", true],
     ["padplay:mute", "MUTE", "b", model.muteMode, true],
-    ["padplay:noteon", "NOTE ON", "", false, false],
-    ["padplay:reverse", "REVERSE", "", false, false],
-    ["padplay:16levels", "16 LEVELS", "", false, false],
+    ["padplay:noteon", "NOTE ON", "h", model.noteOn, true],
+    ["padplay:reverse", "REVERSE", "u", model.reverse, true],
+    ["padplay:16levels", "16 LEVELS", "6", model.sixteen, true],
   ];
   padPlay.forEach(([id, label, key, active, enabled], i) => {
     btn(frame, controls, id, { x: i % 2 ? rightB : rightA, y: modeRows[Math.floor(i / 2)], columns: 12, rows: 2 }, {
@@ -318,7 +332,17 @@ export function drawDevice(frame: Frame, rect: Rect, model: DeviceModel): { lcd:
     padCell(
       frame,
       pr,
-      model.pads[i] ?? { label: "", color: P.grey, flash: 0, level: 1, muted: false, used: false, slice: false },
+      model.pads[i] ?? {
+        label: "",
+        color: P.grey,
+        flash: 0,
+        level: 1,
+        muted: false,
+        used: false,
+        slice: false,
+        reverse: false,
+        noteOn: false,
+      },
       model.cursor === i,
     );
     controls.push({ id: `pad:${i}`, rect: pr });
