@@ -53,6 +53,11 @@ export const PAD_FX: readonly EffectSpec[] = [
   { name: "Reverb", params: [lin("Pre-Delay", 0, 250, "ms", 0, 0.08), pct("Decay", 0.5), pct("Diffusion", 0.7)] },
 ];
 
+/** A send effect that can be silent for this long and still have sound to come. */
+interface TailUnit extends Unit {
+  tailFrames?(ctx: FxContext): number;
+}
+
 /** How pressure applies: crossfade to the effect, drive the effect itself, or feed a send that keeps ringing. */
 type Blend = "mix" | "own" | "send";
 const BLEND: readonly Blend[] = ["mix", "mix", "mix", "mix", "mix", "own", "own", "own", "own", "mix", "mix", "mix", "mix", "mix", "send", "send"];
@@ -92,7 +97,8 @@ interface PadState {
   pressure: number;
   stamp: number;
   running: boolean;
-  quietBlocks: number;
+  /** Frames of silent send output since the pressure reached zero. */
+  quiet: number;
   ramp: Ramp;
 }
 
@@ -115,7 +121,7 @@ export class PadFx implements FxSlot {
     pressure: 0,
     stamp: 0,
     running: false,
-    quietBlocks: 0,
+    quiet: 0,
     ramp: new Ramp(),
   }));
   private stamp = 0;
@@ -153,6 +159,8 @@ export class PadFx implements FxSlot {
     const v = unit01(pressure);
     if (!p || v === null || (!p.held && !p.latched)) return false;
     p.pressure = v;
+    // A pad whose effect faded out at zero pressure comes back when pressed harder.
+    if (this.active[pad]) p.running = true;
     return true;
   }
 
@@ -250,9 +258,10 @@ export class PadFx implements FxSlot {
       p.ramp.begin(target, frames, step);
       this.run(i, l, r, frames, ctx);
       if (p.ramp.value === 0 && target === 0) {
-        if (BLEND[i] !== "send" || p.quietBlocks > 2) {
+        const tail = (this.units[i] as TailUnit | null)?.tailFrames?.(ctx) ?? 0;
+        if (BLEND[i] !== "send" || p.quiet > tail) {
           p.running = false;
-          p.quietBlocks = 0;
+          p.quiet = 0;
           this.units[i]?.reset();
         }
       }
@@ -279,7 +288,8 @@ export class PadFx implements FxSlot {
         const m = Math.max(Math.abs(sl[k]), Math.abs(sr[k]));
         if (m > peak) peak = m;
       }
-      p.quietBlocks = peak < TAIL_FLOOR ? p.quietBlocks + 1 : 0;
+      // A delay can be silent for a whole delay time before its echo returns.
+      p.quiet = peak < TAIL_FLOOR && ramp.value === 0 ? p.quiet + n : 0;
       return;
     }
     sl.set(l.subarray(0, n));

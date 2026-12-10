@@ -145,7 +145,7 @@ export class SoftClipper implements Unit {
         this.pl = yl;
         this.pr = yr;
         const need = p > 0.98 ? 0.98 / p : 1;
-        this.g = need < this.g ? need : this.g + this.rel * (1 - this.g);
+        this.g = Math.min(need, this.g + this.rel * (1 - this.g));
         yl *= this.g;
         yr *= this.g;
       }

@@ -170,7 +170,10 @@ describe("Knob FX effects", () => {
   test("Limiter raises the level and never passes the ceiling", () => {
     const input = drums(1, 0.3);
     const out = apply("Limiter", input, { 0: 24, 1: -6 });
-    assert.ok(peak(out.l) <= 0.5012 + 1e-6, `peak ${peak(out.l)}`);
+    const ceiling = Math.pow(10, -6 / 20);
+    assert.ok(peak(out.l) <= ceiling + 1e-6, `peak ${peak(out.l)}`);
+    const fast = apply("Limiter", drums(1), { 0: 36, 1: -6, 2: 10 });
+    assert.ok(peak(fast.l) <= ceiling + 1e-6, `fast release peak ${peak(fast.l)}`);
     assert.ok(rms(out.l) > 2 * rms(input));
   });
 

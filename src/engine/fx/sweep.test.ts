@@ -13,8 +13,8 @@ import type { EffectSpec } from "./params.ts";
 import { noise, run, SR } from "./testkit.ts";
 
 const BOUND = 4;
-const LOUD = 1.5;
-const QUIET = 0.5;
+const LOUD = 3;
+const QUIET = 1;
 
 const input = (() => {
   const n = Math.round((LOUD + QUIET) * SR);

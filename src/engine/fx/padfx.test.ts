@@ -183,6 +183,22 @@ describe("Pad FX effects", () => {
     assert.ok(Math.abs(pp.r[echo + SR / 4]) > 0.1, "second repeat on the right");
   });
 
+  test("a Delay tapped shorter than its time still returns its echo after release", () => {
+    const input = new Float32Array(SR);
+    input[2000] = 1;
+    const fx = new PadFx();
+    fx.setParam(14, 0, choiceNorm(14, 0, "1/8"));
+    fx.setParam(14, 1, 0.5);
+    const out = run(fx, stereo(input), {
+      each: (f) => {
+        if (f === 0) fx.down(14, 1);
+        if (f === 256 * 20) fx.up(14);
+      },
+    });
+    assert.ok(Math.abs(out.l[2000 + SR / 4]) > 0.3, `echo ${out.l[2000 + SR / 4]}`);
+    assert.ok(Math.abs(out.l[2000 + SR / 2]) > 0.1, "and the next repeat");
+  });
+
   test("Reverb leaves a tail, longer with more Decay", () => {
     const input = noise(0.3);
     const pad = new Float32Array(SR * 2);
@@ -241,6 +257,21 @@ describe("Pad FX engage rules", () => {
     assert.deepEqual(fx.state().engaged, [3]);
     fx.setLatch(false);
     assert.deepEqual(fx.state().engaged, []);
+  });
+
+  test("pressure back up after resting at zero brings the effect back", () => {
+    const input = noise(1);
+    const fx = new PadFx();
+    fx.setParam(9, 0, paramNorm(PAD_FX[9].params[0]!, 2));
+    fx.setParam(9, 1, 0);
+    const out = run(fx, stereo(input), {
+      each: (f) => {
+        if (f === 0) fx.down(9, 0);
+        if (f === 256 * 80) fx.pressure(9, 1);
+      },
+    });
+    assert.equal(maxDiff(out.l.subarray(0, 256 * 80), input.subarray(0, 256 * 80)), 0, "silent at zero pressure");
+    assert.ok(distinct(out.l, 256 * 90) <= 4, "2-bit LoFi once pressed");
   });
 
   test("malformed calls are ignored", () => {

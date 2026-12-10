@@ -548,6 +548,9 @@ export class PadDelay implements Unit {
   private fb = 0.4;
   private mode = 0;
   private d = -1;
+  tailFrames(ctx: FxContext): number {
+    return Math.min(this.dl.max, framesPerBeat(ctx.bpm) * this.beats) + 256;
+  }
   set(v: readonly number[]): void {
     this.beats = divisionBeats(DELAY_DIVS[v[0]] ?? "1/8");
     this.fb = (v[1] / 100) * 0.95;
@@ -586,7 +589,12 @@ export class PadDelay implements Unit {
 
 export class PadReverb implements Unit {
   private fdn = new Fdn(0.8);
+  private pre = 0;
+  tailFrames(): number {
+    return this.pre + 4096;
+  }
   set(v: readonly number[]): void {
+    this.pre = (v[0] / 1000) * SR;
     this.fdn.set({
       preDelayMs: v[0],
       rt60: 0.2 * Math.pow(100, v[1] / 100),

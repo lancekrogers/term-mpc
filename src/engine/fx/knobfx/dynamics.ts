@@ -51,7 +51,7 @@ export class Limiter implements Unit {
       const xr = r[i] * this.gain;
       const p = Math.max(Math.abs(xl), Math.abs(xr));
       const need = p > this.ceil ? this.ceil / p : 1;
-      this.g = need < this.g ? need : this.g + this.rel * (1 - this.g);
+      this.g = Math.min(need, this.g + this.rel * (1 - this.g));
       l[i] = xl * this.g;
       r[i] = xr * this.g;
     }
