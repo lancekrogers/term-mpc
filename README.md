@@ -102,15 +102,33 @@ and writes the file in Node, so it is immediate and never leaves the mic held.
 Tip: pick a real audio interface (e.g. a Volt) rather than a display/voice mic —
 those are processed and tend to sound dull.
 
-## Persistence
+## Projects and the sample browser
 
-`ctrl+s` saves and `ctrl+o` loads `state.json`; quitting saves automatically and
-launch loads it. It stores the kit (pad assignments + per-pad trim/tune/filter/
-level/mute), all eight sequences, the song chain, tempo/swing, the chop settings,
-and the sample library. Recordings live in `recordings/` (gitignored).
+Projects live in `projects/<name>/project.json` (override the folder with
+`TERM_MPC_PROJECTS_DIR`), with the samples they use in `projects/<name>/samples/`.
+The current project auto-saves in the background and on quit, and the last one
+opened reopens at launch. A first launch with an old `state.json` and no projects
+imports it once (the file is left alone); a launch with neither opens a copy of
+the demo. Recordings go into the current project's `samples/` folder unless
+`TERM_MPC_RECORD_DIR` names one.
 
-`TERM_MPC_STATE` overrides the project file and `TERM_MPC_RECORD_DIR` the
-recordings folder — useful for keeping tests away from your real project.
+SHIFT+PAD 16 (`$`) opens PROJECT: **Load Project** (Demos, Kits, User; in Kits
+the encoder push loads the kit with its sequences and B3 LOAD KIT only its pads
+and samples), **Save Project** (type a name: ⏎ saves, esc cancels; the encoder,
+-/+ and B1-B3 work as on the hardware) and **New Project** (B3 confirms).
+Saving copies every sample the project uses from outside the shipped `samples/`
+and `content/` into its folder. Demos and kits ship read-only in `content/`.
+
+SAMPLE SELECT (`;`) browses folders: the encoder (or ↑/↓) moves, push opens a
+folder or loads the file into the selected pad, B1 goes back, B2 switches between
+INTERNAL (`samples/`) and USER (this project's samples, `~/Music/term-mpc` or
+`TERM_MPC_SAMPLES_DIR`, other projects), B3 turns auto-preview on/off. WAV files
+are used in place; mp3, aif/aiff, flac and ogg are converted once to a WAV in
+the project's samples.
+
+`ctrl+s` saves and `ctrl+o` reloads the current project. `TERM_MPC_STATE`
+names a single project file instead of the projects folder (no import, no
+last-opened pointer) — useful for keeping tests away from your real projects.
 
 ## Audio
 
@@ -148,7 +166,8 @@ node --experimental-strip-types src/spike.ts                 # audio one-shot sp
 | `src/audio.ts` | afplay/ffmpeg playback engine |
 | `src/sampler.ts` | Audio-input capture (ffmpeg avfoundation → WAV) |
 | `samples/` | Synthesized drum one-shots (kick, snare, hihat, clap, tick) |
-| `recordings/`, `state.json` | Captured samples and saved project (gitignored) |
+| `content/` | Read-only demo project and kits |
+| `projects/`, `recordings/`, `state.json` | Saved projects, captured samples, the old single-file project (gitignored) |
 
 ## Reference Documents
 

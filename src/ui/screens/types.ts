@@ -47,4 +47,6 @@ export interface Screen {
   pad?: (state: State, local: number, hit: PadPress) => boolean;
   enter?: (state: State) => void;
   leave?: (state: State) => void;
+  /** Replaces the generated bottom line (a page where the keys do something else, like typing). */
+  legend?: (state: State) => string;
 }

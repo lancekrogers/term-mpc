@@ -9,15 +9,14 @@ import {
   halfSeq,
   halfSpeed,
   libraryId,
-  readProject,
-  saveProject,
   setBars,
   stepBars,
   type Pad,
   type Sequence,
 } from "../model.ts";
 import { type Sample } from "../wav.ts";
-import { SMOKE, STATE_PATH, link } from "./ctx.ts";
+import { SMOKE, link } from "./ctx.ts";
+import { readCurrent, saveCurrent } from "./session.ts";
 import {
   BANK_NAMES,
   KEY_VELOCITY,
@@ -440,19 +439,15 @@ export function mainVolumeMove(state: State, dir: number, to?: number): void {
 export function saveState(state: State): void {
   if (SMOKE) return;
   try {
-    saveProject(STATE_PATH, state.project, {
-      introSeen: state.introSeen,
-      inputIndex: state.inputIndex,
-      inputName: state.inputName,
-    });
+    saveCurrent(state);
   } catch {
     /* ignore */
   }
 }
 
-/** Loads state.json (any version) into the state. Returns whether a file was read. */
+/** Loads the current project (any version) into the state. Returns whether a file was read. */
 export function loadState(state: State): boolean {
-  const { project, extra, loaded } = readProject(STATE_PATH);
+  const { project, extra, loaded } = readCurrent();
   if (!loaded) return false;
   state.project = project;
   link.reset();

@@ -2,7 +2,10 @@
 // SCREENS under its id; the actions that open it call `setScreen`.
 import { type ScreenId, type State } from "../state.ts";
 import { chopScreen } from "./chop.ts";
+import { browserScreen } from "../browser.ts";
+import { nameEntryScreen } from "../nameentry.ts";
 import { placeholderScreen } from "./placeholder.ts";
+import { projectScreen } from "./project.ts";
 import { recordScreen } from "./record.ts";
 import { sampleScreen } from "./sample.ts";
 import { seqScreen } from "./seq.ts";
@@ -28,7 +31,9 @@ export const SCREENS: Record<ScreenId, Screen> = {
   stepedit: placeholderScreen("stepedit", "STEP EDIT", SEQUENCE, "Step through events and edit them."),
   fader: placeholderScreen("fader", "FADER", MENUS, "Choose what the fader controls, or turn it off."),
   midiconfig: placeholderScreen("midiconfig", "MIDI CONFIG", MENUS, "Takeover settings and the two resets."),
-  project: placeholderScreen("project", "PROJECT", "the project screens", "Load, save and start projects."),
+  project: projectScreen(),
+  browser: browserScreen(),
+  nameentry: nameEntryScreen,
 };
 
 export function currentScreen(state: State): Screen {

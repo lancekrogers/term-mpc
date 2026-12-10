@@ -7,6 +7,7 @@ import { PANEL_IDS } from "./chassis.ts";
 import { RECORD_DIR, link } from "./ctx.ts";
 import { syncEngine } from "./edit.ts";
 import { onKey } from "./keys.ts";
+import { projectChecks } from "./smoke-projects.ts";
 import { helpRows, legendLine } from "./legend.ts";
 import { armed } from "./modifiers.ts";
 import { type State, curSequence, globalPad, makeState, padAt } from "./state.ts";
@@ -286,6 +287,7 @@ export async function smoke(): Promise<void> {
     meters,
     legend,
     ...fresh,
+    ...(await projectChecks(cols, rows)),
   };
   await link.close();
   console.log("SMOKE:", JSON.stringify(found));

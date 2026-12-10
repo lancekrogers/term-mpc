@@ -28,6 +28,7 @@ export function legendLine(state: State): string {
   const screen = currentScreen(state);
   const parts: string[] = [];
   if (state.copy) return "COPY: tap destination pads · ERASE copies · esc cancels";
+  if (screen.legend) return screen.legend(state);
   if (armed(state, "erase")) parts.push("ERASE: tap a pad");
   if (shift) parts.push("SHIFT:");
   for (let i = 0; i < 3; i++) {

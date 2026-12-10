@@ -1,0 +1,879 @@
+{
+ "version": 3,
+ "name": "Dusty Kit",
+ "bpm": 88,
+ "pads": [
+  {
+   "sample": "kick",
+   "filterType": "lpf2",
+   "cutoff": 80,
+   "semi": -2
+  },
+  {
+   "sample": "snare",
+   "filterType": "lpf2",
+   "cutoff": 80,
+   "semi": -2
+  },
+  {
+   "sample": "hihat",
+   "filterType": "lpf2",
+   "cutoff": 80,
+   "semi": -2
+  },
+  {
+   "sample": "clap",
+   "filterType": "lpf2",
+   "cutoff": 80,
+   "semi": -2
+  },
+  {
+   "sample": "kick",
+   "semi": -7,
+   "filterType": "lpf2",
+   "cutoff": 80
+  },
+  {
+   "sample": "snare",
+   "semi": 2,
+   "filterType": "lpf2",
+   "cutoff": 80
+  },
+  {
+   "sample": "hihat",
+   "end": 0.35,
+   "filterType": "lpf2",
+   "cutoff": 80,
+   "semi": -2
+  },
+  {
+   "sample": "clap",
+   "reverse": true,
+   "filterType": "lpf2",
+   "cutoff": 80,
+   "semi": -2
+  },
+  {
+   "sample": "tick",
+   "filterType": "lpf2",
+   "cutoff": 80,
+   "semi": -2
+  },
+  {
+   "sample": "hihat",
+   "semi": 3,
+   "pan": -30,
+   "filterType": "lpf2",
+   "cutoff": 80
+  },
+  {
+   "sample": "hihat",
+   "semi": -5,
+   "pan": 30,
+   "filterType": "lpf2",
+   "cutoff": 80
+  },
+  {
+   "sample": "kick",
+   "semi": -14,
+   "filterType": "lpf2",
+   "cutoff": 80
+  },
+  {
+   "sample": "kick",
+   "semi": 5,
+   "filterType": "lpf2",
+   "cutoff": 80
+  },
+  {
+   "sample": "snare",
+   "semi": -9,
+   "filterType": "lpf2",
+   "cutoff": 80
+  },
+  {
+   "sample": "clap",
+   "semi": 3,
+   "filterType": "lpf2",
+   "cutoff": 80
+  },
+  {
+   "sample": "tick",
+   "semi": -14,
+   "filterType": "lpf2",
+   "cutoff": 80
+  }
+ ],
+ "sequences": [
+  {
+   "bars": 2,
+   "bpm": 88,
+   "events": [
+    {
+     "tick": 0,
+     "pad": 0,
+     "vel": 100,
+     "dur": 240
+    },
+    {
+     "tick": 0,
+     "pad": 2,
+     "vel": 80,
+     "dur": 240
+    },
+    {
+     "tick": 480,
+     "pad": 2,
+     "vel": 80,
+     "dur": 240
+    },
+    {
+     "tick": 960,
+     "pad": 1,
+     "vel": 100,
+     "dur": 240
+    },
+    {
+     "tick": 960,
+     "pad": 2,
+     "vel": 80,
+     "dur": 240
+    },
+    {
+     "tick": 1440,
+     "pad": 2,
+     "vel": 80,
+     "dur": 240
+    },
+    {
+     "tick": 1920,
+     "pad": 0,
+     "vel": 100,
+     "dur": 240
+    },
+    {
+     "tick": 1920,
+     "pad": 2,
+     "vel": 80,
+     "dur": 240
+    },
+    {
+     "tick": 2400,
+     "pad": 2,
+     "vel": 80,
+     "dur": 240
+    },
+    {
+     "tick": 2880,
+     "pad": 1,
+     "vel": 100,
+     "dur": 240
+    },
+    {
+     "tick": 2880,
+     "pad": 2,
+     "vel": 80,
+     "dur": 240
+    },
+    {
+     "tick": 3360,
+     "pad": 2,
+     "vel": 80,
+     "dur": 240
+    },
+    {
+     "tick": 3840,
+     "pad": 0,
+     "vel": 100,
+     "dur": 240
+    },
+    {
+     "tick": 3840,
+     "pad": 2,
+     "vel": 80,
+     "dur": 240
+    },
+    {
+     "tick": 4320,
+     "pad": 2,
+     "vel": 80,
+     "dur": 240
+    },
+    {
+     "tick": 4800,
+     "pad": 1,
+     "vel": 100,
+     "dur": 240
+    },
+    {
+     "tick": 4800,
+     "pad": 2,
+     "vel": 80,
+     "dur": 240
+    },
+    {
+     "tick": 5280,
+     "pad": 2,
+     "vel": 80,
+     "dur": 240
+    },
+    {
+     "tick": 5760,
+     "pad": 0,
+     "vel": 100,
+     "dur": 240
+    },
+    {
+     "tick": 5760,
+     "pad": 2,
+     "vel": 80,
+     "dur": 240
+    },
+    {
+     "tick": 6240,
+     "pad": 2,
+     "vel": 80,
+     "dur": 240
+    },
+    {
+     "tick": 6720,
+     "pad": 1,
+     "vel": 100,
+     "dur": 240
+    },
+    {
+     "tick": 6720,
+     "pad": 2,
+     "vel": 80,
+     "dur": 240
+    },
+    {
+     "tick": 7200,
+     "pad": 2,
+     "vel": 80,
+     "dur": 240
+    }
+   ],
+   "automation": []
+  },
+  {
+   "bars": 2,
+   "bpm": 88,
+   "events": [
+    {
+     "tick": 0,
+     "pad": 0,
+     "vel": 100,
+     "dur": 240
+    },
+    {
+     "tick": 0,
+     "pad": 2,
+     "vel": 80,
+     "dur": 240
+    },
+    {
+     "tick": 480,
+     "pad": 2,
+     "vel": 80,
+     "dur": 240
+    },
+    {
+     "tick": 720,
+     "pad": 0,
+     "vel": 100,
+     "dur": 240
+    },
+    {
+     "tick": 960,
+     "pad": 1,
+     "vel": 100,
+     "dur": 240
+    },
+    {
+     "tick": 960,
+     "pad": 2,
+     "vel": 80,
+     "dur": 240
+    },
+    {
+     "tick": 1440,
+     "pad": 2,
+     "vel": 80,
+     "dur": 240
+    },
+    {
+     "tick": 1680,
+     "pad": 6,
+     "vel": 70,
+     "dur": 240
+    },
+    {
+     "tick": 1920,
+     "pad": 0,
+     "vel": 100,
+     "dur": 240
+    },
+    {
+     "tick": 1920,
+     "pad": 2,
+     "vel": 80,
+     "dur": 240
+    },
+    {
+     "tick": 2400,
+     "pad": 0,
+     "vel": 100,
+     "dur": 240
+    },
+    {
+     "tick": 2400,
+     "pad": 2,
+     "vel": 80,
+     "dur": 240
+    },
+    {
+     "tick": 2880,
+     "pad": 1,
+     "vel": 100,
+     "dur": 240
+    },
+    {
+     "tick": 2880,
+     "pad": 2,
+     "vel": 80,
+     "dur": 240
+    },
+    {
+     "tick": 2880,
+     "pad": 3,
+     "vel": 90,
+     "dur": 240
+    },
+    {
+     "tick": 3360,
+     "pad": 2,
+     "vel": 80,
+     "dur": 240
+    },
+    {
+     "tick": 3600,
+     "pad": 6,
+     "vel": 70,
+     "dur": 240
+    },
+    {
+     "tick": 3840,
+     "pad": 0,
+     "vel": 100,
+     "dur": 240
+    },
+    {
+     "tick": 3840,
+     "pad": 2,
+     "vel": 80,
+     "dur": 240
+    },
+    {
+     "tick": 4320,
+     "pad": 2,
+     "vel": 80,
+     "dur": 240
+    },
+    {
+     "tick": 4560,
+     "pad": 0,
+     "vel": 100,
+     "dur": 240
+    },
+    {
+     "tick": 4800,
+     "pad": 1,
+     "vel": 100,
+     "dur": 240
+    },
+    {
+     "tick": 4800,
+     "pad": 2,
+     "vel": 80,
+     "dur": 240
+    },
+    {
+     "tick": 5280,
+     "pad": 2,
+     "vel": 80,
+     "dur": 240
+    },
+    {
+     "tick": 5520,
+     "pad": 6,
+     "vel": 70,
+     "dur": 240
+    },
+    {
+     "tick": 5760,
+     "pad": 0,
+     "vel": 100,
+     "dur": 240
+    },
+    {
+     "tick": 5760,
+     "pad": 2,
+     "vel": 80,
+     "dur": 240
+    },
+    {
+     "tick": 6240,
+     "pad": 0,
+     "vel": 100,
+     "dur": 240
+    },
+    {
+     "tick": 6240,
+     "pad": 2,
+     "vel": 80,
+     "dur": 240
+    },
+    {
+     "tick": 6480,
+     "pad": 0,
+     "vel": 100,
+     "dur": 240
+    },
+    {
+     "tick": 6720,
+     "pad": 1,
+     "vel": 100,
+     "dur": 240
+    },
+    {
+     "tick": 6720,
+     "pad": 2,
+     "vel": 80,
+     "dur": 240
+    },
+    {
+     "tick": 6720,
+     "pad": 3,
+     "vel": 90,
+     "dur": 240
+    },
+    {
+     "tick": 7200,
+     "pad": 2,
+     "vel": 80,
+     "dur": 240
+    },
+    {
+     "tick": 7440,
+     "pad": 6,
+     "vel": 70,
+     "dur": 240
+    }
+   ],
+   "automation": []
+  },
+  {
+   "bars": 2,
+   "bpm": 88,
+   "events": [
+    {
+     "tick": 0,
+     "pad": 0,
+     "vel": 100,
+     "dur": 240
+    },
+    {
+     "tick": 0,
+     "pad": 2,
+     "vel": 60,
+     "dur": 240
+    },
+    {
+     "tick": 0,
+     "pad": 2,
+     "vel": 110,
+     "dur": 240
+    },
+    {
+     "tick": 240,
+     "pad": 2,
+     "vel": 60,
+     "dur": 240
+    },
+    {
+     "tick": 480,
+     "pad": 2,
+     "vel": 60,
+     "dur": 240
+    },
+    {
+     "tick": 720,
+     "pad": 2,
+     "vel": 60,
+     "dur": 240
+    },
+    {
+     "tick": 960,
+     "pad": 2,
+     "vel": 60,
+     "dur": 240
+    },
+    {
+     "tick": 960,
+     "pad": 2,
+     "vel": 110,
+     "dur": 240
+    },
+    {
+     "tick": 960,
+     "pad": 5,
+     "vel": 100,
+     "dur": 240
+    },
+    {
+     "tick": 1200,
+     "pad": 2,
+     "vel": 60,
+     "dur": 240
+    },
+    {
+     "tick": 1440,
+     "pad": 0,
+     "vel": 100,
+     "dur": 240
+    },
+    {
+     "tick": 1440,
+     "pad": 2,
+     "vel": 60,
+     "dur": 240
+    },
+    {
+     "tick": 1680,
+     "pad": 2,
+     "vel": 60,
+     "dur": 240
+    },
+    {
+     "tick": 1920,
+     "pad": 2,
+     "vel": 60,
+     "dur": 240
+    },
+    {
+     "tick": 1920,
+     "pad": 2,
+     "vel": 110,
+     "dur": 240
+    },
+    {
+     "tick": 2160,
+     "pad": 2,
+     "vel": 60,
+     "dur": 240
+    },
+    {
+     "tick": 2400,
+     "pad": 0,
+     "vel": 100,
+     "dur": 240
+    },
+    {
+     "tick": 2400,
+     "pad": 2,
+     "vel": 60,
+     "dur": 240
+    },
+    {
+     "tick": 2640,
+     "pad": 2,
+     "vel": 60,
+     "dur": 240
+    },
+    {
+     "tick": 2880,
+     "pad": 2,
+     "vel": 60,
+     "dur": 240
+    },
+    {
+     "tick": 2880,
+     "pad": 2,
+     "vel": 110,
+     "dur": 240
+    },
+    {
+     "tick": 2880,
+     "pad": 5,
+     "vel": 100,
+     "dur": 240
+    },
+    {
+     "tick": 3120,
+     "pad": 2,
+     "vel": 60,
+     "dur": 240
+    },
+    {
+     "tick": 3360,
+     "pad": 2,
+     "vel": 60,
+     "dur": 240
+    },
+    {
+     "tick": 3600,
+     "pad": 2,
+     "vel": 60,
+     "dur": 240
+    },
+    {
+     "tick": 3840,
+     "pad": 0,
+     "vel": 100,
+     "dur": 240
+    },
+    {
+     "tick": 3840,
+     "pad": 2,
+     "vel": 60,
+     "dur": 240
+    },
+    {
+     "tick": 3840,
+     "pad": 2,
+     "vel": 110,
+     "dur": 240
+    },
+    {
+     "tick": 4080,
+     "pad": 2,
+     "vel": 60,
+     "dur": 240
+    },
+    {
+     "tick": 4320,
+     "pad": 2,
+     "vel": 60,
+     "dur": 240
+    },
+    {
+     "tick": 4560,
+     "pad": 2,
+     "vel": 60,
+     "dur": 240
+    },
+    {
+     "tick": 4800,
+     "pad": 2,
+     "vel": 60,
+     "dur": 240
+    },
+    {
+     "tick": 4800,
+     "pad": 2,
+     "vel": 110,
+     "dur": 240
+    },
+    {
+     "tick": 4800,
+     "pad": 5,
+     "vel": 100,
+     "dur": 240
+    },
+    {
+     "tick": 5040,
+     "pad": 2,
+     "vel": 60,
+     "dur": 240
+    },
+    {
+     "tick": 5280,
+     "pad": 0,
+     "vel": 100,
+     "dur": 240
+    },
+    {
+     "tick": 5280,
+     "pad": 2,
+     "vel": 60,
+     "dur": 240
+    },
+    {
+     "tick": 5520,
+     "pad": 2,
+     "vel": 60,
+     "dur": 240
+    },
+    {
+     "tick": 5760,
+     "pad": 2,
+     "vel": 60,
+     "dur": 240
+    },
+    {
+     "tick": 5760,
+     "pad": 2,
+     "vel": 110,
+     "dur": 240
+    },
+    {
+     "tick": 6000,
+     "pad": 2,
+     "vel": 60,
+     "dur": 240
+    },
+    {
+     "tick": 6240,
+     "pad": 0,
+     "vel": 100,
+     "dur": 240
+    },
+    {
+     "tick": 6240,
+     "pad": 2,
+     "vel": 60,
+     "dur": 240
+    },
+    {
+     "tick": 6480,
+     "pad": 2,
+     "vel": 60,
+     "dur": 240
+    },
+    {
+     "tick": 6720,
+     "pad": 2,
+     "vel": 60,
+     "dur": 240
+    },
+    {
+     "tick": 6720,
+     "pad": 2,
+     "vel": 110,
+     "dur": 240
+    },
+    {
+     "tick": 6720,
+     "pad": 5,
+     "vel": 100,
+     "dur": 240
+    },
+    {
+     "tick": 6960,
+     "pad": 2,
+     "vel": 60,
+     "dur": 240
+    },
+    {
+     "tick": 7200,
+     "pad": 2,
+     "vel": 60,
+     "dur": 240
+    },
+    {
+     "tick": 7440,
+     "pad": 2,
+     "vel": 60,
+     "dur": 240
+    }
+   ],
+   "automation": []
+  },
+  {
+   "bars": 2,
+   "bpm": 88,
+   "events": [
+    {
+     "tick": 0,
+     "pad": 8,
+     "vel": 70,
+     "dur": 240
+    },
+    {
+     "tick": 0,
+     "pad": 11,
+     "vel": 100,
+     "dur": 240
+    },
+    {
+     "tick": 960,
+     "pad": 8,
+     "vel": 70,
+     "dur": 240
+    },
+    {
+     "tick": 1920,
+     "pad": 8,
+     "vel": 70,
+     "dur": 240
+    },
+    {
+     "tick": 2880,
+     "pad": 8,
+     "vel": 70,
+     "dur": 240
+    },
+    {
+     "tick": 3840,
+     "pad": 8,
+     "vel": 70,
+     "dur": 240
+    },
+    {
+     "tick": 3840,
+     "pad": 11,
+     "vel": 100,
+     "dur": 240
+    },
+    {
+     "tick": 4800,
+     "pad": 8,
+     "vel": 70,
+     "dur": 240
+    },
+    {
+     "tick": 5760,
+     "pad": 8,
+     "vel": 70,
+     "dur": 240
+    },
+    {
+     "tick": 6720,
+     "pad": 7,
+     "vel": 100,
+     "dur": 240
+    },
+    {
+     "tick": 6720,
+     "pad": 8,
+     "vel": 70,
+     "dur": 240
+    }
+   ],
+   "automation": []
+  }
+ ],
+ "library": [
+  {
+   "id": "kick",
+   "path": "samples/kick.wav"
+  },
+  {
+   "id": "snare",
+   "path": "samples/snare.wav"
+  },
+  {
+   "id": "hihat",
+   "path": "samples/hihat.wav"
+  },
+  {
+   "id": "clap",
+   "path": "samples/clap.wav"
+  },
+  {
+   "id": "tick",
+   "path": "samples/tick.wav"
+  }
+ ]
+}
