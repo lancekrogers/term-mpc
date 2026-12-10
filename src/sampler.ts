@@ -1,5 +1,7 @@
-// Audio input: records from a chosen input device with ffmpeg's avfoundation
-// backend (macOS).
+// Audio input: records from a chosen input device with ffmpeg: avfoundation
+// on macOS, pulse on Linux (PipeWire's pulse server included). On Linux the
+// devices are the sources `pactl list short sources` lists; a sink's
+// ".monitor" source is the system-audio equivalent of a Mac loopback device.
 //
 // ffmpeg streams raw PCM to stdout and we keep it in memory; stopping kills the
 // process and writes a correct WAV ourselves. That is deliberate: writing to a
@@ -7,6 +9,7 @@
 // TTY, and some audio drivers block SIGINT/SIGTERM), which left processes
 // holding the device and truncated files. Both spawns also go through proc.ts
 // so quitting mid-record can never leave ffmpeg holding the device either.
+import { captureInput, osOf, type Os } from "./platform.ts";
 import { envInt, spawnResident, spawnWatched } from "./proc.ts";
 import { writeFileSync } from "node:fs";
 import { RESAMPLE_SOURCE } from "./engine/record.ts";
@@ -63,8 +66,58 @@ export interface Recording {
   cancel: () => void;
 }
 
-/** The avfoundation audio input devices, in device order. */
-export function listAudioDevices(): Promise<AudioDevice[]> {
+/** Pulse source names by index, from the last listing: ffmpeg's pulse input takes the name. */
+const pulseNames = new Map<number, string>();
+
+/**
+ * Parses `pactl list short sources`: one tab-separated line per source,
+ * index, name, driver, sample spec, state.
+ */
+export function parsePactlSources(text: string): AudioDevice[] {
+  const devices: AudioDevice[] = [];
+  for (const line of text.split("\n")) {
+    const [index, name] = line.split("\t");
+    if (!/^\d+$/.test(index?.trim() ?? "") || !name?.trim()) continue;
+    devices.push({ index: Number(index), name: name.trim() });
+  }
+  return devices;
+}
+
+/** The default sink's monitor goes first, so the system-audio shortcut picks the one that carries sound. */
+export function defaultMonitorFirst(devices: readonly AudioDevice[], defaultSink: string): AudioDevice[] {
+  const monitor = `${defaultSink.trim()}.monitor`;
+  const hit = devices.find((d) => d.name === monitor);
+  return hit ? [hit, ...devices.filter((d) => d !== hit)] : [...devices];
+}
+
+function pactl(args: string[]): Promise<string> {
+  return new Promise((resolve) => {
+    const child = spawnWatched(PROBE_STUCK_MS, process.env.TERM_MPC_PACTL ?? "pactl", args, { stdio: ["ignore", "pipe", "ignore"] });
+    let text = "";
+    child.stdout?.on("data", (chunk) => (text += String(chunk)));
+    child.on("error", () => resolve(""));
+    child.on("close", (code) => resolve(code === 0 ? text : ""));
+  });
+}
+
+/** The pulse sources, the default sink's monitor first. */
+async function listPulseSources(): Promise<AudioDevice[]> {
+  const devices = defaultMonitorFirst(parsePactlSources(await pactl(["list", "short", "sources"])), await pactl(["get-default-sink"]));
+  pulseNames.clear();
+  for (const d of devices) pulseNames.set(d.index, d.name);
+  return devices;
+}
+
+/** What ffmpeg opens for device `index`, or an error when a Linux index was never listed. */
+export function deviceInput(index: number, os: Os = osOf()): string[] | string {
+  if (os === "mac") return captureInput(index, os);
+  const name = pulseNames.get(index);
+  return name ? captureInput(name, os) : `input ${index} is not a listed source (pactl list short sources)`;
+}
+
+/** The input devices, in device order: avfoundation on macOS, pulse sources on Linux. */
+export function listAudioDevices(os: Os = osOf()): Promise<AudioDevice[]> {
+  if (os === "linux") return listPulseSources();
   return new Promise((resolve) => {
     const child = spawnWatched(PROBE_STUCK_MS, FFMPEG, ["-hide_banner", "-f", "avfoundation", "-list_devices", "true", "-i", ""], {
       stdio: ["ignore", "ignore", "pipe"],
@@ -113,9 +166,11 @@ function wavFromPcm(pcm: Buffer, sampleRate: number): Buffer {
   return Buffer.concat([header, pcm]);
 }
 
-/** Starts capturing from avfoundation device `inputIndex` to `outPath`. */
+/** Starts capturing from device `inputIndex` to `outPath`. */
 export function startRecording(outPath: string, inputIndex: number, maxSeconds = 30): Recording {
   const seconds = Math.max(1, Math.round(maxSeconds));
+  const input = deviceInput(inputIndex);
+  if (typeof input === "string") return { path: outPath, stop: () => Promise.resolve({ ok: false, error: input }), cancel: () => {} };
   const child = spawnWatched(
     // The recorder may legitimately run the full -t; the grace covers driver
     // shutdown. Never capped: a one-shot must not be able to kill a take.
@@ -126,10 +181,7 @@ export function startRecording(outPath: string, inputIndex: number, maxSeconds =
       "-loglevel",
       "error",
       "-nostdin",
-      "-f",
-      "avfoundation",
-      "-i",
-      `:${inputIndex}`,
+      ...input,
       "-ac",
       String(CHANNELS),
       "-t",
@@ -220,8 +272,8 @@ export function startRecording(outPath: string, inputIndex: number, maxSeconds =
 // Sample Record sources
 // ---------------------------------------------------------------------------
 
-/** Device names that carry the computer's own output (virtual / loopback). */
-const SYSTEM_AUDIO_HINTS = ["eqmac", "background music", "loopback", "blackhole", "soundflower", "system audio"];
+/** Device names that carry the computer's own output (virtual / loopback, or a pulse sink's monitor). */
+export const SYSTEM_AUDIO_HINTS = ["eqmac", "background music", "loopback", "blackhole", "soundflower", "system audio", ".monitor"];
 
 /** The first loopback device, by preference order of the hints. */
 export function systemAudioDevice(devices: readonly AudioDevice[]): AudioDevice | null {
@@ -236,12 +288,12 @@ export interface InputSource {
   label: string;
   /** What `project.record.source` holds: a device name, or RESAMPLE_SOURCE. */
   source: string;
-  /** avfoundation index to stream from; -1 for Resample. */
+  /** Device index to stream from (avfoundation, or pulse source); -1 for Resample. */
   index: number;
   kind: "device" | "system" | "resample";
 }
 
-/** K1 Source: the macOS inputs, the system-audio shortcut (when a loopback device exists) and Resample. */
+/** K1 Source: the inputs, the system-audio shortcut (when a loopback device exists) and Resample. */
 export function inputSources(devices: readonly AudioDevice[]): InputSource[] {
   const out: InputSource[] = devices.map((d) => ({ label: d.name, source: d.name, index: d.index, kind: "device" }));
   const system = systemAudioDevice(devices);
@@ -386,7 +438,7 @@ export interface InputStream {
 }
 
 /**
- * Streams avfoundation device `inputIndex` as 44.1 kHz stereo to `onAudio`
+ * Streams device `inputIndex` as 44.1 kHz stereo to `onAudio`
  * until stopped. Nothing arrives for the first 750 ms (the rate is measured). Channels 1-2 of a multichannel device are used; a mono
  * device plays on both sides.
  */
@@ -395,6 +447,11 @@ export function streamInput(
   onAudio: (l: Float32Array, r: Float32Array) => void,
   onEnd: (error: string | null) => void = () => {},
 ): InputStream {
+  const input = deviceInput(inputIndex);
+  if (typeof input === "string") {
+    setImmediate(() => onEnd(input));
+    return { rate: null, stop: () => {} };
+  }
   const child = spawnResident(
     FFMPEG,
     [
@@ -402,10 +459,7 @@ export function streamInput(
       "-loglevel",
       "error",
       "-nostdin",
-      "-f",
-      "avfoundation",
-      "-i",
-      `:${inputIndex}`,
+      ...input,
       // Positional channels: unity gain for mono (right left empty) and for any channel count.
       "-af",
       "pan=stereo|c0=c0|c1=c1",

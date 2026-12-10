@@ -13,7 +13,7 @@ export const TICK_PATH = join(SAMPLE_DIR, "tick.wav");
 export const SMOKE = process.env.TERM_MPC_SMOKE === "1";
 export const rt: {
   appRef: { redraw: () => void; exit: (code?: number) => void } | null;
-  backend: { afplay: boolean; ffmpeg: boolean };
-} = { appRef: null, backend: { afplay: true, ffmpeg: true } };
+  backend: { afplay: boolean; ffmpeg: boolean; player: string; hint: string };
+} = { appRef: null, backend: { afplay: true, ffmpeg: true, player: "afplay", hint: "" } };
 
 export const link = new EngineLink({ root: PROJECT_ROOT, onChange: () => rt.appRef?.redraw() });

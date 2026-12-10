@@ -1,8 +1,23 @@
 // The streaming capture path without a device: byte parsing, rate measurement
 // and resampling are fed synthetic chunks.
 import assert from "node:assert";
+import { spawnSync } from "node:child_process";
+import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, test } from "node:test";
-import { InputConverter, inputSources, RateMeter, StereoDecoder, StreamResampler, systemAudioDevice } from "./sampler.ts";
+import {
+  defaultMonitorFirst,
+  deviceInput,
+  InputConverter,
+  inputSources,
+  listAudioDevices,
+  parsePactlSources,
+  RateMeter,
+  StereoDecoder,
+  StreamResampler,
+  systemAudioDevice,
+} from "./sampler.ts";
 
 function f32Stereo(l: number[], r: number[]): Buffer {
   const out = Buffer.alloc(l.length * 8);
@@ -113,5 +128,76 @@ describe("streaming input", () => {
       ],
     );
     assert.deepEqual(inputSources([]).map((s) => s.kind), ["resample"]);
+  });
+});
+
+// `pactl list short sources` on a PipeWire laptop with a Bluetooth headset as
+// the default output: index, name, driver, sample spec, state.
+const PACTL_SOURCES = [
+  "47\talsa_output.pci-0000_c4_00.6.analog-stereo.monitor\tPipeWire\ts32le 2ch 48000Hz\tSUSPENDED",
+  "48\talsa_input.pci-0000_c4_00.6.analog-stereo\tPipeWire\ts32le 2ch 48000Hz\tSUSPENDED",
+  "92\tbluez_output.AA_BB_CC_DD_EE_FF.1.monitor\tPipeWire\ts16le 2ch 48000Hz\tRUNNING",
+  "",
+].join("\n");
+
+describe("Linux input (pulse)", () => {
+  test("pactl short sources parse to index and name; junk lines are skipped", () => {
+    assert.deepEqual(parsePactlSources(PACTL_SOURCES + "Connection failure: Connection refused\n"), [
+      { index: 47, name: "alsa_output.pci-0000_c4_00.6.analog-stereo.monitor" },
+      { index: 48, name: "alsa_input.pci-0000_c4_00.6.analog-stereo" },
+      { index: 92, name: "bluez_output.AA_BB_CC_DD_EE_FF.1.monitor" },
+    ]);
+    assert.deepEqual(parsePactlSources(""), []);
+  });
+
+  test("the default sink's monitor goes first, so it is the system-audio source", () => {
+    const devices = defaultMonitorFirst(parsePactlSources(PACTL_SOURCES), "bluez_output.AA_BB_CC_DD_EE_FF.1\n");
+    assert.deepEqual(devices.map((d) => d.index), [92, 47, 48]);
+    assert.equal(systemAudioDevice(devices)?.index, 92);
+    assert.deepEqual(defaultMonitorFirst(parsePactlSources(PACTL_SOURCES), "").map((d) => d.index), [47, 48, 92]);
+    const sources = inputSources(devices);
+    assert.deepEqual(sources[0], { label: "SYSTEM AUDIO (bluez_output.AA_BB_CC_DD_EE_FF.1.monitor)", source: "bluez_output.AA_BB_CC_DD_EE_FF.1.monitor", index: 92, kind: "system" });
+    assert.equal(sources.at(-1)?.kind, "resample");
+  });
+
+  test("listing runs pactl; capture then opens the source by name; an unlisted index fails clearly", async () => {
+    assert.match(deviceInput(48, "linux") as string, /not a listed source/);
+    const dir = mkdtempSync(join(tmpdir(), "term-mpc-pactl-"));
+    const fake = join(dir, "pactl");
+    writeFileSync(join(dir, "sources.txt"), PACTL_SOURCES);
+    writeFileSync(
+      fake,
+      `#!/bin/sh\ncase "$*" in\n  "list short sources") /bin/cat "${join(dir, "sources.txt")}" ;;\n  get-default-sink) echo alsa_output.pci-0000_c4_00.6.analog-stereo ;;\n  *) exit 1 ;;\nesac\n`,
+    );
+    chmodSync(fake, 0o755);
+    process.env.TERM_MPC_PACTL = fake;
+    try {
+      const devices = await listAudioDevices("linux");
+      assert.deepEqual(devices.map((d) => d.index), [47, 48, 92]);
+      assert.deepEqual(deviceInput(48, "linux"), ["-f", "pulse", "-i", "alsa_input.pci-0000_c4_00.6.analog-stereo"]);
+      assert.deepEqual(deviceInput(3, "mac"), ["-f", "avfoundation", "-i", ":3"]);
+    } finally {
+      delete process.env.TERM_MPC_PACTL;
+    }
+    process.env.TERM_MPC_PACTL = join(dir, "missing-pactl");
+    try {
+      assert.deepEqual(await listAudioDevices("linux"), [], "no pactl: no devices, no throw");
+    } finally {
+      delete process.env.TERM_MPC_PACTL;
+    }
+  });
+
+  test("streaming or recording an unlisted Linux index reports why and starts nothing", async () => {
+    // Both read the platform themselves, so they run as Linux in a child.
+    const script = [
+      `const s = await import(${JSON.stringify(new URL("./sampler.ts", import.meta.url).href)});`,
+      `const err = await new Promise((r) => s.streamInput(5, () => {}, r));`,
+      `const rec = await s.startRecording("/nonexistent/x.wav", 5).stop();`,
+      `console.log(JSON.stringify({ err, rec }));`,
+    ].join("\n");
+    const out = spawnSync(process.execPath, ["--input-type=module", "-e", script], { env: { ...process.env, TERM_MPC_PLATFORM: "linux" }, encoding: "utf8" });
+    const { err, rec } = JSON.parse(out.stdout);
+    assert.match(err, /input 5 is not a listed source/);
+    assert.deepEqual(rec, { ok: false, error: "input 5 is not a listed source (pactl list short sources)" });
   });
 });

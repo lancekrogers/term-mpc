@@ -1,20 +1,28 @@
-// Audio engine. Fast path is a fresh `afplay` per trigger (validated at ~2ms
-// overhead, inherently polyphonic). TUNE (playback rate), LENGTH (-t) and
-// LEVEL (volume) are instant afplay flags. START offset and FILTER need real
-// processing, so those render the segment through ffmpeg into a cache and play
-// the cached file once ready (the original plays until then).
+// The per-hit fallback, used when no output sink opens: a fresh player per
+// trigger (afplay validated at ~2ms overhead, inherently polyphonic). With
+// afplay, TUNE (playback rate), LENGTH (-t) and LEVEL (volume) are instant
+// flags; the Linux players (pw-cat, paplay, aplay) take level only, and aplay
+// not even that. START offset and FILTER need real processing, so those render
+// the segment through ffmpeg into a cache and play the cached file once ready
+// (the original plays until then).
 //
 // Every child goes through proc.ts: capped concurrency, a stuck watchdog, and
 // reaping on exit/signals — afplay spawned here once left 531 orphans behind.
 import { spawnTracked, STUCK_MS, envInt } from "./proc.ts";
-import { spawnSync, type ChildProcess } from "node:child_process";
+import { type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync } from "node:fs";
+import { findBin, oneShotPlayer, playerHint, type Player } from "./platform.ts";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import type { Sample } from "./wav.ts";
 
 const FFMPEG = process.env.TERM_MPC_FFMPEG ?? "ffmpeg";
-const AFPLAY = process.env.TERM_MPC_AFPLAY ?? "afplay";
+let player: Player | null | undefined;
+/** The fallback player, found once. */
+function fallbackPlayer(): Player | null {
+  if (player === undefined) player = oneShotPlayer();
+  return player;
+}
 const CACHE_DIR = join(tmpdir(), "term-mpc-cache");
 const CACHE = new Map<string, string>();
 const PENDING = new Set<string>();
@@ -60,15 +68,28 @@ function noteError(what: string, err: unknown): void {
 }
 
 /** Whether the audio backends are on PATH — used to warn instead of silently failing. */
-export function audioBackend(): { afplay: boolean; ffmpeg: boolean } {
-  const has = (bin: string) => {
-    try {
-      return spawnSync("which", [bin], { stdio: "ignore" }).status === 0;
-    } catch {
-      return false;
-    }
-  };
-  return { afplay: has(AFPLAY), ffmpeg: has(FFMPEG) };
+export function audioBackend(): { afplay: boolean; ffmpeg: boolean; player: string; hint: string } {
+  const p = fallbackPlayer();
+  return { afplay: !!p && findBin(p.bin) !== null, ffmpeg: findBin(FFMPEG) !== null, player: p?.name ?? "afplay", hint: playerHint() };
+}
+
+/** The fallback player's name, for the status line ("afplay" when there is none). */
+export function playerName(): string {
+  return fallbackPlayer()?.name ?? "afplay";
+}
+
+/** A tracked one-shot; null (silent, once reported) when there is no player. */
+let reportedMissing = false;
+function spawnPlayer(stuckMs: number, args: (p: Player) => string[]): ChildProcess | null {
+  const p = fallbackPlayer();
+  if (!p) {
+    if (!reportedMissing) errorHandler?.(`no sound: ${playerHint()}`);
+    reportedMissing = true;
+    return null;
+  }
+  const child = spawnTracked(stuckMs, p.bin, args(p));
+  child.on("error", (err) => noteError(p.name, err));
+  return child;
 }
 
 export function rateOf(tune: number): number {
@@ -140,35 +161,34 @@ function resolveSource(sample: Sample, snd: PadSound, startSec: number, lengthSe
   return sample.path;
 }
 
-/** Plays a pad: instantly starts afplay honoring the pad's trim/tune/filter/level. Returns the child (for Note On). */
-export function triggerSample(sample: Sample, snd: PadSound, onReady: () => void): ChildProcess {
+/** Plays a pad through the fallback player, honoring what it can of trim/tune/filter/level. Returns the child (for Note On), or null with no player. */
+export function triggerSample(sample: Sample, snd: PadSound, onReady: () => void): ChildProcess | null {
   const start = clamp(snd.start, 0, 0.97);
   const end = clamp(Math.max(snd.end, start + 0.02), 0, 1);
   const startSec = start * sample.duration;
   const lengthSec = (end - start) * sample.duration;
 
   const src = resolveSource(sample, snd, startSec, lengthSec, onReady);
-  const args: string[] = [];
   const cut = lengthSec < sample.duration - 0.03;
-  if (cut) args.push("-t", lengthSec.toFixed(3));
   const rate = rateOf(snd.tune);
-  if (Math.abs(rate - 1) > 0.001) args.push("-r", rate.toFixed(4));
   const volume = sample.gain * clamp(snd.level, 0.05, 4);
-  if (Math.abs(volume - 1) > 0.02) args.push("-v", volume.toFixed(3));
-  args.push(src);
+  const full = fallbackPlayer()?.full !== false;
   // afplay's -t is media time, so a voice lives media/rate plus CoreAudio
-  // startup; anything still alive past that plus STUCK_MS is wedged.
-  const mediaSec = cut ? lengthSec : sample.duration - startSec;
-  const child = spawnTracked((mediaSec / rate) * 1000 + STUCK_MS, AFPLAY, args);
-  child.on("error", (err) => noteError("afplay", err));
-  return child;
+  // startup; anything still alive past that plus STUCK_MS is wedged. A player
+  // that cannot cut plays the rest of the file at unity rate.
+  const mediaSec = full ? (cut ? lengthSec : sample.duration - startSec) / rate : sample.duration - startSec;
+  return spawnPlayer(mediaSec * 1000 + STUCK_MS, (p) => {
+    if (!p.full) return p.args(src, volume);
+    const args: string[] = [];
+    if (cut) args.push("-t", lengthSec.toFixed(3));
+    if (Math.abs(rate - 1) > 0.001) args.push("-r", rate.toFixed(4));
+    if (Math.abs(volume - 1) > 0.02) args.push("-v", volume.toFixed(3));
+    args.push(src);
+    return args;
+  });
 }
 
 /** Plays a file once at a volume: the metronome and other plain one-shots. */
 export function playFile(path: string, volume = 1, mediaSec = 1): void {
-  const args: string[] = [];
-  if (Math.abs(volume - 1) > 0.01) args.push("-v", Math.max(0, volume).toFixed(2));
-  args.push(path);
-  const child = spawnTracked(mediaSec * 1000 + STUCK_MS, AFPLAY, args);
-  child.on("error", (err) => noteError("afplay", err));
+  spawnPlayer(mediaSec * 1000 + STUCK_MS, (p) => p.args(path, volume));
 }

@@ -3,7 +3,8 @@
 // The interface lives in src/ui: the panel and its controls (bindings.ts,
 // chassis.ts), what each control does (actions.ts, controls.ts) and one file
 // per screen (screens/). Audio: the resident engine (src/engine) via link.ts;
-// afplay only when no output sink can start.
+// a one-shot player per hit (afplay; pw-cat, paplay or aplay on Linux) only
+// when no output sink can start.
 import { runApp } from "tui";
 import { audioBackend, setAudioErrorHandler } from "./audio.ts";
 import { listAudioDevices } from "./sampler.ts";
@@ -38,11 +39,13 @@ async function main(): Promise<void> {
   await link.start();
   syncEngine(state);
   if (link.fallback) {
+    const { player, hint } = rt.backend;
     if (!rt.backend.afplay) {
-      state.audioError = "no audio output (no sink, afplay not found)";
-      state.status = "NO SOUND: no output sink and afplay not found. Press ? for help.";
+      state.audioError = `no audio output (no sink, ${hint})`;
+      state.status = `NO SOUND: no output sink and ${hint}. Press ? for help.`;
     } else {
-      state.status = "no audio output sink — playing through afplay (trim/tune/level only). ? for help";
+      const what = player === "afplay" ? "trim/tune/level only" : player === "aplay" ? "plain one-shots" : "level only";
+      state.status = `no audio output sink — playing through ${player} (${what}). ? for help`;
     }
   } else if (!rt.backend.ffmpeg) {
     state.status = "note: ffmpeg not found — recording and non-WAV files need it";

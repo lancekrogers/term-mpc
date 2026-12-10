@@ -2,7 +2,7 @@ import { paint, text, type Frame } from "tui";
 import { drawChassis, type ChassisModel } from "./chassis.ts";
 import { drawCompact } from "./compact.ts";
 import { buttonFor, knobFor } from "./controls.ts";
-import { link } from "./ctx.ts";
+import { link, rt } from "./ctx.ts";
 import { faderView } from "./edit.ts";
 import { drawHelp, legendLine } from "./legend.ts";
 import { armed, tickMods } from "./modifiers.ts";
@@ -48,7 +48,7 @@ export function litControls(state: State): Set<string> {
 function transportText(state: State): string {
   const pos = state.playing && state.step >= 0 ? `${Math.floor(state.step / 4) + 1}.${(state.step % 4) + 1}` : "--.--";
   const queued = link.status && link.status.queued >= 0 ? `→${link.status.queued + 1}` : "";
-  const flags = [state.seqRecord ? "● REC" : "", state.project.metronome !== "off" ? "MET" : "", link.fallback ? "AFPLAY" : ""].filter(Boolean).join(" ");
+  const flags = [state.seqRecord ? "● REC" : "", state.project.metronome !== "off" ? "MET" : "", link.fallback ? rt.backend.player.toUpperCase() : ""].filter(Boolean).join(" ");
   return `${state.playing ? "▶" : "■"} ${pos}  SEQ ${state.curSeq + 1}${queued}  ${tempoText(state)} BPM ${flags}`.trim();
 }
 
@@ -84,7 +84,7 @@ export function buildChassisModel(state: State): ChassisModel {
     encoder: screen.encoder?.label ?? (screen.push ? `⏎ ${screen.push.label}` : "—"),
     transport: transportText(state),
     dragging: state.dragId,
-    status: link.fallback ? `[afplay] ${state.status}` : state.status,
+    status: link.fallback ? `[${rt.backend.player}] ${state.status}` : state.status,
     legend: legendLine(state),
     audioError: state.audioError,
   };

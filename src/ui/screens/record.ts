@@ -2,7 +2,8 @@
 // (ctrl+t) and names shared by the Sample Record screens.
 import { type Key } from "tui";
 import { PADS_PER_BANK } from "../../model.ts";
-import { listAudioDevices, startRecording, type AudioDevice } from "../../sampler.ts";
+import { osOf } from "../../platform.ts";
+import { listAudioDevices, startRecording, SYSTEM_AUDIO_HINTS, systemAudioDevice, type AudioDevice } from "../../sampler.ts";
 import { loadWav } from "../../wav.ts";
 import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -45,7 +46,10 @@ export function chooseDevice(state: State): void {
   if (device.index === -1) {
     const target = pickSystemDevice(state.devices.filter((d) => d.index >= 0));
     if (!target) {
-      state.status = "no system-audio device found — install BlackHole (free) or run eqMac, then SHIFT+SAMPLE (INPUT CONFIG)";
+      state.status =
+        osOf() === "mac"
+          ? "no system-audio device found — install BlackHole (free) or run eqMac, then SHIFT+SAMPLE (INPUT CONFIG)"
+          : "no monitor source found — check `pactl list short sources`, then SHIFT+SAMPLE (INPUT CONFIG)";
       return;
     }
     state.inputIndex = target.index;
@@ -63,20 +67,13 @@ export function chooseDevice(state: State): void {
       : `input: [${device.index}] ${device.name}`;
 }
 
-/** Devices that carry the computer's own output (virtual / loopback). */
-export const SYSTEM_AUDIO_HINTS = ["eqmac", "background music", "loopback", "blackhole", "soundflower", "system audio"];
-
 export function isSystemName(name: string): boolean {
   const n = (name ?? "").toLowerCase();
   return SYSTEM_AUDIO_HINTS.some((hint) => n.includes(hint));
 }
 
 export function pickSystemDevice(devices: AudioDevice[]): AudioDevice | null {
-  for (const hint of SYSTEM_AUDIO_HINTS) {
-    const hit = devices.find((d) => d.name.toLowerCase().includes(hint));
-    if (hit) return hit;
-  }
-  return null;
+  return systemAudioDevice(devices);
 }
 
 /** Shift+S would be ambiguous in a terminal (no modifier reports), so the
@@ -128,6 +125,8 @@ export function testInput(state: State): void {
       }
       if (peak > 0.01) {
         state.status = `input test OK — ${label} heard it (peak ${peak.toFixed(2)})`;
+      } else if (sys && osOf() === "linux") {
+        state.status = `input test: ${label} is SILENT — pick the monitor of the output you are listening on (SHIFT+SAMPLE)`;
       } else if (sys) {
         state.status = `input test: ${label} is SILENT. System audio must be routed through a loopback: in Audio MIDI Setup make a Multi-Output Device (BlackHole 16ch + your speakers) and select it, or run eqMac / Background Music.`;
       } else {

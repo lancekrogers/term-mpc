@@ -1,5 +1,5 @@
 import { center, drawBox, paint, text, type Frame } from "tui";
-import { link } from "./ctx.ts";
+import { link, rt } from "./ctx.ts";
 import { isSystemName } from "./screens/record.ts";
 import { C, type State } from "./state.ts";
 
@@ -80,7 +80,7 @@ export function engineLine(): string {
   if (!link.host) return "engine not started";
   if (link.fallback) {
     const why = link.host.sinkError ? ` (${link.host.sinkError.slice(0, 40)})` : "";
-    return `no output sink${why} — afplay one-shots, no live tone controls`;
+    return `no output sink${why} — ${rt.backend.player} one-shots, no live tone controls`;
   }
   const latency = st ? ` · ~${st.latencyMs.toFixed(0)} ms latency` : "";
   return `${link.host.sinkKind} sink · engine ${link.host.mode}${latency}`;

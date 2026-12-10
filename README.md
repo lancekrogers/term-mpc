@@ -3,7 +3,7 @@
 <p>
   <a href="package.json"><img src="https://img.shields.io/badge/Node-24%2B-5FA04E?logo=nodedotjs&amp;logoColor=white" alt="Node 24+"></a>
   <a href="src"><img src="https://img.shields.io/badge/TypeScript-no%20build%20step-3178C6?logo=typescript&amp;logoColor=white" alt="TypeScript, no build step"></a>
-  <a href="#running"><img src="https://img.shields.io/badge/platform-macOS-555" alt="Platform: macOS"></a>
+  <a href="#requirements"><img src="https://img.shields.io/badge/platform-macOS%20%7C%20Linux-555" alt="Platform: macOS and Linux"></a>
   <a href="PARITY.md"><img src="https://img.shields.io/badge/guide%20parity-200%20of%20233%20exact-2ea44f" alt="Guide parity: 200 of 233 behaviours exact"></a>
   <a href="https://github.com/Obedience-Corp/festival"><img src="https://img.shields.io/badge/built%20with-Festival-7c3aed.svg" alt="Built with Festival"></a>
 </p>
@@ -40,12 +40,17 @@ keystrokes. It does not prove CoreAudio output or latency.
 
 ## Requirements
 
-- macOS and Node 24. Node runs the TypeScript directly; there is no build step.
-- `cc` (the Xcode Command Line Tools). The first launch compiles the small
-  CoreAudio helper in `native/sink.c` and caches it in
+- macOS or Linux, and Node 24. Node runs the TypeScript directly; there is no
+  build step.
+- On macOS, `cc` (the Xcode Command Line Tools). The first launch compiles the
+  small CoreAudio helper in `native/sink.c` and caches it in
   `~/Library/Caches/term-mpc`.
-- `ffmpeg`. It captures audio input (avfoundation), converts mp3, aif, flac and
-  ogg files, and is the fallback output.
+- On Linux, one audio player: `pw-cat` (PipeWire), `pacat`/`paplay`
+  (pulseaudio-utils, also works with PipeWire's pulse server), or `aplay`
+  (alsa-utils). `pactl` lists the input sources. **Linux output and input are
+  not yet verified by listening**; see "Needs a listening check".
+- `ffmpeg`. It captures audio input (avfoundation on macOS, pulse on Linux),
+  converts mp3, aif, flac and ogg files, and is a fallback output.
 
 ## Install
 
@@ -55,11 +60,13 @@ term-mpc
 ```
 
 The installed command keeps your projects in
-`~/Library/Application Support/term-mpc/projects`, so reinstalling never touches
-them. `just install to <prefix>` installs somewhere else, `just install link`
+`~/Library/Application Support/term-mpc/projects` on macOS and
+`$XDG_DATA_HOME/term-mpc-data/projects` (default
+`~/.local/share/term-mpc-data/projects`) on Linux, so reinstalling never
+touches them. `just install to <prefix>` installs somewhere else, `just install link`
 points the command at this checkout instead of a copy, and `just install remove`
 takes the command away and lists what is left on disk. `just doctor` checks
-Node, the compiler and ffmpeg.
+Node, the compiler (macOS) or the audio player and `pactl` (Linux), and ffmpeg.
 
 ## Running
 
@@ -259,8 +266,8 @@ The engine does the recording, so a take lines up with what you hear. Each
 take is saved as a 24-bit WAV.
 
 - **K1 Source** picks one of:
-  - one of the Mac's input devices, captured with `ffmpeg`'s avfoundation
-    backend at the device's native rate
+  - one of the computer's input devices, captured with `ffmpeg` (avfoundation
+    on macOS, pulse on Linux) at the device's native rate
   - the system-audio shortcut
   - **Resample**, which records the engine's own output.
 
@@ -287,6 +294,9 @@ take is saved as a 24-bit WAV.
   (BlackHole 16ch + your speakers) and select it, or run **eqMac /
   Background Music**. Then pick that device, and `ctrl+t` should hear it.
 - macOS asks for microphone permission the first time.
+- **On Linux** the inputs are the pulse sources (`pactl list short sources`;
+  PipeWire's pulse server works). The system-audio shortcut is the monitor of
+  the default output (`<sink>.monitor`), so no loopback driver is needed.
 
 Tip: pick a real audio interface rather than a display or voice mic. Those
 are processed and tend to sound dull.
@@ -351,16 +361,32 @@ A resident engine renders everything at 44.1 kHz in a worker thread:
 The engine also does the sample recording and offline rendering. The main
 thread only posts hits and edits to it.
 
-Output goes to the first sink that works:
+Output goes to the first sink that works. On macOS:
 
 1. the **native CoreAudio helper** (`native/sink.c`, compiled with `cc` on
    first use)
 2. **`ffmpeg`'s audiotoolbox output**
 3. a **null** sink that discards audio.
 
+On Linux (not yet verified by listening):
+
+1. **`pw-cat`** (PipeWire), raw s16le 44.1 kHz stereo from stdin with a 30 ms
+   latency request
+2. **`pacat`**, then **`paplay`**, raw with `--latency-msec=30`
+3. **`ffmpeg`'s pulse output**, then its **alsa output** (`default`)
+4. **`aplay`**, raw
+5. a **null** sink.
+
+A helper named by `TERM_MPC_SINK_BIN` is still tried first on Linux. The Linux
+sinks report no consumed-frame count, so the engine paces them by the clock,
+as it does the ffmpeg sink on macOS.
+
 If the engine cannot start at all, or no real sink opens, hits fall back to
-one `afplay` process per hit. That fallback plays plain one-shots without
-effects or live tone controls. The help page (`?`) names the sink in use and
+one player process per hit: `afplay` on macOS; on Linux an `afplay`-compatible
+command on `PATH` if there is one, else `pw-cat`, `paplay` or `aplay` (level
+only; `aplay` not even that). That fallback plays plain one-shots without
+effects or live tone controls. With no player at all the status line names
+what to install. The help page (`?`) names the sink in use and
 says when it is on the fallback.
 
 Every child process is tracked in `src/proc.ts` so none can outlive the app:
@@ -370,13 +396,16 @@ termination signal kills the rest. `npm run test:pty` checks that SIGTERM and
 
 | Variable | Default | Effect |
 | --- | --- | --- |
-| `TERM_MPC_SINK` | `auto` | `native`, `ffmpeg` or `null` to force a sink; `file:<path>` writes the stream to a file (s16le, 44.1 kHz stereo, paced by the clock) with its start time in `<path>.json` |
+| `TERM_MPC_SINK` | `auto` | `native`, `ffmpeg` or `null` to force a sink (on Linux also `pw-cat`, `pacat`, `paplay`, `ffmpeg-pulse`, `ffmpeg-alsa`, `aplay`; there `ffmpeg` means pulse then alsa); `file:<path>` writes the stream to a file (s16le, 44.1 kHz stereo, paced by the clock) with its start time in `<path>.json` |
 | `TERM_MPC_SINK_BIN` | | an already-built helper to use instead of compiling one |
-| `TERM_MPC_CACHE_DIR` | `~/Library/Caches/term-mpc` | where the compiled helper is kept |
+| `TERM_MPC_CACHE_DIR` | `~/Library/Caches/term-mpc`; Linux `$XDG_CACHE_HOME/term-mpc` or `~/.cache/term-mpc` | where the compiled helper is kept |
+| `TERM_MPC_SINK_LATENCY_MS` | `30` | the buffer the Linux players are asked for |
+| `TERM_MPC_PACTL` | on `PATH` | the `pactl` that lists Linux input sources |
+| `TERM_MPC_PLATFORM` | | `darwin` or `linux` to take that side's audio choices (for tests) |
 | `TERM_MPC_LEAD_FRAMES` | `1024` | frames queued ahead of the device (latency vs dropouts) |
 | `TERM_MPC_ENGINE` | worker | `inline` runs the engine on the main thread |
 | `TERM_MPC_FFMPEG` / `TERM_MPC_AFPLAY` | on `PATH` | the tools to run |
-| `TERM_MPC_INPUT` | | preselect an input device by index (`:3`) |
+| `TERM_MPC_INPUT` | | preselect an input device by index (`:3`; on Linux a `pactl` source index) |
 | `TERM_MPC_MAX_REC_SEC` | `30` | the Free recording cap |
 | `TERM_MPC_MAX_PROCS`, `TERM_MPC_STUCK_MS` | `64`, `3000` | child-process cap and the wedge watchdog (ms past a child's expected end) |
 
@@ -395,7 +424,7 @@ termination signal kills the rest. `npm run test:pty` checks that SIGTERM and
 - **COPY completes differently.** It finishes with a second ERASE or an
   encoder push instead of on releasing SHIFT+COPY.
 - **The BPM window toggles.** B1 opens it and a second B1 closes it.
-- **Inputs, MIDI and storage.** Inputs are the Mac's devices plus Resample.
+- **Inputs, MIDI and storage.** Inputs are the computer's devices plus Resample.
   There is no REC GAIN, no MIDI or CV, no microSD, and no battery.
 - **MIDI CONFIG** holds only the takeover settings and the two resets.
 - **Flex Beat's 15 effects are our own choice.** The guide does not name them.
@@ -415,6 +444,18 @@ terminal, so these are unverified until someone listens. Exact steps are in
 4. Live input capture from a real device, with threshold and Recall.
 5. Key release in kitty against Terminal.app or iTerm2: MUTE hold, Note On
    pads, and SHIFT as `tab` then a key.
+6. Linux, none of it heard yet. Run `just doctor`, then `npm start`:
+   - The help page (`?`) names the sink: expect `pw-cat sink`. Pads sound,
+     and a held Note On pad stops on release.
+   - Latency and drift: play a pattern for ten minutes; the pads should not
+     drift late or start crackling. Try `TERM_MPC_SINK_LATENCY_MS` 20 and 60.
+   - Force each sink in turn with `TERM_MPC_SINK=pacat`, `paplay`,
+     `ffmpeg-pulse`, `ffmpeg-alsa`, `aplay` and listen to each.
+   - Input: SHIFT+SAMPLE lists the `pactl` sources; record from the
+     microphone, and from SYSTEM AUDIO (the default output's monitor) while
+     something plays; `ctrl+t` should hear both.
+   - Quit with `ctrl+c` and check no `pw-cat`, `pacat` or `ffmpeg` is left
+     (`pgrep -a pw-cat`).
 
 ## Source
 
@@ -427,7 +468,8 @@ terminal, so these are unverified until someone listens. Exact steps are in
 | `src/model.ts`, `src/seqedit.ts`, `src/chop.ts`, `src/sampleedit.ts` | The project model and its pure edits |
 | `src/projects.ts` | Project folders, import, auto-save, Reset Data |
 | `src/sampler.ts`, `src/audiofile.ts`, `src/wav.ts` | Input capture, file decoding, WAV reading and writing |
-| `src/audio.ts`, `src/proc.ts` | The `afplay` fallback and child-process tracking |
+| `src/platform.ts` | What differs on macOS and Linux: cache folder, sink order, fallback player, capture input |
+| `src/audio.ts`, `src/proc.ts` | The per-hit player fallback and child-process tracking |
 | `native/sink.c` | The CoreAudio output helper |
 | `samples/`, `content/` | Synthesized one-shots; read-only demo project and kits |
 | `scripts/lifecycle-pty.py` | The pty lifecycle test |

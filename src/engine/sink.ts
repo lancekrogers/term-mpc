@@ -1,20 +1,25 @@
-// Output sinks for the engine, tried in order: the native CoreAudio helper,
-// ffmpeg's audiotoolbox output, then a null sink. Every sink takes
-// interleaved s16le stereo 44.1 kHz and reports how many frames it has
-// consumed, which is what paces the engine.
+// Output sinks for the engine. `auto` tries, on macOS, the native CoreAudio
+// helper then ffmpeg's audiotoolbox output; on Linux, pw-cat, pacat, paplay,
+// ffmpeg's pulse output, ffmpeg's alsa output, then aplay. When none opens the
+// engine runs on a null sink. Every sink takes interleaved s16le stereo
+// 44.1 kHz; the native helper reports how many frames it has consumed, the
+// others are paced by the wall clock.
 //
-// TERM_MPC_SINK: auto (default) | native | ffmpeg | null | file:<path>
+// TERM_MPC_SINK: auto (default) | native | ffmpeg | pw-cat | pacat | paplay |
+//   ffmpeg-pulse | ffmpeg-alsa | aplay | null | file:<path>
 // TERM_MPC_SINK_BIN: an already-built helper to run instead of compiling one
+// TERM_MPC_SINK_LATENCY_MS: the buffer the Linux players are asked for
 import { spawnSync, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync, writeSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { isMainThread } from "node:worker_threads";
-import { spawnResident } from "../proc.ts";
+import { autoSinks, cacheDir, ffmpegSinks, findBin, osOf, type Os } from "../platform.ts";
+import { envInt, spawnResident } from "../proc.ts";
 import { SR } from "./dsp.ts";
 
-export type SinkKind = "native" | "ffmpeg" | "file" | "null" | "none";
+export type PipeKind = "ffmpeg" | "pw-cat" | "pacat" | "paplay" | "ffmpeg-pulse" | "ffmpeg-alsa" | "aplay";
+export type SinkKind = "native" | PipeKind | "file" | "null" | "none";
 
 export interface Sink {
   /** "none" means every real sink failed and this one discards audio. */
@@ -31,15 +36,9 @@ export interface Sink {
   readonly error: string | null;
 }
 
-const FFMPEG = process.env.TERM_MPC_FFMPEG ?? "ffmpeg";
 const SOURCE = join(import.meta.dirname, "..", "..", "native", "sink.c");
 const READY_MS = 3000;
-const FFMPEG_SETTLE_MS = 400;
 const CLOSE_GRACE_MS = 600;
-
-function cacheDir(): string {
-  return process.env.TERM_MPC_CACHE_DIR ?? join(homedir(), "Library", "Caches", "term-mpc");
-}
 
 /** Compiles native/sink.c once per source hash; returns the binary or an error. */
 export function buildHelper(): { bin: string } | { error: string } {
@@ -150,7 +149,7 @@ export function fileSink(path: string, leadFrames = 0): Sink {
 
 /** Shared plumbing for a sink that is a child process fed on stdin. */
 function processSink(
-  kind: "native" | "ffmpeg",
+  kind: "native" | PipeKind,
   child: ChildProcess,
   deviceFrames: number,
   consumed: () => number,
@@ -246,17 +245,76 @@ function startNative(bin: string): Promise<Sink | string> {
   });
 }
 
-function startFfmpeg(): Promise<Sink | string> {
+/** How a pipe sink is started: the command, its argv, and its device buffering estimate. */
+export interface PipeCommand {
+  kind: PipeKind;
+  cmd: string;
+  args: string[];
+  deviceFrames: number;
+}
+
+const RAW_IN = ["-hide_banner", "-loglevel", "error", "-f", "s16le", "-ar", String(SR), "-ac", "2", "-i", "pipe:0"];
+
+/** The command for pipe sink `name`, or null when there is no such sink. */
+export function pipeCommand(name: string, env: Record<string, string | undefined> = process.env): PipeCommand | null {
+  const ffmpeg = env.TERM_MPC_FFMPEG ?? "ffmpeg";
+  const ms = envInt("TERM_MPC_SINK_LATENCY_MS", 30);
+  const frames = Math.round((ms * SR) / 1000);
+  switch (name) {
+    case "ffmpeg":
+      return { kind: "ffmpeg", cmd: ffmpeg, args: [...RAW_IN, "-f", "audiotoolbox", "-"], deviceFrames: 0 };
+    case "pw-cat":
+      return {
+        kind: "pw-cat",
+        cmd: "pw-cat",
+        args: ["--playback", "--raw", "--format=s16", `--rate=${SR}`, "--channels=2", `--latency=${ms}ms`, "-"],
+        deviceFrames: frames,
+      };
+    case "pacat":
+    case "paplay":
+      return {
+        kind: name,
+        cmd: name,
+        args: ["--playback", "--raw", "--format=s16le", `--rate=${SR}`, "--channels=2", `--latency-msec=${ms}`, "--client-name=term-mpc"],
+        deviceFrames: frames,
+      };
+    case "ffmpeg-pulse":
+      return { kind: "ffmpeg-pulse", cmd: ffmpeg, args: [...RAW_IN, "-f", "pulse", "-buffer_duration", String(ms), "term-mpc"], deviceFrames: frames };
+    case "ffmpeg-alsa":
+      // No buffer option on ffmpeg's alsa output; assume about twice the others.
+      return { kind: "ffmpeg-alsa", cmd: ffmpeg, args: [...RAW_IN, "-f", "alsa", "default"], deviceFrames: frames * 2 };
+    case "aplay":
+      return {
+        kind: "aplay",
+        cmd: "aplay",
+        args: ["-q", "-t", "raw", "-f", "S16_LE", "-r", String(SR), "-c", "2", `--buffer-time=${ms * 1000}`],
+        deviceFrames: frames,
+      };
+    default:
+      return null;
+  }
+}
+
+/**
+ * The sinks a preference names, in the order they are tried. On Linux, auto
+ * still runs a helper named by TERM_MPC_SINK_BIN first, as it always has.
+ */
+export function sinkOrder(pref: string, os: Os = osOf(), env: Record<string, string | undefined> = process.env): string[] {
+  if (pref === "auto") return os === "linux" && env.TERM_MPC_SINK_BIN ? ["native", ...autoSinks(os)] : autoSinks(os);
+  if (pref === "ffmpeg") return ffmpegSinks(os);
+  return [pref];
+}
+
+/** Starts a pipe sink; it counts as open once it is still running after a short settle. */
+function startPiped(command: PipeCommand): Promise<Sink | string> {
+  const { kind, cmd, args, deviceFrames } = command;
+  if (!findBin(cmd)) return Promise.resolve(`${kind}: ${cmd} not found`);
   return new Promise((resolve) => {
     let child: ChildProcess;
     try {
-      child = spawnResident(
-        FFMPEG,
-        ["-hide_banner", "-loglevel", "error", "-f", "s16le", "-ar", String(SR), "-ac", "2", "-i", "pipe:0", "-f", "audiotoolbox", "-"],
-        { stdio: ["pipe", "ignore", "pipe"] },
-      );
+      child = spawnResident(cmd, args, { stdio: ["pipe", "ignore", "pipe"] });
     } catch (err) {
-      resolve(`ffmpeg: ${(err as Error).message}`);
+      resolve(`${kind}: ${(err as Error).message}`);
       return;
     }
     let stderr = "";
@@ -267,18 +325,19 @@ function startFfmpeg(): Promise<Sink | string> {
       settled = true;
       resolve(why);
     };
-    child.on("error", (err) => fail(`ffmpeg: ${err.message}`));
-    child.once("exit", (code) => fail(`ffmpeg exited (${code}): ${stderr.trim()}`));
+    child.on("error", (err) => fail(`${kind}: ${err.message}`));
+    child.once("exit", (code) => fail(`${kind} exited (${code}): ${stderr.trim()}`));
+    // Still running after the settle time counts as open.
     setTimeout(() => {
       if (settled) return;
       settled = true;
-      resolve(processSink("ffmpeg", child, 0, clock()));
-    }, FFMPEG_SETTLE_MS);
+      resolve(processSink(kind, child, deviceFrames, clock()));
+    }, envInt("TERM_MPC_SINK_SETTLE_MS", 400));
   });
 }
 
 /** Opens the preferred sink, falling back as described at the top. */
-export async function openSink(pref = process.env.TERM_MPC_SINK ?? "auto", leadFrames = 0): Promise<Sink> {
+export async function openSink(pref = process.env.TERM_MPC_SINK ?? "auto", leadFrames = 0, os: Os = osOf()): Promise<Sink> {
   if (pref === "null") return nullSink("null");
   if (pref.startsWith("file:")) {
     try {
@@ -288,15 +347,17 @@ export async function openSink(pref = process.env.TERM_MPC_SINK ?? "auto", leadF
     }
   }
   const errors: string[] = [];
-  if (pref === "auto" || pref === "native") {
-    const override = process.env.TERM_MPC_SINK_BIN;
-    const built = override ? { bin: override } : buildHelper();
-    const result = "bin" in built ? await startNative(built.bin) : built.error;
-    if (typeof result !== "string") return result;
-    errors.push(result);
-  }
-  if (pref === "auto" || pref === "ffmpeg") {
-    const result = await startFfmpeg();
+  for (const name of sinkOrder(pref, os)) {
+    let result: Sink | string;
+    if (name === "native") {
+      const override = process.env.TERM_MPC_SINK_BIN;
+      const built = override ? { bin: override } : buildHelper();
+      result = "bin" in built ? await startNative(built.bin) : built.error;
+    } else {
+      const command = pipeCommand(name);
+      if (!command) continue;
+      result = await startPiped(command);
+    }
     if (typeof result !== "string") return result;
     errors.push(result);
   }

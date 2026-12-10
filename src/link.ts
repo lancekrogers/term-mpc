@@ -453,7 +453,7 @@ export class EngineLink {
     }
     snd.level *= velocityGain(velocity, p.velSens) * project.mainVolume * project.mainVolume * dbToGain(project.kitVolumeDb);
     const child = triggerSample(sample, snd, () => this.onChange());
-    if (p.noteOn) {
+    if (p.noteOn && child) {
       this.held.get(pad)?.kill("SIGKILL");
       this.held.set(pad, child);
     }

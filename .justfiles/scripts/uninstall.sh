@@ -3,6 +3,7 @@
 set -eu
 
 prefix="$1"
+. "$(dirname "$0")/platform.sh"
 launcher="$prefix/bin/term-mpc"
 
 if [ -f "$launcher" ]; then
@@ -12,6 +13,6 @@ else
   echo "not installed: $launcher"
 fi
 [ -d "$prefix/share/term-mpc" ] && echo "left in place (app copy):   $prefix/share/term-mpc"
-[ -d "$HOME/Library/Application Support/term-mpc" ] && echo "left in place (your projects): ~/Library/Application Support/term-mpc"
-[ -d "$HOME/Library/Caches/term-mpc" ] && echo "left in place (audio helper): ~/Library/Caches/term-mpc"
+[ -n "$os" ] && [ -d "$data_dir" ] && echo "left in place (your projects): $data_dir"
+[ -n "$os" ] && [ -d "$cache_dir" ] && echo "left in place (audio helper): $cache_dir"
 exit 0

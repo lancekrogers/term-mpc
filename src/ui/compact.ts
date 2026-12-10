@@ -3,7 +3,7 @@
 // still on the keyboard through the same binding table.
 import { drawBox, paint, text, type Frame, type Rect } from "tui";
 import { BY_ID, primaryKey } from "./bindings.ts";
-import { link } from "./ctx.ts";
+import { link, rt } from "./ctx.ts";
 import { legendLine } from "./legend.ts";
 import { armed } from "./modifiers.ts";
 import { globalName } from "./screens/record.ts";
@@ -46,7 +46,7 @@ export function drawCompact(state: State, frame: Frame, lit: Set<string>, drawMa
   const sampling = rec?.state === "recording";
   if (rec && sampling) status = `● recording pad ${globalName(rec.pad)} · ${(rec.frames / 44100).toFixed(1)}s · tap it again to stop`;
   const row = (y: number): Rect => ({ x: 0, y, columns: rect.columns, rows: 1 });
-  text(frame, 1, statusY, `${link.fallback ? "[afplay] " : ""}${status || "ready"}`, { fg: state.seqRecord || sampling ? C.rec : C.text }, row(statusY));
+  text(frame, 1, statusY, `${link.fallback ? `[${rt.backend.player}] ` : ""}${status || "ready"}`, { fg: state.seqRecord || sampling ? C.rec : C.text }, row(statusY));
   text(frame, 1, legendY, legendLine(state), { fg: C.muted }, row(legendY));
 }
 
@@ -61,7 +61,7 @@ function drawHeader(state: State, frame: Frame, rect: Rect): void {
     state.audioError ? "! AUDIO" : "",
     link.status?.rec?.state === "recording" ? "● SMP" : "",
     state.seqRecord ? "● REC" : "",
-    link.fallback ? "AFPLAY" : "",
+    link.fallback ? rt.backend.player.toUpperCase() : "",
     armed(state, "shift") ? "SHIFT" : "",
   ].filter(Boolean);
   const right = `${flags.join(" ")}${flags.length ? "  " : ""}${chain}BANK ${BANK_NAMES[state.bank]}  SEQ ${state.curSeq + 1}${queued}  ${tempoText(state)} BPM  ${state.playing ? "▶" : "■"} ${pos}`;
