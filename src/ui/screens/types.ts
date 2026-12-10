@@ -60,4 +60,6 @@ export interface PadFace {
   /** Drawn filled, in `color`. */
   lit: boolean;
   color?: number;
+  /** The pad shows only the face: no sample tags (mute, loop, reverse, Note On) or level bar. */
+  bare?: boolean;
 }

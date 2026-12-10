@@ -3,7 +3,8 @@
 // rendered hit), not only the UI's own state.
 import { createTestApp, type Rect } from "tui";
 import { mkdirSync, writeFileSync, existsSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import { KNOB_FX_NAMES } from "../engine/fx/index.ts";
 import { validProject } from "../model.ts";
 import { link } from "./ctx.ts";
@@ -50,12 +51,23 @@ export async function fxSmoke(cols: number, rows: number): Promise<Record<string
     const before = link.fxEcho.knobLoads;
     const steps = KNOB_FX_NAMES.indexOf(name) - state.fx.listCursor;
     for (let i = 0; i < Math.abs(steps); i++) app.press(steps > 0 ? "right" : "left");
-    const listed = shown().includes(name);
+    const listed = app.screen().some((line) => line.includes(`▸`) && line.includes(name));
     app.press("enter");
     render();
     return listed && state.project.knobFx.type === name && link.fxEcho.knobFx === name && link.fxEcho.knobLoads === before + 1;
   };
   const loads = names.map(load);
+  // Delay's K1 reads the sync list while SHIFT+K1 Sync is on, and time while it is off.
+  load("Delay");
+  app.press("f4"); // KNOB FX on
+  app.press("H"); // SHIFT+K1: Sync off
+  const unsynced = state.project.knobFx.params[3] < 0.5 && /K1 +Time +\d+(\.\d+)? (ms|s) /.test(shown());
+  app.press("Y"); // Sync on
+  const synced = state.project.knobFx.params[3] >= 0.5 && /K1 +Time +\d+\/\d+/.test(shown());
+  loads.push(log("delaySync", unsynced && synced, { unsynced, synced }));
+  app.press("f4"); // KNOB FX off: back to FX SELECT
+  app.press("tab");
+  app.press("f4");
   dump("fxselect");
   const knobLoad = log("knobLoad", state.mode === "fxselect" && loads.every(Boolean), loads);
 
@@ -115,9 +127,21 @@ export async function fxSmoke(cols: number, rows: number): Promise<Record<string
   app.press("v"); // a latched pad tapped again lets go
   render();
   const unlatched = !link.fxEcho.padFx.engaged.includes(3);
-  app.press("7"); // LATCH off
+  for (const key of "zxcqw") app.press(key); // five latched effects: the oldest is bypassed
   render();
-  const padFx = log("padFx", clicked && faces && edited && latched && unlatched && !state.project.padFx.latch, { clicked, faces, edited, latched, unlatched });
+  const five = link.fxEcho.padFx.engaged.length === 5 && link.fxEcho.padFx.active.length === 4 && !link.fxEcho.padFx.active.includes(0);
+  letGo(); // the keys let go: latched effects stay
+  app.press("7"); // LATCH off releases them all
+  render();
+  const padFx = log("padFx", clicked && faces && edited && latched && unlatched && five && link.fxEcho.padFx.engaged.length === 0 && !state.project.padFx.latch, {
+    clicked,
+    faces,
+    edited,
+    latched,
+    unlatched,
+    five,
+    echo: link.fxEcho.padFx,
+  });
 
   // --- Flex Beat: pad 2 runs Chop 8ths in the engine; B3 quantize, K1 mode.
   app.press("escape");
@@ -199,7 +223,9 @@ async function midiChecks(state: State, app: TestApp, render: () => void): Promi
   const settings = state.project.takeover.params === "scaled";
   let data = true;
   const env = process.env;
-  if (env.TERM_MPC_STATE && env.TERM_MPC_RECORD_DIR && env.TERM_MPC_PROJECTS_DIR) {
+  const temp = [tmpdir(), "/tmp", "/private/tmp"].map((d) => resolve(d) + "/");
+  const scratch = (p: string | undefined) => !!p && temp.some((t) => resolve(p).startsWith(t));
+  if (scratch(env.TERM_MPC_STATE) && scratch(env.TERM_MPC_RECORD_DIR) && scratch(env.TERM_MPC_PROJECTS_DIR)) {
     const rec = env.TERM_MPC_RECORD_DIR;
     const proj = join(env.TERM_MPC_PROJECTS_DIR, "smoke-demo");
     mkdirSync(rec, { recursive: true });
@@ -228,6 +254,8 @@ async function midiChecks(state: State, app: TestApp, render: () => void): Promi
       !existsSync(env.TERM_MPC_STATE) &&
       state.project.bpm === 120;
     if (!data) console.log("resetData:", { asked, kept, bpm: state.project.bpm });
+  } else {
+    console.log("resetData: skipped (state, record and projects paths must all be under a temp folder)");
   }
   return { takeover, resets: settings && data };
 }

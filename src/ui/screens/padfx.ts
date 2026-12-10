@@ -61,7 +61,7 @@ function padFxFace(state: State, local: number) {
   const echo = link.fxEcho.padFx;
   const on = echo.engaged.includes(local);
   const color = !on ? undefined : echo.latched.includes(local) ? YELLOW : echo.active.includes(local) ? GREEN : GREY;
-  return { label: PAD_FX[local].name.toUpperCase(), lit: on, color };
+  return { label: PAD_FX[local].name.toUpperCase(), lit: on, color, bare: true };
 }
 
 function drawPadFx(state: State, frame: Frame, rect: Rect): void {
@@ -173,7 +173,7 @@ export const flexBeatScreen: Screen = {
     state.status = `FLEX BEAT ${FLEX_PADS[local]}${local > 0 && state.project.flexBeat.mode === "oneshot" ? " (one shot)" : ""}`;
     return true;
   },
-  padFace: (_state, local) => ({ label: FLEX_PADS[local].toUpperCase(), lit: link.fxEcho.flexPad === local, color: local === 0 ? GREY : CYAN }),
+  padFace: (_state, local) => ({ label: FLEX_PADS[local].toUpperCase(), lit: link.fxEcho.flexPad === local, color: local === 0 ? GREY : CYAN, bare: true }),
   enter: (state) => {
     state.status = "FLEX BEAT: pads 2-16 warp the playing sequence · K1 mode · K3 mix · B3 quantize";
   },

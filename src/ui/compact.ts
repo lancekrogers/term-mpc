@@ -105,7 +105,7 @@ function drawPads(state: State, frame: Frame, rect: Rect): void {
       const selected = pad === state.cursor;
       const kitPad = padAt(state, pad);
       const gpad = globalPad(state, pad);
-      const muted = kitPad.mute && !chop;
+      const muted = kitPad.mute && !chop && !face?.bare;
       const sliceHere = chop && pad < sliceCount;
       const v = face ? (face.lit ? 1 : 0) : Math.min(1, Math.max(0, state.flash[pad].value));
       const live =
@@ -129,13 +129,13 @@ function drawPads(state: State, frame: Frame, rect: Rect): void {
         : (sample?.name.replace(".wav", "") ?? "—").toUpperCase();
       text(frame, inner.x + 4, inner.y, name, { fg: nameFg, bold: selected || hot || sliceHere });
 
-      if (inner.columns > 6 && !chop) {
+      if (inner.columns > 6 && !chop && !face?.bare) {
         const used = padUsed(state, gpad);
         const markColor = muted ? C.rec : used ? color : C.faint;
         text(frame, inner.x + inner.columns - 2, inner.y, muted ? "M" : used ? "▪" : " ", { fg: markColor, bold: muted });
       }
 
-      const level = Math.min(1, dbToGain(kitPad.volumeDb));
+      const level = face?.bare ? 1 : Math.min(1, dbToGain(kitPad.volumeDb));
       if (level < 0.995 && box.columns > 4) {
         const barY = box.y + box.rows - 1;
         const filled = Math.max(1, Math.round(level * (box.columns - 2)));

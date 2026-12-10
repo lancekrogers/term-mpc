@@ -70,6 +70,7 @@ export function buildChassisModel(state: State): ChassisModel {
     });
     const face = currentScreen(state).padFace?.(state, i);
     if (face) Object.assign(pads[i], { label: `${i + 1} ${face.label}`, flash: face.lit ? 1 : 0, color: face.color ?? pads[i].color, used: false, slice: false });
+    if (face?.bare) Object.assign(pads[i], { muted: false, loop: false, reverse: false, noteOn: false, level: 1 });
   }
   const knobs = [0, 1, 2].map((i) => {
     const k = knobFor(state, i, shift);

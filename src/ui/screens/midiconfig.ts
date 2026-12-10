@@ -1,7 +1,7 @@
 // MIDI CONFIG (SHIFT+PAD 8): only what exists in a terminal, the three
 // takeover settings and the two resets (each behind B3 YES / B1 NO). MIDI
 // ports, channels, sync and CV have no counterpart here and are not shown.
-import { existsSync, readdirSync, rmdirSync, statSync, unlinkSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, rmdirSync, unlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { text, type Frame, type Rect } from "tui";
@@ -33,7 +33,7 @@ function safeDir(dir: string | null): string | null {
   if (!dir || !dir.trim()) return null;
   const d = resolve(dir);
   const refused = ["/", homedir(), resolve(PROJECT_ROOT), resolve(SAMPLE_DIR)];
-  if (refused.includes(d) || !existsSync(d) || !statSync(d).isDirectory()) return null;
+  if (refused.includes(d) || !existsSync(d) || !lstatSync(d).isDirectory()) return null;
   return d;
 }
 
@@ -41,7 +41,7 @@ function removeFiles(dir: string, keep: (name: string) => boolean): number {
   let n = 0;
   for (const name of readdirSync(dir)) {
     const path = join(dir, name);
-    if (keep(name) || !statSync(path).isFile()) continue;
+    if (keep(name) || !lstatSync(path).isFile()) continue;
     unlinkSync(path);
     n++;
   }
@@ -57,7 +57,7 @@ const appFile = (name: string) => /\.(wav|json)$/i.test(name);
  */
 export function resetData(paths = dataPaths()): number {
   let removed = 0;
-  if (paths.state.endsWith(".json") && existsSync(paths.state) && statSync(paths.state).isFile()) {
+  if (paths.state.endsWith(".json") && existsSync(paths.state) && lstatSync(paths.state).isFile()) {
     unlinkSync(paths.state);
     removed++;
   }
@@ -67,7 +67,7 @@ export function resetData(paths = dataPaths()): number {
   if (projects) {
     for (const name of readdirSync(projects)) {
       const dir = join(projects, name);
-      if (!statSync(dir).isDirectory() || !existsSync(join(dir, "project.json"))) continue;
+      if (!lstatSync(dir).isDirectory() || !existsSync(join(dir, "project.json"))) continue;
       removed += removeFiles(dir, (file) => !appFile(file));
       if (readdirSync(dir).length === 0) rmdirSync(dir);
     }
@@ -86,7 +86,13 @@ function resetSettings(state: State): void {
 }
 
 function wipe(state: State): void {
-  const removed = resetData();
+  let removed = 0;
+  try {
+    removed = resetData();
+  } catch (err) {
+    state.status = `RESET DATA stopped: ${(err as Error).message}`;
+    return;
+  }
   state.project = defaultProject();
   state.history = new History();
   state.curSeq = 0;
@@ -131,9 +137,16 @@ function draw(state: State, frame: Frame, rect: Rect): void {
   const clip = (y: number): Rect => ({ x: inside.x + 1, y, columns: inside.columns - 2, rows: 1 });
   const confirm = state.fx.confirm;
   if (confirm) {
+    const p = dataPaths();
     const lines =
       confirm === "data"
-        ? ["RESET DATA?", "Deletes the current project, recordings and saved projects.", "This cannot be undone.", "B1 NO        B3 YES"]
+        ? [
+            "RESET DATA? This cannot be undone. Deletes:",
+            `${p.state}`,
+            `${p.records}/*.wav`,
+            p.projects ? `${p.projects}/<project>/ (project files and *.wav)` : "(no projects folder set)",
+            "B1 NO        B3 YES",
+          ]
         : ["RESET SETTINGS?", "Takeover, input device and intro go back to defaults.", "", "B1 NO        B3 YES"];
     lines.forEach((line, i) => {
       if (i < inside.rows) text(frame, inside.x + 1, inside.y + i, line, { fg: i === 0 ? C.rec : C.text, bold: i === 0 }, clip(inside.y + i));
