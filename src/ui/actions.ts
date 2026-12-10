@@ -28,6 +28,7 @@ import {
 import { armed, clearMods, consume } from "./modifiers.ts";
 import { currentScreen, setScreen } from "./screens/index.ts";
 import { placeholder } from "./screens/placeholder.ts";
+import { toggleKnobFx } from "./screens/knobfx.ts";
 import { openPicker, testInput } from "./screens/record.ts";
 import { cancelSeqUi, enterSampleSeq, leaveSampleSeq } from "./screens/seqtools.ts";
 import { openFrom, toggleWarpMode, trim } from "./screens/sample-edits.ts";
@@ -79,7 +80,7 @@ export const ACTIONS: Record<ActionName, ActionFn> = {
   stepEdit: open("stepedit"),
   padFx: open("padfx"),
   flexBeat: open("flexbeat"),
-  knobFx: open("knobfx"),
+  knobFx: (state) => toggleKnobFx(state, setScreen),
   fxSelect: open("fxselect"),
   chop: (state) => setScreen(state, state.mode === "chop" ? "sample" : "chop"),
   noteOn: toggleNoteOn,

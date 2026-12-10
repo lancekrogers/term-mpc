@@ -13,6 +13,7 @@ import { armed } from "./modifiers.ts";
 import { type State, curSequence, globalPad, makeState, padAt } from "./state.ts";
 import { mirrorTransport, watchMeters } from "./transport.ts";
 import { sampleSmoke } from "./smoke-sample.ts";
+import { fxSmoke } from "./smoke-fx.ts";
 import { view } from "./view.ts";
 import { seqChecks } from "./smoke-seq.ts";
 
@@ -287,6 +288,7 @@ export async function smoke(): Promise<void> {
     ...(await seqChecks(cols, rows)),
     ...(await sampleSmoke(cols, rows)),
     ...(await projectChecks(cols, rows)),
+    ...(await fxSmoke(cols, rows)),
   };
   await link.close();
   console.log("SMOKE:", JSON.stringify(found));
@@ -379,9 +381,9 @@ async function behaviourChecks(cols: number, rows: number): Promise<Record<strin
   app.press("escape");
   app.press("f1");
   letGo(app);
-  // Placeholders say what they are and where they come from.
-  app.press("A"); // SHIFT+PAD 5: COMPRESSOR
-  const placeholders = state.mode === "compressor" && app.screen().join("\n").includes("arrives with");
+  // SHIFT+PAD 5 opens the COMPRESSOR page.
+  app.press("A");
+  const placeholders = state.mode === "compressor" && app.screen().join("\n").includes("Attack");
   app.press("escape");
   letGo(app);
 

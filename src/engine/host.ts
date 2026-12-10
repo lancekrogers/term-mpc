@@ -76,8 +76,8 @@ export class EngineHost {
     const sink = await openSink(pref);
     const host = new EngineHost("inline", sink.kind, sink.error, lead);
     const engine = new Engine();
-    installFx(engine);
-    installRecorder(engine);
+    const fx = installFx(engine);
+    installRecorder(engine).inputFx = fx.inputFx;
     host.runner = new Runner(engine, sink, lead, (status, events) => host.publish(status, events));
     host.closeSink = () => sink.close();
     if (!manual) host.runner.start();

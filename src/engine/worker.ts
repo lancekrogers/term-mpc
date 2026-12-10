@@ -19,8 +19,8 @@ if (!port) throw new Error("worker.ts must run in a worker thread");
 const { sink: pref, lead } = workerData as { sink: string; lead: number };
 
 const engine = new Engine();
-installFx(engine);
-installRecorder(engine);
+const fx = installFx(engine);
+installRecorder(engine).inputFx = fx.inputFx;
 const sink = await openSink(pref);
 const post = (msg: FromWorker) => port.postMessage(msg);
 if (sink.pid !== null) {

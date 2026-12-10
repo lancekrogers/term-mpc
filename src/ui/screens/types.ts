@@ -53,6 +53,12 @@ export interface Screen {
   padLook?: (state: State, local: number) => PadLook | null;
   /** Replaces the generated bottom line (a page where the keys do something else, like typing). */
   legend?: (state: State) => string;
+  /** What a pad shows instead of its sample (effects screens). */
+  padFace?: (state: State, local: number) => PadFace | null;
+  /** A vertical drag on a held pad: pressure 0..1. */
+  pressure?: (state: State, local: number, value: number) => void;
+  /** The mouse button was let go. */
+  mouseUp?: (state: State) => void;
 }
 
 export interface PadLook {
@@ -67,4 +73,13 @@ export interface PadLook {
   marked?: boolean;
   /** Palette colour instead of the sample's. */
   color?: number;
+}
+
+export interface PadFace {
+  label: string;
+  /** Drawn filled, in `color`. */
+  lit: boolean;
+  color?: number;
+  /** The pad shows only the face: no sample tags (mute, loop, reverse, Note On) or level bar. */
+  bare?: boolean;
 }

@@ -23,10 +23,8 @@ import {
 import type { Unit } from "./params.ts";
 import { Fdn } from "./reverb.ts";
 
-export const SPEEDS = ["2 bars", "1 bar", "1/2", "1/4", "1/4t", "1/8", "1/8t", "1/16", "1/16t", "1/32", "1/64"] as const;
-export const REPEAT_DIVS = ["1/4", "1/4t", "1/8", "1/8t", "1/16", "1/16t", "1/32", "1/64"] as const;
-export const DELAY_DIVS = ["1/1", "1/2", "1/4d", "1/4", "1/4t", "1/8d", "1/8", "1/8t", "1/16d", "1/16", "1/16t", "1/32d", "1/32", "1/32t", "1/64d", "1/64", "1/64t"] as const;
-export const COLOR_MODES = ["Cassette", "Flutter", "Tube Amp", "Vinyl", "Saturation", "Radio"] as const;
+import { COLOR_MODES, DELAY_DIVS, REPEAT_DIVS, SPEEDS } from "./padspecs.ts";
+export { COLOR_MODES, DELAY_DIVS, REPEAT_DIVS, SPEEDS };
 
 /** A unit whose sound follows pad pressure directly (filters, ring mod). */
 export interface PressureUnit extends Unit {
