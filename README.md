@@ -9,6 +9,27 @@ sequencer itself, so a hit costs no process start.
 `PARITY.md` goes through the user guide behaviour by behaviour: what matches,
 what is approximated and how, and what proves each one.
 
+## Demo
+
+![term-mpc playing the Starter Beat, sweeping a Knob FX filter](demos/term-mpc.gif)
+
+[The full demo with sound](demos/term-mpc.mp4) (50 s): a few pads, the
+Starter Beat, a Knob FX low-pass sweep, a latched Pad FX Beat Repeat, four
+claps recorded into the sequence and played back, and CHOP.
+
+`npm run demo` records it again (it needs `vhs`, `ttyd`, `ffmpeg`, `perl` and
+the JetBrainsMono Nerd Font). VHS types the keys of `demos/term-mpc.tape` into
+the real app in a real terminal, and the engine writes what it plays to a file
+instead of a device. The run then puts that audio under the video and checks
+it: the screens the tape expects appeared, the audio has the hits and the
+filter sweep, the saved project holds the recorded claps, the app quit
+cleanly, and pads light with their sound from start to end. If any check
+fails, it exits 1 and leaves `demos/` untouched. Everything it writes is under
+`/tmp/term-mpc-demo`, and nothing plays through the speakers.
+
+The video proves the engine rendered that audio in real time from those
+keystrokes. It does not prove CoreAudio output or latency.
+
 ## Requirements
 
 - macOS and Node 24. Node runs the TypeScript directly; there is no build step.
@@ -25,6 +46,7 @@ npm install
 npm start                                                    # the device
 npm test                                                     # engine, model and interface tests
 npm run test:pty                                             # launch, quit and signal handling in a real pty
+npm run demo                                                 # record and check the demo video (see Demo)
 TERM_MPC_SMOKE=1 node --experimental-strip-types src/app.ts  # headless smoke: drives every screen, prints the checks
 ```
 
@@ -373,6 +395,7 @@ terminal, so these are unverified until someone listens. Exact steps are in
 | `native/sink.c` | The CoreAudio output helper |
 | `samples/`, `content/` | Synthesized one-shots; read-only demo project and kits |
 | `scripts/lifecycle-pty.py` | The pty lifecycle test |
+| `demos/` | The demo tape, its launcher (`bin/term-mpc`), the recording and checking script, and the video and GIF |
 
 ## Reference Documents
 
