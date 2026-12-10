@@ -1,6 +1,6 @@
 // install.sh, uninstall.sh and doctor.sh under a faked `uname`, into a
-// scratch prefix and HOME. `node` is a stub too, so the launcher prints the
-// projects folder it would start the app with instead of starting it.
+// scratch prefix and HOME. `node` is a stub too, so the launcher prints what
+// it would start the app with instead of starting it.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
@@ -26,7 +26,7 @@ for (const tool of ["dirname", "mkdir", "cat", "chmod", "mv", "rm"]) {
   symlinkSync(real, join(core, tool));
 }
 const PATH = `${fakes}:${core}`;
-stub("node", 'case "$1" in -p) echo 24 ;; -v) echo v24.0.0 ;; *) echo "PROJECTS=$TERM_MPC_PROJECTS_DIR" ;; esac');
+stub("node", 'case "$1" in -p) echo 24 ;; -v) echo v24.0.0 ;; *) echo "PROJECTS=${TERM_MPC_PROJECTS_DIR:-unset} ARGS=$*" ;; esac');
 
 let n = 0;
 function run(script: string, args: string[], uname: string, extra: Record<string, string> = {}) {
@@ -37,36 +37,33 @@ function run(script: string, args: string[], uname: string, extra: Record<string
   return { home, env, code: out.status, out: out.stdout, err: out.stderr };
 }
 
-/** Runs an installed launcher with the stub node; returns the projects folder it chose. */
-function launch(launcher: string, env: Record<string, string>): string {
-  const out = spawnSync("/bin/sh", [launcher], { env, encoding: "utf8" });
+/** Runs an installed launcher with the stub node; returns what it passed on. */
+function launch(launcher: string, env: Record<string, string>, args: string[] = []): string {
+  const out = spawnSync("/bin/sh", [launcher, ...args], { env, encoding: "utf8" });
   assert.equal(out.status, 0, out.stderr);
-  return out.stdout.trim().replace(/^PROJECTS=/, "");
+  return out.stdout.trim();
 }
 
 describe("install", () => {
-  test("Linux: installs, and the launcher keeps projects under XDG_DATA_HOME or ~/.local/share/term-mpc-data", () => {
+  test("Linux: installs; the launcher leaves the folders to the app and passes arguments on", () => {
     const prefix = join(dir, "prefix-linux");
     const r = run("install.sh", [prefix, "--link"], "Linux");
     assert.equal(r.code, 0, r.err);
     const launcher = join(prefix, "bin", "term-mpc");
     assert.match(r.out, new RegExp(`projects:  ${r.home}/.local/share/term-mpc-data/projects`));
     const env = { HOME: r.home, PATH: r.env.PATH };
-    assert.equal(launch(launcher, env), join(r.home, ".local/share/term-mpc-data/projects"));
-    assert.ok(existsSync(join(r.home, ".local/share/term-mpc-data/projects")), "the launcher makes the folder");
-    const xdg = join(dir, "xdg-data");
-    assert.equal(launch(launcher, { ...env, XDG_DATA_HOME: xdg }), join(xdg, "term-mpc-data/projects"));
-    assert.equal(launch(launcher, { ...env, XDG_DATA_HOME: "relative" }), join(r.home, ".local/share/term-mpc-data/projects"));
+    assert.equal(launch(launcher, env, ["--new", "My Beat"]), `PROJECTS=unset ARGS=--experimental-strip-types ${ROOT}/src/app.ts --new My Beat`);
     const own = join(dir, "own-projects");
-    assert.equal(launch(launcher, { ...env, TERM_MPC_PROJECTS_DIR: own }), own);
+    assert.match(launch(launcher, { ...env, TERM_MPC_PROJECTS_DIR: own }), new RegExp(`^PROJECTS=${own} `));
+    assert.ok(!existsSync(join(r.home, ".local/share/term-mpc-data")), "the launcher creates nothing");
   });
 
-  test("macOS: the launcher line is unchanged", () => {
+  test("macOS: the launcher sets no folder either", () => {
     const prefix = join(dir, "prefix-mac");
     const r = run("install.sh", [prefix, "--link"], "Darwin");
     assert.equal(r.code, 0, r.err);
     const text = readFileSync(join(prefix, "bin", "term-mpc"), "utf8");
-    assert.ok(text.includes(': "${TERM_MPC_PROJECTS_DIR:=$HOME/Library/Application Support/term-mpc/projects}"\n'), text);
+    assert.ok(!text.includes("TERM_MPC_PROJECTS_DIR"), text);
     assert.match(r.out, /projects:  ~\/Library\/Application Support\/term-mpc\/projects/);
   });
 

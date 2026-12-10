@@ -8,6 +8,7 @@ import { drawGuideStrip } from "./guide.ts";
 import { legendLine } from "./legend.ts";
 import { armed } from "./modifiers.ts";
 import { globalName } from "./screens/record.ts";
+import { projectBadge } from "./session.ts";
 import { tempoText } from "./screens/seqtools.ts";
 import { BANK_NAMES, C, COLS, ROWS, type State } from "./state.ts";
 import { padViews } from "./padview.ts";
@@ -70,6 +71,8 @@ function drawHeader(state: State, frame: Frame, rect: Rect): void {
   ].filter(Boolean);
   const right = `${flags.join(" ")}${flags.length ? "  " : ""}${chain}BANK ${BANK_NAMES[state.bank]}  SEQ ${state.curSeq + 1}${queued}  ${tempoText(state)} BPM  ${state.playing ? "▶" : "■"} ${pos}`;
   const rx = Math.max(10, rect.columns - right.length - 1);
+  const room = rx - 12;
+  if (room >= 6) text(frame, 10, 0, projectBadge(state).slice(0, room), { fg: C.text }, rect);
   text(frame, rx, 0, right, { fg: state.playing ? C.play : C.muted, bold: true }, rect);
 }
 

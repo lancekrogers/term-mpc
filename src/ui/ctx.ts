@@ -1,13 +1,19 @@
+import { appConfig } from "../config.ts";
 import { EngineLink } from "../link.ts";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
 
 export const SAMPLE_DIR = join(import.meta.dirname, "..", "..", "samples");
 export const PROJECT_ROOT = join(import.meta.dirname, "..", "..");
-export let RECORD_DIR = process.env.TERM_MPC_RECORD_DIR ?? join(PROJECT_ROOT, "recordings");
+/** Takes and imports: the current project's samples/, or the recordings folder when no project folder is in use. */
+export let RECORD_DIR = appConfig().recordingsDir.value;
 /** New recordings follow the current project's folder unless TERM_MPC_RECORD_DIR names one. */
 export function setRecordDir(dir: string): void {
   if (!process.env.TERM_MPC_RECORD_DIR) RECORD_DIR = dir;
+}
+/** Song and sequence exports: the exportDir setting, else where the takes go. */
+export function exportDir(): string {
+  return appConfig().exportDir.value ?? RECORD_DIR;
 }
 const within = (rel: string) => rel !== "" && !rel.startsWith("..") && !isAbsolute(rel);
 

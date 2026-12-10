@@ -15,6 +15,7 @@ import { padViews } from "./padview.ts";
 import { releaseHeld, setNoteRepeat, syncTransport } from "./transport.ts";
 import { takeoverArrow } from "./takeover.ts";
 import { drawTabs } from "./tabs.ts";
+import { projectBadge } from "./session.ts";
 import { takeActive } from "./screens/sample-record.ts";
 
 /** The input meters replace the output meters while sampling. */
@@ -79,6 +80,7 @@ export function buildChassisModel(state: State): ChassisModel {
     shift,
     encoder: screen.encoder?.label ?? (screen.push ? `⏎ ${screen.push.label}` : "—"),
     transport: transportText(state),
+    project: `PRJ ${projectBadge(state)}`,
     dragging: state.dragId,
     status: link.fallback ? `[${rt.backend.player}] ${state.status}` : state.status,
     legend: legendLine(state),

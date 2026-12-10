@@ -45,25 +45,17 @@ else
 fi
 
 if [ "$os" = mac ]; then
-  defaults=': "${TERM_MPC_PROJECTS_DIR:=$HOME/Library/Application Support/term-mpc/projects}"'
   shown="~/Library/Application Support/term-mpc/projects"
 else
-  defaults='if [ -z "${TERM_MPC_PROJECTS_DIR:-}" ]; then
-  data="${XDG_DATA_HOME:-}"
-  case "$data" in /*) ;; *) data="$HOME/.local/share" ;; esac
-  TERM_MPC_PROJECTS_DIR="$data/term-mpc-data/projects"
-fi'
   shown="$data_dir/projects"
 fi
 
+# The app picks its folders itself (environment, then the config file, then
+# the per-user data folder), so the launcher only starts it.
 launcher="$bin/term-mpc"
 tmp="$launcher.$$"
 cat > "$tmp" <<LAUNCHER
 #!/bin/sh
-# Projects and settings live outside the app so reinstalling keeps them.
-$defaults
-export TERM_MPC_PROJECTS_DIR
-mkdir -p "\$TERM_MPC_PROJECTS_DIR"
 exec node --experimental-strip-types "$app/src/app.ts" "\$@"
 LAUNCHER
 chmod 755 "$tmp"
@@ -71,7 +63,7 @@ mv "$tmp" "$launcher"
 
 echo "installed: $launcher"
 echo "app:       $app"
-echo "projects:  $shown"
+echo "projects:  $shown (term-mpc config shows every setting)"
 case ":$PATH:" in
   *":$bin:"*) echo "run: term-mpc" ;;
   *) echo "add $bin to your PATH, then run: term-mpc" ;;

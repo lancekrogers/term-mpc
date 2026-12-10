@@ -1,12 +1,12 @@
 // SAMPLE SELECT: the sample browser. Two trees, as the hardware's internal
 // drive and card: the built-in samples, and the user's own (this project's
-// samples and recordings, the user sample folder, other projects). The
+// samples and recordings, each user sample folder, other projects). The
 // ENCODER (or -/+) moves, pushing it opens a folder or loads the file into the
 // selected pad, B1 goes back, B2 switches tree, B3 turns auto-preview on/off.
 import { text, type Frame, type Rect } from "tui";
 import { existsSync, readdirSync, type Dirent } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
-import { basename, extname, join, relative } from "node:path";
+import { basename, dirname, extname, join, relative } from "node:path";
 import { decodeFile, isAudioFile } from "../audiofile.ts";
 import { saveSample } from "../sampleedit.ts";
 import { loadWav, type Sample } from "../wav.ts";
@@ -15,7 +15,7 @@ import { assignFile, pushUndo, syncEngine } from "./edit.ts";
 import { boxFor } from "./screens/sample.ts";
 import { setScreen } from "./screens/index.ts";
 import type { Screen } from "./screens/types.ts";
-import { LAYOUT, USER_SAMPLES_DIR, currentLabel } from "./session.ts";
+import { CONFIG, LAYOUT, currentLabel, sampleDirs } from "./session.ts";
 import { C, type ScreenId, type State, globalPad, padName } from "./state.ts";
 
 type Tree = "internal" | "user";
@@ -99,9 +99,12 @@ function userRoots(): BrowseRow[] {
   const recordings = RECORD_DIR;
   const own = !LAYOUT.override && recordings.startsWith(LAYOUT.projectsDir);
   roots.push({ name: own ? `This project (${currentLabel()})` : "Recordings", path: recordings, dir: true });
-  const legacy = join(PROJECT_ROOT, "recordings");
-  if (own && existsSync(legacy)) roots.push({ name: "Recordings", path: legacy, dir: true });
-  if (existsSync(USER_SAMPLES_DIR)) roots.push({ name: "User samples", path: USER_SAMPLES_DIR, dir: true });
+  if (own) {
+    const takes = [CONFIG.recordingsDir.value, join(PROJECT_ROOT, "recordings")].filter((d, i, all) => all.indexOf(d) === i && existsSync(d));
+    for (const d of takes) roots.push({ name: takes.length > 1 ? `Recordings (${basename(dirname(d))})` : "Recordings", path: d, dir: true });
+  }
+  const dirs = sampleDirs();
+  for (const d of dirs) if (existsSync(d)) roots.push({ name: dirs.length > 1 ? `User samples (${basename(d)})` : "User samples", path: d, dir: true });
   if (existsSync(LAYOUT.projectsDir)) roots.push({ name: "Projects", path: LAYOUT.projectsDir, dir: true });
   return roots;
 }

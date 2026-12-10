@@ -136,8 +136,14 @@ Pressing `9` (B3) instead of `8` joins the song into one long sequence.
 ## 7. Save the project (PROJECT)
 
 `$` PROJECT, `→` to **Save Project**, `enter`, type a name, `enter`. The project
-and copies of the samples it uses go into its own folder. It also auto-saves
-as you work, and the next launch reopens it.
+and copies of the samples it uses go into its own folder in the projects folder
+(`term-mpc config` shows where). It also auto-saves as you work, and the next
+launch reopens it. Its name stays on screen above the transport.
+
+Each project is one song, and you can keep as many as you like. Further down
+the same menu, **Projects** lists them (most recent first), and **Save As**,
+**Rename**, **Duplicate** and **Delete** manage them. From the shell,
+`term-mpc --list` lists them and `term-mpc "First Song"` opens this one.
 
 ## Recipes
 

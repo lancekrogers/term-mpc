@@ -1,6 +1,6 @@
-// The current project: where it is saved, auto-save, and switching to another
-// project, a demo, a kit or a new one.
-import { mkdtempSync } from "node:fs";
+// The current project: where it is saved, auto-save, switching to another
+// project, a demo, a kit or a new one, and renaming, copying or trashing one.
+import { existsSync, mkdtempSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { History, newProject, readProject, saveProject, type LoadedProject, type Project } from "../model.ts";
@@ -23,17 +23,26 @@ import {
   writeTo,
   type ResetPaths,
 } from "../projects.ts";
+import { appConfig, writeSetting } from "../config.ts";
+import { duplicateProject, recentFirst, relocate, renameProject, trashProject } from "../projectops.ts";
 import { PROJECT_ROOT, RECORD_DIR, SMOKE, link, setRecordDir } from "./ctx.ts";
 import { type State } from "./state.ts";
 import { stopTransport } from "./transport.ts";
 
-const env: Record<string, string | undefined> = { ...process.env };
 // A headless run never writes into the real projects folder or reads the user's samples.
-if (SMOKE && !env.TERM_MPC_PROJECTS_DIR) env.TERM_MPC_PROJECTS_DIR = mkdtempSync(join(tmpdir(), "term-mpc-projects-"));
-if (SMOKE && !env.TERM_MPC_SAMPLES_DIR) env.TERM_MPC_SAMPLES_DIR = mkdtempSync(join(tmpdir(), "term-mpc-samples-"));
+if (SMOKE && !process.env.TERM_MPC_PROJECTS_DIR) process.env.TERM_MPC_PROJECTS_DIR = mkdtempSync(join(tmpdir(), "term-mpc-projects-"));
+if (SMOKE && !process.env.TERM_MPC_SAMPLES_DIR) process.env.TERM_MPC_SAMPLES_DIR = mkdtempSync(join(tmpdir(), "term-mpc-samples-"));
 
-export const LAYOUT = layoutFor(PROJECT_ROOT, env);
-export const USER_SAMPLES_DIR = userSamplesDir(env, homedir());
+export const CONFIG = appConfig();
+export const LAYOUT = layoutFor(PROJECT_ROOT, process.env, CONFIG.projectsDir.value);
+let samples = CONFIG.sampleDirs.value.slice();
+/** The first user sample folder. */
+export const USER_SAMPLES_DIR = samples[0] ?? userSamplesDir(process.env, homedir());
+
+/** The user sample folders the browser shows, in order. */
+export function sampleDirs(): string[] {
+  return samples;
+}
 
 export type ContentKind = "demos" | "kits";
 
@@ -51,6 +60,12 @@ export function currentLabel(): string {
   return current === WORKING ? "unsaved" : current;
 }
 
+/** The current project as the header names it: its folder, or its name and "unsaved". */
+export function projectBadge(state: State): string {
+  if (LAYOUT.override || current === WORKING) return `${state.project.name}${LAYOUT.override ? "" : " (unsaved)"}`;
+  return current;
+}
+
 export function overrideFile(): string | null {
   return LAYOUT.override;
 }
@@ -61,10 +76,16 @@ function setCurrent(name: string): void {
 }
 
 /** The current project from disk: at startup, the one `openStartup` picks; later, the current one again. */
+let wanted: string | undefined;
+/** The project named on the command line opens at startup. */
+export function openAtStart(name: string): void {
+  wanted = name;
+}
+
 export function readCurrent(): LoadedProject {
   if (!started) {
     started = true;
-    const s = openStartup(LAYOUT);
+    const s = openStartup(LAYOUT, wanted);
     if (s.name) setCurrent(s.name);
     return s;
   }
@@ -88,11 +109,11 @@ export function saveCurrent(state: State): void {
 
 /** Background saving of the current project; never started in a headless run. */
 export function startAutoSave(state: State, onError: (message: string) => void): void {
-  if (SMOKE || saver) return;
+  if (SMOKE || saver || !CONFIG.autoSave.value) return;
   saver = new AutoSaver(
     () => JSON.stringify(state.project),
     () => saveCurrent(state),
-    { onError: (err) => onError(`auto-save failed: ${(err as Error).message}`) },
+    { intervalMs: CONFIG.autoSaveSeconds.value * 1000, onError: (err) => onError(`auto-save failed: ${(err as Error).message}`) },
   );
   saver.start();
 }
@@ -200,7 +221,7 @@ export function resetPaths(): ResetPaths {
     records: scratch(RECORD_DIR),
     projects: scratch(LAYOUT.projectsDir),
     roots: [homedir(), PROJECT_ROOT],
-    sealed: [...LAYOUT.shipped, USER_SAMPLES_DIR],
+    sealed: [...LAYOUT.shipped, ...samples],
   };
 }
 
@@ -208,4 +229,85 @@ export function resetPaths(): ResetPaths {
 export function restartWith(state: State, project: Project): void {
   apply(state, project);
   setCurrent(WORKING);
+}
+
+// ---- many projects ----
+
+/** Saved projects, most recently changed first. */
+export function recentProjects(): string[] {
+  return recentFirst(LAYOUT.projectsDir);
+}
+
+/** Save As: a copy under a new name (a taken name is refused), which becomes the current project. */
+export function saveCopyAs(state: State, name: string): string {
+  if (projectExists(name)) throw new Error(`a project named ${safeName(name)} already exists`);
+  flush(state);
+  return saveAs(state, name);
+}
+
+/** Renames a saved project. The open one keeps playing: its samples are repointed into the new folder. */
+export function renameSaved(state: State, from: string, to: string): string {
+  const open = from === current;
+  if (open) flush(state);
+  const folder = renameProject(LAYOUT.projectsDir, from, to);
+  if (open) {
+    const moved = relocate(state.project, projectDir(LAYOUT, from), projectDir(LAYOUT, folder));
+    state.project = { ...moved, name: to.trim().slice(0, 64) || folder };
+    // Undo steps hold the old folder's paths.
+    state.history = new History();
+    remember(folder);
+    flush(state);
+  }
+  return folder;
+}
+
+export function duplicateSaved(state: State, from: string, to: string): string {
+  if (from === current) flush(state);
+  return duplicateProject(LAYOUT.projectsDir, from, to);
+}
+
+/**
+ * Moves a saved project into the trash folder. The open project is left
+ * first (for the most recent other project, else the unsaved work, else a new
+ * one) so nothing writes it back. Returns where it went.
+ */
+export function trashSaved(state: State, name: string): string {
+  if (name === current) {
+    const other = recentProjects().find((n) => n !== name);
+    const next = other ? readFrom(projectDir(LAYOUT, other)) : readFrom(projectDir(LAYOUT, WORKING));
+    apply(state, next.loaded ? next.project : newProject(UNTITLED));
+    remember(next.loaded && other ? other : WORKING);
+  }
+  return trashProject(LAYOUT.projectsDir, name);
+}
+
+/** A typed folder: ~ is the home folder, a relative path is taken from it. */
+export function typedFolder(text: string): string {
+  const v = text.trim();
+  if (v === "~") return homedir();
+  if (v.startsWith("~/")) return join(homedir(), v.slice(2));
+  return resolve(homedir(), v);
+}
+
+/** Writes the projects folder to the config file. It applies at the next start. */
+let pendingProjects: string | null = null;
+/** A projects folder saved this run that applies at the next start. */
+export function pendingProjectsFolder(): string | null {
+  return pendingProjects;
+}
+
+export function setProjectsFolder(dir: string): string {
+  writeSetting(CONFIG.file, "projectsDir", dir);
+  if (CONFIG.projectsDir.source === "env") return "saved to the config file, but TERM_MPC_PROJECTS_DIR still wins";
+  pendingProjects = dir === LAYOUT.projectsDir ? null : dir;
+  return `projects folder set: restart to apply${existsSync(dir) ? "" : " (it will be created)"}`;
+}
+
+/** Writes the sample folders to the config file; the browser uses them at once unless TERM_MPC_SAMPLES_DIR is set. */
+export function setSampleFolders(dirs: string[]): string {
+  writeSetting(CONFIG.file, "sampleDirs", dirs);
+  if (CONFIG.sampleDirs.source === "env") return "saved to the config file, but TERM_MPC_SAMPLES_DIR still wins";
+  samples = dirs.slice();
+  CONFIG.sampleDirs = { value: samples, source: "file" };
+  return "sample folders saved";
 }

@@ -60,6 +60,8 @@ export interface ChassisModel {
   encoder: string;
   /** Playhead, sequence and tempo; flags (record, metronome, player) on the line under it. */
   transport: [string, string];
+  /** The current project, always shown. */
+  project: string;
   /** Control id being dragged with the mouse. */
   dragging: string | null;
   status: string;
@@ -262,6 +264,7 @@ export function drawChassis(frame: Frame, rect: Rect, m: ChassisModel): { lcd: R
     text(frame, leftA + 20 + (i % 4) * 2, y + (i < 4 ? 3 : 2), BANKS[i], { fg: on ? P.white : P.grey, bold: on, dim: !on });
   }
   const strip: Rect = { x: leftA, y: 0, columns: SIDE, rows: 1 };
+  text(frame, leftA, y + 5, m.project, { fg: P.grey }, { ...strip, y: y + 5 });
   text(frame, leftA, y + 6, m.transport[0], { fg: P.text, bold: true }, { ...strip, y: y + 6 });
   text(frame, leftA, y + 7, m.transport[1], { fg: P.grey }, { ...strip, y: y + 7 });
 

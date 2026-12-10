@@ -81,11 +81,9 @@ just install          # copies the app to ~/.local/share/term-mpc, puts term-mpc
 term-mpc
 ```
 
-The installed command keeps your projects in
-`~/Library/Application Support/term-mpc/projects` on macOS and
-`$XDG_DATA_HOME/term-mpc-data/projects` (default
-`~/.local/share/term-mpc-data/projects`) on Linux, so reinstalling never
-touches them. `just install to <prefix>` installs somewhere else, `just install link`
+Projects live outside the app, so reinstalling never touches them. The app
+picks the folder itself, the same way whether it was installed or started
+from a checkout (see [Configuration](#configuration)). `just install to <prefix>` installs somewhere else, `just install link`
 points the command at this checkout instead of a copy, and `just install remove`
 takes the command away and lists what is left on disk. `just doctor` checks
 Node, the compiler (macOS) or the audio player and `pactl` (Linux), and ffmpeg.
@@ -97,6 +95,7 @@ From the checkout, `just` lists everything. The groups:
 ```sh
 just setup            # npm ci
 just run              # the device, from this checkout
+just run --list       # any term-mpc arguments (see Command line)
 just test             # unit tests, the smoke at both layouts, the pty lifecycle (scratch paths, no audio device)
 just test smoke 80 24 # one smoke size
 just demo             # record and check the demo video (see Demo)
@@ -106,7 +105,7 @@ The same things without `just`:
 
 ```sh
 npm install
-npm start                                                    # the device
+npm start                                                    # the device (npm start -- --list passes arguments)
 npm test                                                     # engine, model and interface tests
 npm run test:pty                                             # launch, quit and signal handling in a real pty
 npm run demo                                                 # record and check the demo video (see Demo)
@@ -116,11 +115,13 @@ TERM_MPC_SMOKE=1 node --experimental-strip-types src/app.ts  # headless smoke: d
 The smoke and the tests never open an audio device: they use the null sink, a
 fake helper or a fake `afplay`. The one test that builds and runs the real
 CoreAudio helper is skipped unless `TERM_MPC_TEST_NATIVE_SINK=1`. To keep a smoke run away
-from your own projects, point it at a scratch folder:
+from your own projects and config file, point it at a scratch folder (`just
+test` does this; `TERM_MPC_TEST_DIR` picks its folder):
 
 ```sh
 TERM_MPC_SINK=null TERM_MPC_STATE=/tmp/mpc/state.json TERM_MPC_RECORD_DIR=/tmp/mpc/rec \
-  TERM_MPC_PROJECTS_DIR=/tmp/mpc/projects TERM_MPC_SMOKE=1 node --experimental-strip-types src/app.ts
+  TERM_MPC_PROJECTS_DIR=/tmp/mpc/projects XDG_CONFIG_HOME=/tmp/mpc/config \
+  TERM_MPC_SMOKE=1 node --experimental-strip-types src/app.ts
 ```
 
 `TERM_MPC_COLS` and `TERM_MPC_ROWS` set the smoke's terminal size (default
@@ -278,7 +279,7 @@ directly.
 | FADER | `Q` | pick what the fader controls, or turn it off |
 | RESAMPLE | `E` | render the current sequence onto a pad |
 | MIDI CONFIG | `F` | takeover modes, Reset Settings, Reset Data |
-| PROJECT | `$` | Load (Demos, Kits, User), Save, New Project |
+| PROJECT | `$` | Load (Demos, Kits, User), Save, New Project; then Projects, Save As, Rename, Duplicate, Delete, Storage |
 
 ## Making a beat
 
@@ -351,33 +352,83 @@ are processed and tend to sound dull.
 
 ## Projects and the sample browser
 
-Projects live in `projects/<name>/project.json`, beside the samples they use in
-`projects/<name>/samples/`:
-- **Saving.** The current project auto-saves in the background and on quit.
-  Takes go into its `samples/` folder unless `TERM_MPC_RECORD_DIR` names one.
+There is no limit on projects: each one is a song in its own folder,
+`<projects folder>/<name>/project.json`, beside the samples it uses in
+`<name>/samples/`. The projects folder is per user (see
+[Configuration](#configuration)); the current project's name is always on
+screen (above the transport, or in the header of the compact layout).
+- **Saving.** The current project auto-saves in the background and on quit
+  (`autoSave` turns the background part off). Takes go into its `samples/`
+  folder unless `TERM_MPC_RECORD_DIR` names one.
 - **Unsaved projects.** A New Project, a demo or a kit stays in
-  `projects/.working/` until Save Project names it.
+  `.working/` in the projects folder until Save Project names it.
 - **Launch.** The last project opened reopens. A first launch with an old
   `state.json` and no projects imports it once as a named project (the file
   is left alone). A launch with neither opens a copy of the demo.
 
-SHIFT+PAD 16 (`$`) opens PROJECT:
+SHIFT+PAD 16 (`$`) opens PROJECT. The hardware's three items come first:
 - **Load Project** has Demos, Kits and User. In Kits, the encoder push loads
   the kit with its sequences, and B3 LOAD KIT loads only its pads and samples.
 - **Save Project** asks for a name. Type it, or use the encoder, -/+ and
   B1-B3 as on the hardware. `enter` saves and `esc` cancels.
 - **New Project** clears the project after B3 confirms.
 
+Then the ones a terminal has room for:
+- **Projects** lists the saved projects, most recently changed first, with
+  how long ago; `•` marks the current one. A push opens one.
+- **Save As** saves a copy under a new name and switches to it. A taken name
+  is refused.
+- **Rename** and **Duplicate** pick a project from the same list, then ask
+  for the name. Renaming the open project keeps it playing (its undo history
+  starts over).
+- **Delete** picks a project and asks again; only B3 goes ahead. The folder
+  moves into `.trash/` in the projects folder, so nothing is erased. Delete
+  the open project and the most recent other one opens.
+- **Storage** shows the projects folder, the sample folders, and where takes,
+  exports and the config file are. Push on a folder to type a new one; B2
+  REMOVE drops a sample folder from the list (the folder itself stays). Sample
+  folders apply at once. A new projects folder applies at the next start.
+
+Switching projects saves the current one first and stops the transport.
+
 Saving copies every sample the project uses from outside the shipped
 `samples/` and `content/` into its folder. Demos and kits ship read-only in
 `content/`.
+
+### Command line
+
+```
+term-mpc                     open the last project
+term-mpc "My Beat"           open that project (asks before creating it)
+term-mpc --new "My Beat"     create a new project and open it
+term-mpc --list              projects, most recent first, with length
+term-mpc config              the settings in effect and where each came from
+term-mpc config init         write a commented config file (never replaces one)
+term-mpc config move-projects  copy the app folder's projects/ to the default folder
+term-mpc --help | --version
+```
+
+From a checkout: `just run --list` or `npm start -- --list`. A mistake in
+the arguments prints one line and exits with status 2; the interface does
+not start.
+
+```
+$ term-mpc --list
+projects in ~/Library/Application Support/term-mpc/projects
+  Old Beat   2026-12-10 15:15  just now    0:41  song, 8 parts
+  My Beat    2026-12-10 15:14  just now       -  empty
+```
+
+The length is the song's, or the first sequence with notes when the song is
+empty.
 
 SAMPLE SELECT (`;`) browses folders:
 - The encoder (or `↑`/`↓`) moves. A push opens a folder, or loads the file
   into the selected pad.
 - B1 goes back.
 - B2 switches between INTERNAL (`samples/`) and USER: this project's samples,
-  `~/Music/term-mpc` (or `TERM_MPC_SAMPLES_DIR`) and other projects.
+  each of your sample folders (`sampleDirs`, default `~/Music/term-mpc`) and
+  the projects folder.
 - B3 turns auto-preview on or off.
 
 WAV files are used in place. mp3, aif/aiff, flac and ogg are converted once to
@@ -393,11 +444,58 @@ MIDI CONFIG (SHIFT+PAD 8, `F`) has two resets, each behind B3 YES / B1 NO:
 
 | Where | What |
 | --- | --- |
-| `projects/` (`TERM_MPC_PROJECTS_DIR`) | saved projects, `.working/`, `settings.json` (the last-opened project and app settings) |
-| `recordings/` or the project's `samples/` (`TERM_MPC_RECORD_DIR`) | takes, trims, normalized and resampled audio |
-| `~/Music/term-mpc` (`TERM_MPC_SAMPLES_DIR`) | your own samples, shown in the USER tree |
+| the projects folder (`projectsDir`) | saved projects, `.working/`, `.trash/`, `settings.json` (the last-opened project and app settings) |
+| the project's `samples/`, or `recordingsDir` | takes, trims, normalized and resampled audio; exports too unless `exportDir` is set |
+| `~/Music/term-mpc` (`sampleDirs`) | your own samples, shown in the USER tree |
 | `samples/`, `content/` | shipped one-shots, demos and kits (read-only) |
 | `state.json` (`TERM_MPC_STATE`) | the old single-file project. `TERM_MPC_STATE` also names a single project file to use instead of the projects folder (no import, no last-opened pointer), which keeps tests away from your projects |
+
+## Configuration
+
+Every setting is optional. An environment variable wins over the config
+file, which wins over the default. `term-mpc config` prints each setting in
+effect, the folder it resolved to, and where it came from (env, file,
+default). `term-mpc config init` writes a commented template.
+
+The file is `$XDG_CONFIG_HOME/term-mpc/config.json`, else
+`~/.config/term-mpc/config.json`, on macOS and Linux alike. It is JSON that
+may hold `//` and `/* */` comments. A missing file is normal; an unknown key or
+a bad value gets one line in the status line (and from `term-mpc config`) and
+is ignored. Paths may start with `~`; a relative path in the file is taken
+from the home folder, one in a variable from the current folder.
+
+```jsonc
+{
+  "projectsDir": "~/Music/term-mpc/projects",
+  "sampleDirs": ["~/Music/term-mpc", "~/Samples/breaks"],
+  "exportDir": "~/Music/term-mpc/exports",
+  "audio": { "sink": "auto", "latencyMs": 30, "leadFrames": 1024, "input": "MacBook Pro Microphone" },
+  "autoSave": true,
+  "autoSaveSeconds": 1
+}
+```
+
+| Setting | Variable | Default on macOS | Default on Linux | What it is |
+| --- | --- | --- | --- | --- |
+| `projectsDir` | `TERM_MPC_PROJECTS_DIR` | `~/Library/Application Support/term-mpc/projects` | `$XDG_DATA_HOME/term-mpc-data/projects` (`~/.local/share/term-mpc-data/projects`) | where projects are kept |
+| `sampleDirs` | `TERM_MPC_SAMPLES_DIR` (several: `:`-separated) | `~/Music/term-mpc` | `~/Music/term-mpc` | your sample folders, each a root of SAMPLE SELECT's USER tree |
+| `exportDir` | `TERM_MPC_EXPORT_DIR` | where the takes go | where the takes go | song and sequence exports (mixdowns) |
+| `recordingsDir` | `TERM_MPC_RECORD_DIR` | `~/Library/Application Support/term-mpc/recordings` | `$XDG_DATA_HOME/term-mpc-data/recordings` | takes when no project folder is in use (`TERM_MPC_STATE`). A project's takes go in its `samples/`; the variable redirects those too |
+| `audio.sink` | `TERM_MPC_SINK` (`audio.sink`) | `auto` | `auto` | the output (see [Audio](#audio)) |
+| `audio.latencyMs` | `TERM_MPC_SINK_LATENCY_MS` | `30` | `30` | the buffer the Linux players are asked for |
+| `audio.leadFrames` | `TERM_MPC_LEAD_FRAMES` | `1024` | `1024` | frames queued ahead of the device |
+| `audio.input` | `TERM_MPC_INPUT` | none | none | input device index (`3` or `":3"`) or name; it wins over the one last chosen in SAMPLE RECORD |
+| `autoSave` | `TERM_MPC_AUTOSAVE` (`on`/`off`) | `true` | `true` | background saving (quit and project switches always save) |
+| `autoSaveSeconds` | `TERM_MPC_AUTOSAVE_SEC` | `1` | `1` | how often the project is checked for changes |
+
+**Projects in an older checkout.** Before this setting existed, a checkout
+kept projects in `projects/` inside the app folder. If that folder holds
+projects, nothing sets `projectsDir`, and the default folder has none, the
+app keeps using it and says so in the status line and in `term-mpc config`.
+`term-mpc config move-projects` copies them (with `.working/` and
+`settings.json`) to the default folder and leaves the originals; it refuses,
+copying nothing, if a name is already taken there. From then on the default
+folder is used. Nothing is moved or deleted automatically.
 
 ## Audio
 
@@ -444,7 +542,7 @@ termination signal kills the rest. `npm run test:pty` checks that SIGTERM and
 
 | Variable | Default | Effect |
 | --- | --- | --- |
-| `TERM_MPC_SINK` | `auto` | `native`, `ffmpeg` or `null` to force a sink (on Linux also `pw-cat`, `pacat`, `paplay`, `ffmpeg-pulse`, `ffmpeg-alsa`, `aplay`; there `ffmpeg` means pulse then alsa); `file:<path>` writes the stream to a file (s16le, 44.1 kHz stereo, paced by the clock) with its start time in `<path>.json` |
+| `TERM_MPC_SINK` (`audio.sink`) | `auto` | `native`, `ffmpeg` or `null` to force a sink (on Linux also `pw-cat`, `pacat`, `paplay`, `ffmpeg-pulse`, `ffmpeg-alsa`, `aplay`; there `ffmpeg` means pulse then alsa); `file:<path>` writes the stream to a file (s16le, 44.1 kHz stereo, paced by the clock) with its start time in `<path>.json` |
 | `TERM_MPC_SINK_BIN` | | an already-built helper to use instead of compiling one |
 | `TERM_MPC_CACHE_DIR` | `~/Library/Caches/term-mpc`; Linux `$XDG_CACHE_HOME/term-mpc` or `~/.cache/term-mpc` | where the compiled helper is kept |
 | `TERM_MPC_SINK_LATENCY_MS` | `30` | the buffer the Linux players are asked for |
@@ -475,6 +573,9 @@ termination signal kills the rest. `npm run test:pty` checks that SIGTERM and
 - **Inputs, MIDI and storage.** Inputs are the computer's devices plus Resample.
   There is no REC GAIN, no MIDI or CV, no microSD, and no battery.
 - **MIDI CONFIG** holds only the takeover settings and the two resets.
+- **More project tools.** PROJECT adds a project list, Save As, Rename,
+  Duplicate, Delete (to a trash folder) and Storage after the hardware's
+  three items. Each project still holds one song list.
 - **Flex Beat's 15 effects are our own choice.** The guide does not name them.
 - **Not built yet:** buttons that do nothing in the current mode are not drawn dark.
 
