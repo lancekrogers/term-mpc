@@ -2,6 +2,7 @@
 // the host only through messages (see host.ts for the protocol).
 import { parentPort, workerData } from "node:worker_threads";
 import { Engine } from "./engine.ts";
+import { installFx } from "./fx/index.ts";
 import { installRecorder } from "./record.ts";
 import { Runner } from "./runner.ts";
 import { openSink } from "./sink.ts";
@@ -18,6 +19,7 @@ if (!port) throw new Error("worker.ts must run in a worker thread");
 const { sink: pref, lead } = workerData as { sink: string; lead: number };
 
 const engine = new Engine();
+installFx(engine);
 installRecorder(engine);
 const sink = await openSink(pref);
 const post = (msg: FromWorker) => port.postMessage(msg);
