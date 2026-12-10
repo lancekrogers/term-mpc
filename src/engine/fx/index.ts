@@ -18,6 +18,8 @@ export interface Fx {
   padFx: PadFx;
   compressor: Compressor;
   knobFx: KnobFx;
+  /** A second Knob FX that follows the first, for printing Rec Input Effects into a take. */
+  inputFx: KnobFx;
   flexBeat: FlexBeat;
   /** Pads (0..127) whose voices feed the Knob FX bus. */
   knobPads: boolean[];
@@ -36,6 +38,12 @@ export function createFx(engine: Pick<Engine, "emit" | "apply">): Fx {
   const padFx = new PadFx();
   const compressor = new Compressor();
   const knobFx = new KnobFx();
+  const inputFx = new KnobFx();
+  const follow = () => {
+    if (inputFx.type !== knobFx.type) inputFx.load(knobFx.type, knobFx.params);
+    else for (let i = 0; i < knobFx.params.length; i++) if (inputFx.params[i] !== knobFx.params[i]) inputFx.setParam(i, knobFx.params[i]);
+    inputFx.setState(knobFx.on, knobFx.bypass);
+  };
   const flexBeat = new FlexBeat();
   flexBeat.onChange = (pad) => engine.emit({ type: "flexBeat", pad });
   const knobPads: boolean[] = new Array(PAD_COUNT).fill(false);
@@ -77,20 +85,25 @@ export function createFx(engine: Pick<Engine, "emit" | "apply">): Fx {
         return true;
       }
       case "knobFx.load":
-        if (typeof c.name === "string" && knobFx.load(c.name)) engine.emit({ type: "knobFx", name: knobFx.type, params: knobFx.params.slice() });
+        if (typeof c.name === "string" && knobFx.load(c.name)) {
+          follow();
+          engine.emit({ type: "knobFx", name: knobFx.type, params: knobFx.params.slice() });
+        }
         return true;
       case "knobFx.param":
-        if (typeof c.value === "number") knobFx.setParam(c.index as number, c.value);
+        if (typeof c.value === "number" && knobFx.setParam(c.index as number, c.value)) follow();
         return true;
       case "knobFx.on":
         if (typeof c.on === "boolean") {
           knobFx.setState(c.on, knobFx.bypass);
+          follow();
           route();
         }
         return true;
       case "knobFx.bypass":
         if (typeof c.bypass === "boolean") {
           knobFx.setState(knobFx.on, c.bypass);
+          follow();
           route();
         }
         return true;
@@ -135,6 +148,7 @@ export function createFx(engine: Pick<Engine, "emit" | "apply">): Fx {
     padFx,
     compressor,
     knobFx,
+    inputFx,
     flexBeat,
     knobPads,
     setProject(p: Project) {
@@ -143,6 +157,8 @@ export function createFx(engine: Pick<Engine, "emit" | "apply">): Fx {
         if (!(typeof k.type === "string" && knobFx.load(k.type, k.params))) knobFx.load("Delay", k.type === "Delay" ? k.params : undefined);
         knobFx.setState(k.on === true, k.bypass === true);
         knobFx.reset();
+        follow();
+        inputFx.reset();
         for (let i = 0; i < PAD_COUNT; i++) knobPads[i] = k.pads?.[i] === true;
       }
       if (p.padFx) padFx.load(Array.isArray(p.padFx.params) ? p.padFx.params : [], p.padFx.latch === true);

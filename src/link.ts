@@ -13,6 +13,8 @@ import { seqConfigOf } from "./engine/timing.ts";
 import { SR } from "./engine/dsp.ts";
 import {
   dbToGain,
+  knobDefaults,
+  PAD_COUNT,
   PADS_PER_BANK,
   velocityGain,
   type AutoEvent,
@@ -38,6 +40,20 @@ export interface LinkOptions extends HostOptions {
 function kitKey(p: Project): string {
   return JSON.stringify([p.mainVolume, p.kitVolumeDb, p.fullLevel, p.sixteenLevels, p.knobFx.on, p.knobFx.bypass]);
 }
+
+/** Effect state the engine reported back (its own events), not what the UI asked for. */
+export interface FxEcho {
+  padFx: { engaged: number[]; active: number[]; latched: number[]; latch: boolean };
+  /** Flex Beat pad running (0 = Empty). */
+  flexPad: number;
+  /** Knob FX the engine last loaded, and how many loads it has confirmed. */
+  knobFx: string;
+  knobLoads: number;
+}
+
+type FxSent = Pick<Project, "knobFx" | "padFx" | "flexBeat" | "compressor">;
+const fxCopy = (p: FxSent): FxSent => structuredClone({ knobFx: p.knobFx, padFx: p.padFx, flexBeat: p.flexBeat, compressor: p.compressor });
+const ints = (v: unknown): number[] => (Array.isArray(v) ? v.filter((n): n is number => Number.isInteger(n)) : []);
 
 function insertByTick<T extends { tick: number }>(list: T[], item: T): void {
   let at = list.length;
@@ -91,7 +107,9 @@ export class EngineLink {
   private seen = 0;
   private kit = "";
   private transportKey = "";
-  private knobPads = "";
+  /** Effect settings as last sent to the engine. */
+  private fxSent: FxSent | null = null;
+  readonly fxEcho: FxEcho = { padFx: { engaged: [], active: [], latched: [], latch: false }, flexPad: 0, knobFx: "", knobLoads: 0 };
   private recOffset = -1;
   private recKey = "";
   private recFocus = false;
@@ -149,6 +167,7 @@ export class EngineLink {
       const n = (ev as { n?: unknown }).n;
       if (typeof n === "number" && n > this.seen) this.seen = n;
     }
+    if (this.applyFxEvents(project, events)) this.onChange();
     const changed = applyEngineEvents(project, events);
     // The engine already has these edits: record them as sent so they are not echoed back.
     for (const index of changed) this.seqKeys[index] = JSON.stringify(project.sequences[index]);
@@ -210,7 +229,7 @@ export class EngineLink {
       this.seqKeys = project.sequences.map((s) => JSON.stringify(s));
       this.kit = kit;
       this.transportKey = transport;
-      this.knobPads = JSON.stringify(project.knobFx.pads);
+      this.fxSent = fxCopy(project);
       this.sendRecConfig(project, true);
       return;
     }
@@ -240,11 +259,136 @@ export class EngineLink {
       const six = project.sixteenLevels;
       host.send({ type: "sixteenLevels", on: six.on, kind: six.type, pad: six.pad });
     }
-    const knobPads = JSON.stringify(project.knobFx.pads);
-    if (kitChanged || knobPads !== this.knobPads) {
-      this.knobPads = knobPads;
-      host.send({ type: "knobFxPads", on: project.knobFx.on && !project.knobFx.bypass, pads: project.knobFx.pads });
+    this.syncFx(project);
+  }
+
+  // ---- effects (engine/fx): settings live in the project; sync sends what changed ----
+
+  private applyFxEvents(project: Project, events: EngineEvent[]): boolean {
+    let seen = false;
+    for (const ev of events) {
+      const e = ev as Record<string, unknown>;
+      if (e.type === "padFx") {
+        const latch = e.latch === true;
+        this.fxEcho.padFx = { engaged: ints(e.engaged), active: ints(e.active), latched: ints(e.latched), latch };
+        project.padFx.latch = latch;
+        if (this.fxSent) this.fxSent.padFx.latch = latch;
+        seen = true;
+      } else if (e.type === "flexBeat" && Number.isInteger(e.pad)) {
+        this.fxEcho.flexPad = e.pad as number;
+        seen = true;
+      } else if (e.type === "knobFx" && typeof e.name === "string") {
+        this.fxEcho.knobFx = e.name;
+        this.fxEcho.knobLoads++;
+        seen = true;
+      }
     }
+    return seen;
+  }
+
+  /** Sends the effect settings that differ from what the engine has. */
+  private syncFx(project: Project): void {
+    const host = this.host;
+    const sent = this.fxSent;
+    if (!host || !sent) return;
+    const k = project.knobFx;
+    const sk = sent.knobFx;
+    if (k.type !== sk.type) {
+      host.send({ type: "knobFx.load", name: k.type });
+      sk.type = k.type;
+      sk.params = knobDefaults(k.type);
+    }
+    k.params.forEach((v, index) => {
+      if (v === sk.params[index]) return;
+      sk.params[index] = v;
+      host.send({ type: "knobFx.param", index, value: v });
+    });
+    if (k.on !== sk.on) host.send({ type: "knobFx.on", on: (sk.on = k.on) });
+    if (k.bypass !== sk.bypass) host.send({ type: "knobFx.bypass", bypass: (sk.bypass = k.bypass) });
+    const changed: number[] = [];
+    for (let i = 0; i < PAD_COUNT; i++) if (k.pads[i] !== sk.pads[i]) changed.push(i);
+    if (changed.length > 16 && k.pads.every((v) => v === k.pads[0])) host.send({ type: "knobFx.all", on: k.pads[0] });
+    else for (const pad of changed) host.send({ type: "knobFx.pad", pad, on: k.pads[pad] });
+    sk.pads = k.pads.slice();
+    project.padFx.params.forEach((row, pad) =>
+      row.forEach((value, index) => {
+        if (sent.padFx.params[pad]?.[index] === value) return;
+        sent.padFx.params[pad][index] = value;
+        host.send({ type: "padFx.param", pad, index, value });
+      }),
+    );
+    if (project.padFx.latch !== sent.padFx.latch) host.send({ type: "padFx.latch", on: (sent.padFx.latch = project.padFx.latch) });
+    const f = project.flexBeat;
+    if (f.mode !== sent.flexBeat.mode) host.send({ type: "flex.mode", mode: f.mode });
+    if (f.quantize !== sent.flexBeat.quantize) host.send({ type: "flex.quantize", on: f.quantize });
+    if (f.mix !== sent.flexBeat.mix) host.send({ type: "flex.mix", value: f.mix });
+    sent.flexBeat = { ...f };
+    const c = project.compressor;
+    const patch: Record<string, unknown> = {};
+    for (const key of Object.keys(c) as (keyof typeof c)[]) if (c[key] !== sent.compressor[key]) patch[key] = c[key];
+    if (Object.keys(patch).length > 0) host.send({ type: "comp.set", ...patch });
+    sent.compressor = { ...c };
+  }
+
+  /** PAD FX pad pressed (pad 0-15); pressure 0..1 is how hard. */
+  padFxDown(pad: number, pressure = 1): void {
+    this.host?.send({ type: "padFx.down", pad, pressure });
+  }
+  padFxPressure(pad: number, pressure: number): void {
+    this.host?.send({ type: "padFx.pressure", pad, pressure });
+  }
+  padFxUp(pad: number): void {
+    this.host?.send({ type: "padFx.up", pad });
+  }
+  padFxUnlatch(pad: number): void {
+    this.host?.send({ type: "padFx.unlatch", pad });
+  }
+  padFxParam(project: Project, pad: number, index: number, value: number): void {
+    project.padFx.params[pad][index] = value;
+    this.syncFx(project);
+  }
+  padFxLatch(project: Project, on: boolean): void {
+    project.padFx.latch = on;
+    this.syncFx(project);
+  }
+  /** Loads a Knob FX by name with its default parameters. */
+  knobFxLoad(project: Project, name: string): void {
+    project.knobFx.type = name;
+    project.knobFx.params = knobDefaults(name);
+    this.syncFx(project);
+  }
+  knobFxParam(project: Project, index: number, value: number): void {
+    project.knobFx.params[index] = value;
+    this.syncFx(project);
+  }
+  knobFxOn(project: Project, on: boolean): void {
+    project.knobFx.on = on;
+    this.syncFx(project);
+  }
+  knobFxBypass(project: Project, bypass: boolean): void {
+    project.knobFx.bypass = bypass;
+    this.syncFx(project);
+  }
+  /** Which pads (global 0..127) feed Knob FX. */
+  knobFxPad(project: Project, pad: number, on: boolean): void {
+    project.knobFx.pads[pad] = on;
+    this.syncFx(project);
+  }
+  knobFxAll(project: Project, on: boolean): void {
+    project.knobFx.pads.fill(on);
+    this.syncFx(project);
+  }
+  /** FLEX BEAT pad (0 = Empty). */
+  flexPad(pad: number): void {
+    this.host?.send({ type: "flex.pad", pad });
+  }
+  flexSet(project: Project, patch: Partial<Project["flexBeat"]>): void {
+    Object.assign(project.flexBeat, patch);
+    this.syncFx(project);
+  }
+  compSet(project: Project, patch: Partial<Project["compressor"]>): void {
+    Object.assign(project.compressor, patch);
+    this.syncFx(project);
   }
 
   private loadSamples(project: Project): void {

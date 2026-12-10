@@ -1,7 +1,10 @@
 // Project data model (state.json version 3): types, defaults, validation,
 // migration from the version 2 kit/step-grid format, and atomic save/load.
-// No engine or UI imports, so both sides can share it.
+// No engine or UI imports beyond the effect parameter tables, so both sides can share it.
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { KNOB_FX } from "./engine/fx/knobfx/specs.ts";
+import { defaultParams } from "./engine/fx/params.ts";
+import { padFxDefaults } from "./engine/fx/padspecs.ts";
 
 export const PPQ = 960;
 export const PADS_PER_BANK = 16;
@@ -284,8 +287,8 @@ export function newProject(name = "Untitled"): Project {
     fader: "padVolume",
     faderOn: true,
     sixteenLevels: { on: false, type: "velocity", pad: 0 },
-    knobFx: { on: false, bypass: false, type: "Delay", params: new Array(KNOB_FX_PARAMS).fill(0.5), pads: new Array(PAD_COUNT).fill(false) },
-    padFx: { params: Array.from({ length: PAD_FX_COUNT }, () => [0.5, 0.5, 0.5]), latch: false },
+    knobFx: { on: false, bypass: false, type: "Delay", params: knobDefaults("Delay"), pads: new Array(PAD_COUNT).fill(false) },
+    padFx: { params: padFxDefaults().slice(0, PAD_FX_COUNT), latch: false },
     flexBeat: { mode: "oneshot", quantize: true, mix: 1 },
     compressor: { bypass: true, color: false, attack: 0.3, release: 0.3, amount: 0, inBoost: 0 },
     record: { source: "", length: "free", thresholdDb: -96, monitor: "auto", inputFx: false },
@@ -424,6 +427,12 @@ function fill<T>(raw: unknown, length: number, make: (v: unknown, i: number) => 
   return Array.from({ length }, (_, i) => make(list[i], i));
 }
 
+/** Normalised defaults of a Knob FX effect (0.5 each for an unknown name). */
+export function knobDefaults(type: KnobFxType): number[] {
+  const spec = KNOB_FX.find((s) => s.name === type);
+  return spec ? defaultParams(spec, KNOB_FX_PARAMS) : new Array(KNOB_FX_PARAMS).fill(0.5);
+}
+
 export function validProject(raw: unknown): Project {
   const d = newProject();
   if (!isObj(raw)) return d;
@@ -443,6 +452,7 @@ export function validProject(raw: unknown): Project {
   const pfx = isObj(raw.padFx) ? raw.padFx : {};
   const flex = isObj(raw.flexBeat) ? raw.flexBeat : {};
   const comp = isObj(raw.compressor) ? raw.compressor : {};
+  const kfxDefaults = knobDefaults(str(kfx.type, d.knobFx.type) || d.knobFx.type);
   const rec = isObj(raw.record) ? raw.record : {};
   const take = isObj(raw.takeover) ? raw.takeover : {};
   return {
@@ -477,11 +487,11 @@ export function validProject(raw: unknown): Project {
       on: bool(kfx.on, d.knobFx.on),
       bypass: bool(kfx.bypass, d.knobFx.bypass),
       type: str(kfx.type, d.knobFx.type) || d.knobFx.type,
-      params: fill(kfx.params, KNOB_FX_PARAMS, (v) => num(v, 0.5, 0, 1)),
+      params: fill(kfx.params, KNOB_FX_PARAMS, (v, i) => num(v, kfxDefaults[i] ?? 0.5, 0, 1)),
       pads: fill(kfx.pads, PAD_COUNT, (v) => bool(v, false)),
     },
     padFx: {
-      params: fill(pfx.params, PAD_FX_COUNT, (row) => fill(row, 3, (v) => num(v, 0.5, 0, 1))),
+      params: fill(pfx.params, PAD_FX_COUNT, (row, p) => fill(row, 3, (v, i) => num(v, d.padFx.params[p][i], 0, 1))),
       latch: bool(pfx.latch, d.padFx.latch),
     },
     flexBeat: {

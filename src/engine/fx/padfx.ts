@@ -3,13 +3,12 @@
 // when a later one is released.
 import type { FxContext, FxSlot } from "../engine.ts";
 import { Ramp, SR } from "./blocks.ts";
-import { choice, defaultParams, type EffectSpec, exp, lin, pct, resolve, type Unit, unit01 } from "./params.ts";
+import { resolve, type Unit, unit01 } from "./params.ts";
+import { PAD_FX, padFxDefaults } from "./padspecs.ts";
 import {
   BeatRepeat,
   Color,
-  COLOR_MODES,
   Comb,
-  DELAY_DIVS,
   Granulator,
   HalfSpeed,
   LoFi,
@@ -18,40 +17,15 @@ import {
   PadReverb,
   Phaser,
   type PressureUnit,
-  REPEAT_DIVS,
   RevStepper,
   RingMod,
-  SPEEDS,
   SweepFilter,
 } from "./padunits.ts";
 
+export { PAD_FX, padFxDefaults };
+
 export const PAD_FX_SLOTS = 16;
 export const MAX_ACTIVE = 4;
-
-const filter = (name: string): EffectSpec => ({
-  name,
-  params: [pct("Resonance", 0.4), choice("Speed", SPEEDS, 1), pct("Range", 0.3)],
-});
-
-/** Pad 1..16 in order. Three parameter slots each (K1-K3). */
-export const PAD_FX: readonly EffectSpec[] = [
-  { name: "Half Speed", params: [choice("Speed", ["x1.5", "x2", "x4"], 1), pct("Mix", 1), null] },
-  { name: "Chorus", params: [lin("Rate", 0.4, 3.2, "Hz", 2, 0.25), pct("Depth", 0.5), pct("Feedback", 0.2)] },
-  { name: "Flanger", params: [exp("Rate", 0.02, 10, "Hz", 2, 0.5), pct("Depth", 0.6), pct("Feedback", 0.5)] },
-  { name: "Phaser", params: [pct("Feedback", 0.5), choice("Speed", SPEEDS, 3), pct("Range", 0.7)] },
-  { name: "Comb Filter", params: [choice("Speed", SPEEDS, 3), null, null] },
-  filter("LP Filter"),
-  filter("HP Filter"),
-  filter("BP Filter"),
-  { name: "Ring Mod", params: [lin("Max Freq", 40, 400, "Hz", 2, 0.5), null, null] },
-  { name: "LoFi", params: [lin("Bitcrush", 24, 2, "", 2, 0.75), pct("Decimator", 0.4), null] },
-  { name: "Color", params: [choice("Mode", COLOR_MODES), null, null] },
-  { name: "Granulator", params: [exp("Density", 1, 300, "/s", 1, 0.6), pct("Feedback", 0.2), exp("Grain Len", 10, 200, "ms", 1, 0.5)] },
-  { name: "Beat Repeat", params: [choice("Division", REPEAT_DIVS, 4), choice("Reverse", ["Off", "On"]), pct("Resonance", 0)] },
-  { name: "Rev Stepper", params: [choice("Delay Time", REPEAT_DIVS, 2), lin("Repeats", 2, 8, "", 0, 1 / 3), null] },
-  { name: "Delay", params: [choice("Time", DELAY_DIVS, 6), pct("Feedback", 0.4), choice("Range", ["Normal", "X-Feedback", "Ping-Pong"])] },
-  { name: "Reverb", params: [lin("Pre-Delay", 0, 250, "ms", 0, 0.08), pct("Decay", 0.5), pct("Diffusion", 0.7)] },
-];
 
 /** A send effect that can be silent for this long and still have sound to come. */
 interface TailUnit extends Unit {
@@ -62,9 +36,6 @@ interface TailUnit extends Unit {
 type Blend = "mix" | "own" | "send";
 const BLEND: readonly Blend[] = ["mix", "mix", "mix", "mix", "mix", "own", "own", "own", "own", "mix", "mix", "mix", "mix", "mix", "send", "send"];
 
-export function padFxDefaults(): number[][] {
-  return PAD_FX.map((s) => defaultParams(s, 3));
-}
 
 function makeUnit(index: number): Unit {
   switch (index) {
