@@ -321,6 +321,8 @@ export class Engine {
       }
       case "setProject":
         this.setProject((cmd as { project: Project }).project);
+        // Installed handlers (effects) restore their own state from the project too.
+        for (const handler of this.handlers) handler(cmd);
         return;
       case "setPad": {
         const c = cmd as Extract<EngineCommand, { type: "setPad" }>;

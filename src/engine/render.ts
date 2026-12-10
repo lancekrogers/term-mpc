@@ -8,6 +8,7 @@ import { writeWav24 } from "../audiofile.ts";
 import type { Project } from "../model.ts";
 import { SR } from "./dsp.ts";
 import { BLOCK, Engine } from "./engine.ts";
+import { installFx } from "./fx/index.ts";
 import { sequenceFrames } from "./seq.ts";
 
 export interface RenderOptions {
@@ -58,6 +59,7 @@ export function renderOffline(
   setup?: (engine: Engine) => void,
 ): RenderResult {
   const e = new Engine();
+  installFx(e);
   setup?.(e);
   for (const [id, a] of samples) e.apply({ type: "loadSample", id, l: a.l, r: a.r });
   e.apply({ type: "setProject", project: { ...project, metronome: "off", countIn: false, mainVolume: 1 } });

@@ -9,6 +9,7 @@
 import { Worker } from "node:worker_threads";
 import { envInt, trackPid, untrackPid } from "../proc.ts";
 import { Engine, type EngineCommand, type EngineEvent } from "./engine.ts";
+import { installFx } from "./fx/index.ts";
 import { idleStatus, Runner, type HostStatus } from "./runner.ts";
 import { openSink, type SinkKind } from "./sink.ts";
 import type { FromWorker, ToWorker } from "./worker.ts";
@@ -73,7 +74,9 @@ export class EngineHost {
   private static async startInline(pref: string, lead: number, manual: boolean): Promise<EngineHost> {
     const sink = await openSink(pref);
     const host = new EngineHost("inline", sink.kind, sink.error, lead);
-    host.runner = new Runner(new Engine(), sink, lead, (status, events) => host.publish(status, events));
+    const engine = new Engine();
+    installFx(engine);
+    host.runner = new Runner(engine, sink, lead, (status, events) => host.publish(status, events));
     host.closeSink = () => sink.close();
     if (!manual) host.runner.start();
     return host;
