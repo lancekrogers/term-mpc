@@ -11,10 +11,11 @@ import { inputSources, listAudioDevices, streamInput, type AudioDevice, type Inp
 import { nextFreePad } from "../../sampleedit.ts";
 import { SMOKE, link, rt } from "../ctx.ts";
 import { pushUndo, syncEngine } from "../edit.ts";
-import { C, type State, clamp, globalPad } from "../state.ts";
+import { C, type State, clamp, globalPad, patternLen } from "../state.ts";
+import { tempo } from "./seqtools.ts";
 import { applyMark } from "./chop.ts";
 import { setScreen } from "./index.ts";
-import { globalName, seqSeconds } from "./record.ts";
+import { globalName } from "./record.ts";
 import { freshPatch, storeAudio } from "./sample-edits.ts";
 import { knobOf, list, num, type Param } from "./sample-params.ts";
 import { sui } from "./sample-state.ts";
@@ -145,6 +146,11 @@ export function setSource(state: State, s: InputSource): void {
 }
 
 /** A take is waiting or recording (as the engine last said, or just started here). */
+/** One pass of the current sequence at the tempo in force (Rec Length SEQ). */
+function seqSeconds(state: State): number {
+  return (patternLen(state) * 60) / tempo(state) / 4;
+}
+
 export function takeActive(state: State): boolean {
   const rec = link.status?.rec;
   return (rec !== undefined && rec.state !== "idle") || sui(state).takePad >= 0;

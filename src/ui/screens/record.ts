@@ -7,11 +7,7 @@ import { loadWav } from "../../wav.ts";
 import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { RECORD_DIR, SAMPLE_DIR, SMOKE, link, rt } from "../ctx.ts";
-import { BANK_NAMES, type State, patternLen } from "../state.ts";
-
-export function seqSeconds(state: State): number {
-  return (patternLen(state) * 60) / state.project.bpm / 4;
-}
+import { BANK_NAMES, type State } from "../state.ts";
 
 export function globalName(pad: number): string {
   return `${BANK_NAMES[Math.floor(pad / PADS_PER_BANK)]}${(pad % PADS_PER_BANK) + 1}`;
