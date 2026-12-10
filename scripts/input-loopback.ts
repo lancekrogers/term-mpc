@@ -32,7 +32,7 @@ export function outputIndex(name = DEVICE): number | null {
 const players = new Set<ChildProcess>();
 
 /** Plays one aevalsrc expression per channel into the loopback output; resolves when done. */
-export function play(channels: string[], seconds: number): Promise<void> {
+export function play(channels: string[], seconds: number, onStart: () => void = () => {}): Promise<void> {
   const index = outputIndex();
   if (index === null) return Promise.reject(new Error(`${DEVICE} output disappeared`));
   const src = `aevalsrc=${channels.join("|")}:s=48000:d=${Math.min(seconds, 30)}`;
@@ -40,6 +40,7 @@ export function play(channels: string[], seconds: number): Promise<void> {
     stdio: ["ignore", "ignore", "inherit"],
   });
   players.add(child);
+  onStart();
   return new Promise((resolve) =>
     child.on("close", () => {
       players.delete(child);
@@ -285,13 +286,12 @@ async function main(): Promise<number> {
   const startAt: number[] = [];
   const lat = await capture(input.index, 2500, async () => {
     await sleep(600);
-    startAt.push(performance.now());
-    await play([SINE(1000, 0.5), SINE(1000, 0.5)], 0.5);
+    await play([SINE(1000, 0.5), SINE(1000, 0.5)], 0.5, () => startAt.push(performance.now()));
   });
   const [lon] = extent(lat.l);
   const mark = lat.marks.find(([, end]) => end > lon);
   const arrived = mark ? mark[0] - ((mark[1] - lon) / SR) * 1000 : NaN;
-  report("player-to-stream onset", `${(arrived - startAt[0]).toFixed(0)} ms (ffmpeg start-up + output + capture)`, arrived - startAt[0] < 400);
+  report("player-to-stream onset", `${(arrived - startAt[0]).toFixed(0)} ms from spawning the player (an upper bound: ffmpeg start-up + output + capture)`, arrived - startAt[0] < 400);
 
   // ctrl+t's listening half: a short recording through startRecording, mono at the device rate.
   const dir = mkdtempSync(join(root, "loopback-"));

@@ -153,8 +153,8 @@ before each tone, never the default output) and recorded back:
    (24-bit, length, pitch, alignment with the tap), playing that take back
    from its pad through the file sink, threshold start, chops, SEQ length,
    Recall, Monitor, Input Config, `ctrl+t`, and stand-in helpers for the
-   failures (missing device, a helper that fails, a capture that ends at
-   once, one that never sends audio). Last it ends the app with SIGTERM,
+   failures (a missing or disconnected device, a helper that fails, a
+   capture that ends at once, one that never sends audio). Last it ends the app with SIGTERM,
    SIGHUP, a closed terminal and SIGKILL in the middle of a take and checks
    that no capture process is left.
 
@@ -367,10 +367,11 @@ take is saved as a 24-bit WAV.
     (`TERM_MPC_INPUT='BlackHole 16ch'`), `default` for the system's default
     input, or an index (`:3`). A name that is not listed is reported on the
     status line and nothing is opened.
-  - If the chosen device is gone, nothing else is opened in its place: the
-    status line says `no input device named …`. On macOS, when the capture
-    helper cannot be built or fails to start, `ffmpeg` takes over only if a
-    fresh listing still shows the same name at the same index.
+  - If the chosen device is gone, nothing else is opened in its place, even
+    if another device now has its index: Sample Record says `input … is not
+    connected` and `ctrl+t` says `no input device named …`. On macOS, when
+    the capture helper cannot be built or fails to start, `ffmpeg` takes over
+    only if a fresh listing still shows the same name at the same index.
 - **K2 Rec Length** is `FREE` (up to 30 s) or `SEQ` (one pass of the current
   sequence). With SEQ, recording waits for the end of the loop if the
   sequence is playing.

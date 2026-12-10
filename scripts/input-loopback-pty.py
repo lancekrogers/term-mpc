@@ -135,6 +135,7 @@ class App:
             TERM_MPC_SAMPLES_DIR=os.path.join(self.dir, "samples"),
             TERM_MPC_SINK=f"file:{self.out}",
             TERM_MPC_SINK_FILE_MAX_SEC="600",
+            TERM_MPC_CAPTURE_MAX_SEC="120",
             TERM_MPC_AFPLAY="/usr/bin/true",
         )
         for var in ("TERM_MPC_SMOKE", "TERM_MPC_INPUT", "TERM_MPC_CAPTURE", "TERM_MPC_CAPTURE_BIN"):
@@ -405,10 +406,12 @@ def case_takes():
         hz = frequency(left, 44100, on + 2205, off - 2205) if on >= 0 else 0
         lost = breaks(left, 1000, 44100, on + 2205, off - 2205) if on >= 0 else -1
         want_sec, want_peak = app.take_tone
+        # A key hit is velocity 100; at full velocity sensitivity that is (100/127)^2 of the take.
+        want_out = want_peak * (100 / 127) ** 2
         report(
             "take played back from its pad (file sink)",
-            f"tone {played:.3f} s (take has {want_sec:.3f}), {hz:.2f} Hz, {lost} breaks, peak L {peak(left, on, off):.3f} R {peak(right, on, off):.3f} (take {want_peak:.3f})",
-            on >= 0 and abs(played - want_sec) < 0.02 and abs(hz - 1000) < 1 and lost == 0 and peak(left, on, off) > 0.05 and abs(peak(left, on, off) - peak(right, on, off)) < 0.01,
+            f"tone {played:.3f} s (take has {want_sec:.3f}), {hz:.2f} Hz, {lost} breaks, peak L {peak(left, on, off):.3f} R {peak(right, on, off):.3f} (take {want_peak:.3f} x velocity 100 = {want_out:.3f})",
+            on >= 0 and abs(played - want_sec) < 0.02 and abs(hz - 1000) < 1 and lost == 0 and abs(peak(left, on, off) - want_out) < 0.01 and abs(peak(left, on, off) - peak(right, on, off)) < 0.01,
         )
 
         # Input Config: the stream runs while it is open and the level is drawn.
@@ -485,10 +488,10 @@ def case_failures():
         write_exec(os.path.join(stub_dir, f"capture-{name}"), f'#!/bin/sh\necho "$$ $*" >> "{stub_dir}/helpers.log"\n{body}')
     by_name = {"TERM_MPC_INPUT": DEVICE, "TERM_MPC_FFMPEG": stub}
 
-    def run(name, env, act):
+    def run(name, env, act, state=None):
         app = None
         try:
-            app = App(name, env=env).up()
+            app = App(name, env=env, state=state).up()
             act(app)
         except AssertionError as e:
             logs = {f: open(os.path.join(stub_dir, f)).read().strip() for f in ("helpers.log", "ffmpeg.log") if os.path.exists(os.path.join(stub_dir, f))}
@@ -503,6 +506,26 @@ def case_failures():
         report("named device missing", f"{status.group(0)}; capture processes in Sample Record: {app.capture_pids()}", not app.capture_pids())
 
     run("missing", {"TERM_MPC_INPUT": "No Such Input 99", "TERM_MPC_FFMPEG": stub}, missing)
+
+    def gone(app):
+        before = open(log).read() if os.path.exists(log) else ""
+        app.key(b"\x05", 0.3)
+        status = app.wait_text(r"input Gone Device 7 is not connected[^\n]*", 10)
+        time.sleep(1.0)
+        streams = app.capture_pids()
+        app.key(b"\x01", 0.3)
+        app.key(b"\x14", 0.2)
+        test = app.wait_text(r"input test[^\n]*", 10)
+        after = open(log).read() if os.path.exists(log) else ""
+        opened = [l for l in after[len(before):].split("\n") if "avfoundation" in l]
+        report(
+            "saved device gone",
+            f"Sample Record: {status.group(0).strip()[:70]}, streams {streams}; ctrl+t: {test.group(0).strip()[:100]}; ffmpeg captures tried: {len(opened)}",
+            not streams and "no input device named" in test.group(0) and not opened,
+        )
+
+    gone_state = {"version": 2, "bpm": 120, "introSeen": True, "inputIndex": IN, "inputName": "Gone Device 7", "kit": {"pads": [0] * 16}, "library": ["samples/kick.wav"]}
+    run("gone", {"TERM_MPC_FFMPEG": stub}, gone, gone_state)
 
     def helper_fails(app):
         app.key(b"\x05", 0.3)
@@ -569,8 +592,12 @@ def case_ending(name, end, want):
             app.close()
 
 
+class Deadline(Exception):
+    pass
+
+
 def on_deadline(signum, frame):
-    raise AssertionError(f"the whole check passed its {DEADLINE_SEC} s deadline")
+    raise Deadline(f"the whole check passed its {DEADLINE_SEC} s deadline")
 
 
 def main():
@@ -596,12 +623,12 @@ def main():
         for name, end, want in (
             ("SIGTERM", lambda a: os.kill(a.proc.pid, signal.SIGTERM), (143,)),
             ("SIGHUP", lambda a: os.kill(a.proc.pid, signal.SIGHUP), (129,)),
-            # A write to the closed terminal can fail (exit 1) before the hangup arrives (129).
+            # tui's crash handler exits 1 when an uncaught error beats the hangup (129).
             ("closed", lambda a: os.close(a.master), (129, 1)),
             ("SIGKILL", lambda a: os.kill(a.proc.pid, signal.SIGKILL), (-9,)),
         ):
             case_ending(name, end, want)
-    except AssertionError as e:
+    except (AssertionError, Deadline) as e:
         report("loopback app check", str(e), False)
     finally:
         signal.alarm(0)

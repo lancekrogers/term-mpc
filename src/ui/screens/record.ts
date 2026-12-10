@@ -124,6 +124,8 @@ export function testInput(state: State): void {
       }
       if (peak > 0.01) {
         state.status = `input test OK — ${label} heard it (peak ${peak.toFixed(2)})`;
+      } else if (!res.ok && res.error && res.error !== "no audio") {
+        state.status = `input test: ${label} failed — ${res.error.replace(/^no audio: /, "")}`;
       } else if (sys && osOf() === "linux") {
         state.status = `input test: ${label} is SILENT — pick the monitor of the output you are listening on (SHIFT+SAMPLE)`;
       } else if (sys) {

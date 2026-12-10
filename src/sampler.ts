@@ -298,11 +298,15 @@ function openCapture(device: AudioDevice, spawn: Spawn, ev: CaptureEvents, secon
   }
 
   const pending = device.name ? captureHelper() : Promise.resolve(null);
-  void pending.then((bin) => {
+  void pending.then(async (bin) => {
     if (stopped) return end(null);
     helper = bin;
-    if (helper || ffmpegOk) run(!!helper);
-    else end(typeof ffmpegInput === "string" ? ffmpegInput : `no capture for ${device.name}`);
+    if (helper) return run(true);
+    if (!ffmpegOk) return end(typeof ffmpegInput === "string" ? ffmpegInput : `no capture for ${device.name}`);
+    // ffmpeg opens by index: on macOS a named device must still be at it.
+    if (device.name && osOf() === "mac" && !(await sameDevice(device))) return end(`no input device named "${device.name}" at index ${device.index}`);
+    if (stopped) return end(null);
+    run(false);
   });
   return {
     stop() {
