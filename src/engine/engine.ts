@@ -15,6 +15,7 @@ import {
   type Project,
 } from "../model.ts";
 import { dbToGain, SR } from "./dsp.ts";
+import type { RecStatus } from "./record.ts";
 import { autoField, Click, Seq } from "./seq.ts";
 import { timeStretch } from "./stretch.ts";
 import { Voice, type VoiceStart } from "./voice.ts";
@@ -86,6 +87,8 @@ export interface EngineStatus {
   seqRecall: boolean;
   /** `id` of the last transport command the sequencer applied (commands may carry one). */
   cmdId: number;
+  /** Sample Record state, when a recorder is installed. */
+  rec?: RecStatus;
 }
 
 export type EngineEvent =
@@ -202,6 +205,7 @@ export class Engine {
   private events: EngineEvent[] = [];
   private warpCache: WarpRender[] = [];
   recallSeconds = 0;
+  recStatus: (() => RecStatus) | null = null;
 
   private dryL = new Float32Array(MAX_BLOCK);
   private dryR = new Float32Array(MAX_BLOCK);
@@ -457,6 +461,7 @@ export class Engine {
       voices,
       recall: this.recallSeconds,
     };
+    if (this.recStatus) out.rec = this.recStatus();
     this.peakL = this.peakR = this.inputPeak = 0;
     return out;
   }
