@@ -1,9 +1,8 @@
 // SHIFT+PAD 16: the Project menu. Load Project (Demos, Kits, User), Save
 // Project under a typed name, New Project behind a B3 confirm.
 import { text, type Frame, type Rect } from "tui";
-import { relative } from "node:path";
 import { WORKING, safeName } from "../../projects.ts";
-import { PROJECT_ROOT } from "../ctx.ts";
+import { shownPath } from "../ctx.ts";
 import { pushUndo } from "../edit.ts";
 import { openNameEntry } from "../nameentry.ts";
 import {
@@ -21,6 +20,7 @@ import {
 } from "../session.ts";
 import { C, type State } from "../state.ts";
 import { setScreen } from "./index.ts";
+import { offerGuide } from "../guide.ts";
 import { boxFor } from "./sample.ts";
 import type { ButtonDef, Screen } from "./types.ts";
 
@@ -98,7 +98,9 @@ function push(state: State): void {
     return;
   }
   if (m.page === "items") openItem(state);
-  else if (m.page === "confirmNew" || m.page === "confirmReplace") doIt(state);
+  // As on the hardware, only B3 clears the project: a second push must not.
+  else if (m.page === "confirmNew") state.status = "NEW PROJECT: B3 clears the current project · B1 cancels";
+  else if (m.page === "confirmReplace") doIt(state);
 }
 
 function openItem(state: State): void {
@@ -137,7 +139,7 @@ function askName(state: State): void {
   openNameEntry(state, {
     title: "SAVE PROJECT",
     initial: state.project.name,
-    hint: `into ${where(LAYOUT.projectsDir)}/`,
+    hint: `into ${shownPath(LAYOUT.projectsDir)}/`,
     onDone: (s, name) => {
       if (!safeName(name)) {
         s.status = "that name has no letters or digits";
@@ -159,7 +161,7 @@ function save(state: State, name: string): void {
   m.page = "menu";
   try {
     const dir = saveAs(state, name);
-    state.status = `saved project ${safeName(name)} → ${where(dir)}/`;
+    state.status = `saved project ${safeName(name)} → ${shownPath(dir)}/`;
   } catch (err) {
     state.status = `could not save: ${(err as Error).message}`;
   }
@@ -171,7 +173,7 @@ function doIt(state: State): void {
     startNew(state);
     m.page = "menu";
     setScreen(state, "sample");
-    state.status = "new project";
+    state.status = `new project · ${offerGuide(state)}`;
   } else if (m.page === "confirmReplace") save(state, m.pending);
 }
 
@@ -185,10 +187,7 @@ function back(state: State): void {
   else setScreen(state, "sample");
 }
 
-function where(path: string): string {
-  const rel = relative(PROJECT_ROOT, path);
-  return rel.startsWith("..") ? path : rel;
-}
+
 
 function draw(state: State, frame: Frame, rect: Rect): void {
   const m = menuOf(state);
@@ -221,7 +220,7 @@ function draw(state: State, frame: Frame, rect: Rect): void {
   }
   const file = overrideFile();
   y = bottom - 1;
-  line(file ? `auto-saves to ${where(file)}` : currentName() === WORKING ? "unsaved: auto-saved until Save Project names it" : `auto-saves to ${where(LAYOUT.projectsDir)}/${currentName()}/`, { fg: C.faint });
+  line(file ? `auto-saves to ${shownPath(file)}` : currentName() === WORKING ? "unsaved: auto-saved until Save Project names it" : `auto-saves to ${shownPath(LAYOUT.projectsDir)}/${currentName()}/`, { fg: C.faint });
 }
 
 function buttons(state: State): (ButtonDef | null)[] {
@@ -243,7 +242,9 @@ export function projectScreen(): Screen {
     push: { label: "select", press: push },
     minusPlus: { label: "browse", press: (state, dir) => move(state, -dir) },
     enter: (state) => {
-      menuOf(state).page = "menu";
+      const m = menuOf(state);
+      m.page = "menu";
+      m.menu = 0;
       state.status = "PROJECT: turn the encoder, push to choose";
     },
   };

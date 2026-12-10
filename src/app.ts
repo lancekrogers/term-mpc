@@ -11,6 +11,7 @@ import { osOf } from "./platform.ts";
 import { listAudioDevices } from "./sampler.ts";
 import { SMOKE, link, rt } from "./ui/ctx.ts";
 import { loadState, syncEngine } from "./ui/edit.ts";
+import { offerGuide } from "./ui/guide.ts";
 import { onKey } from "./ui/keys.ts";
 import { smoke } from "./ui/smoke.ts";
 import { startAutoSave } from "./ui/session.ts";
@@ -54,6 +55,8 @@ async function main(): Promise<void> {
     state.status = `loaded ${state.project.name} — F2 SEQ · SHIFT+PAD 16 PROJECT · ? help`;
   }
   state.intro = !state.introSeen;
+  const offer = offerGuide(state);
+  if (offer && !link.fallback) state.status = `empty project · ${offer}`;
   rt.appRef = runApp({
     view: (frame) => view(state, frame),
     keys: (key, frame) => onKey(state, key, frame),

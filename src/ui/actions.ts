@@ -1,4 +1,5 @@
 // Every named action a control can run.
+import { toggleGuide } from "./guide.ts";
 import { type Division } from "../model.ts";
 import { link, rt } from "./ctx.ts";
 import type { ActionName } from "./bindings.ts";
@@ -152,6 +153,7 @@ export const ACTIONS: Record<ActionName, ActionFn> = {
     state.help = true;
     state.helpPage = 0;
   },
+  guide: toggleGuide,
   back: goBack,
   quit: quitApp,
   save: (state) => {

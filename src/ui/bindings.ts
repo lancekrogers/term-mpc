@@ -21,7 +21,7 @@ export type ActionName =
   | "fullLevel" | "halfSeq" | "doubleSeq" | "countIn" | "compressor" | "halfSpeed" | "doubleSpeed" | "midiConfig"
   | "faderMenu" | "recQuantize" | "resample" | "song" | "trimSample" | "timeCorrect" | "warp" | "project"
   // app
-  | "help" | "back" | "quit" | "save" | "load" | "inputTest" | "inputPick";
+  | "help" | "guide" | "back" | "quit" | "save" | "load" | "inputTest" | "inputPick";
 
 export type Group = "mode" | "padplay" | "record" | "util" | "screen" | "pad" | "app";
 
@@ -138,6 +138,7 @@ export const BINDINGS: Binding[] = [
   // ---- Keyboard only ----
   { id: "playstop", group: "app", label: "PLAY/STOP", shiftLabel: "CONTINUE", keys: ["space"], shiftKeys: ["shift+space"], action: "playStop", shiftAction: "continue", panel: false, help: "play, or stop when playing" },
   { id: "help", group: "app", label: "HELP", keys: ["?"], action: "help", panel: false, help: "this list" },
+  { id: "guide", group: "app", label: "GUIDE", keys: ["ctrl+g"], action: "guide", panel: false, help: "show / hide the first-song guide" },
   { id: "back", group: "app", label: "BACK", keys: ["escape"], action: "back", panel: false, help: "close / disarm / back to SAMPLE" },
   { id: "quit", group: "app", label: "QUIT", keys: ["ctrl+c", "ctrl+q"], action: "quit", panel: false, help: "quit (saves)" },
   { id: "save", group: "app", label: "SAVE", keys: ["ctrl+s"], action: "save", panel: false, help: "save the project now (it also auto-saves)" },

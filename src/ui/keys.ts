@@ -1,5 +1,6 @@
 import { type Frame, type Key } from "tui";
 import { quitApp } from "./actions.ts";
+import { toggleGuide } from "./guide.ts";
 import { KEY_INDEX, type KeyHit } from "./bindings.ts";
 import { pressControl, turnControl } from "./controls.ts";
 import { automateChanges, syncEngine } from "./edit.ts";
@@ -43,14 +44,18 @@ export function handleKey(state: State, key: Key): boolean {
     return true;
   }
   if (state.intro) {
+    // The intro closes on any key, and that key still does its job (a pad still plays); esc only closes it.
     state.intro = false;
     state.introSeen = true;
-    return true;
+    if (id === "escape" || key.name === "mouse") return true;
   }
   if (state.picking) return handlePickerKey(state, key);
   if (state.mode === "nameentry" && handleNameKey(state, key)) return true;
   if (state.help) {
-    if (HELP_NEXT.has(id) || (key.name === "char" && HELP_NEXT.has(key.text))) state.helpPage++;
+    if (lookupKey(key)?.binding.id === "guide") {
+      state.help = false;
+      toggleGuide(state);
+    } else if (HELP_NEXT.has(id) || (key.name === "char" && HELP_NEXT.has(key.text))) state.helpPage++;
     else if (HELP_PREV.has(id) || (key.name === "char" && HELP_PREV.has(key.text))) state.helpPage = Math.max(0, state.helpPage - 1);
     else state.help = false;
     return true;

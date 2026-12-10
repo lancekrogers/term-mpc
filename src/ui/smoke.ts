@@ -8,7 +8,9 @@ import { RECORD_DIR, link } from "./ctx.ts";
 import { syncEngine } from "./edit.ts";
 import { onKey } from "./keys.ts";
 import { projectChecks } from "./smoke-projects.ts";
+import { guideSteps } from "./guide.ts";
 import { helpRows, legendLine } from "./legend.ts";
+import { newProject } from "../model.ts";
 import { armed } from "./modifiers.ts";
 import { type State, curSequence, globalPad, makeState, padAt } from "./state.ts";
 import { mirrorTransport, watchMeters } from "./transport.ts";
@@ -284,6 +286,7 @@ export async function smoke(): Promise<void> {
     extras,
     meters,
     legend,
+    guide: guideCheck(cols, rows),
     ...fresh,
     ...(await seqChecks(cols, rows)),
     ...(await sampleSmoke(cols, rows)),
@@ -293,6 +296,23 @@ export async function smoke(): Promise<void> {
   await link.close();
   console.log("SMOKE:", JSON.stringify(found));
   if (!Object.values(found).every(Boolean)) process.exitCode = 1;
+}
+
+/** The first-song guide on an empty project: drawn whole at this size, its keys go to the panel, ^G hides it. */
+function guideCheck(cols: number, rows: number): boolean {
+  const state = makeState();
+  state.project = newProject("Untitled");
+  state.guide.open = true;
+  const app = makeApp(state, cols, rows);
+  const step = guideSteps(state)[0];
+  const shown = app.screen().join("\n");
+  const whole = cols >= 88 && rows >= 36 ? step.how.every((h) => shown.includes(h)) && shown.includes("hides this guide") : shown.includes(step.line);
+  app.press("$");
+  const panel = state.mode === "project";
+  app.press("ctrl+g");
+  const hidden = !state.guide.open && !app.screen().join("\n").includes("FIRST SONG");
+  if (!(whole && panel && hidden)) console.log("guide:", { whole, panel, hidden });
+  return whole && panel && hidden;
 }
 
 /** The bottom line names K1-K3 and B1-B3 with the keys from the table. */

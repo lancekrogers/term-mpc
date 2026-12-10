@@ -167,7 +167,7 @@ const RIGHT_ROWS = [
   ["stop", "play"],
 ];
 
-export function drawChassis(frame: Frame, rect: Rect, m: ChassisModel): { lcd: Rect; controls: Control[] } | null {
+export function drawChassis(frame: Frame, rect: Rect, m: ChassisModel): { lcd: Rect; controls: Control[]; side: Rect } | null {
   const geo = chassisGeometry(rect);
   if (!geo) return null;
   const { lcd, padW, padH } = geo;
@@ -289,7 +289,10 @@ export function drawChassis(frame: Frame, rect: Rect, m: ChassisModel): { lcd: R
   text(frame, x + 1, statusY, status, { fg: m.audioError ? P.red : P.text }, clip(statusY));
   text(frame, x + 1, legendY, m.legend, { fg: P.grey }, clip(legendY));
 
-  return { lcd, controls };
+  // The free space under the transport buttons (the first-song guide draws there).
+  const sideY = y + 6 + RIGHT_ROWS.length * 3;
+  const side: Rect = { x: rightA, y: sideY, columns: 2 * BTN_W + 1, rows: Math.max(0, statusY - sideY) };
+  return { lcd, controls, side };
 }
 
 /** Panel controls the chassis must draw (every binding marked `panel`). */

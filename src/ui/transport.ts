@@ -26,7 +26,10 @@ export function trigger(state: State, pad: number, vel: number, slice?: number):
 export function fire(state: State, local: number, select: boolean, heldKey: string | null = null, vel = KEY_VELOCITY): void {
   if (select) state.cursor = local;
   const sample = sampleOf(state, local);
-  if (!sample) return;
+  if (!sample) {
+    state.status = `pad ${padName(state, local)} is empty — SAMPLE SELECT (;) loads a sound onto it`;
+    return;
+  }
   const pad = globalPad(state, local);
   trigger(state, pad, vel);
   if (heldKey) state.held.set(pad, heldKey);
@@ -68,7 +71,54 @@ export function playClick(accent: boolean): void {
 
 export function syncTransport(state: State, frame: Frame): void {
   if (state.playing || state.seqRecord) frame.animate();
+  const wasRecording = state.seqRecord;
   mirrorTransport(state);
+  if (wasRecording && !state.seqRecord && state.take && state.take.endedAt === null) endTake(state, state.status);
+  settleTake(state);
+}
+
+// ---------------------------------------------------------------------------
+// The status line after a take: how many notes went into which sequence.
+// ---------------------------------------------------------------------------
+
+const TAKE_SETTLE_MS = 1000;
+
+function eventCounts(state: State): number[] {
+  return state.project.sequences.map((s) => s.events.length);
+}
+
+export function takeReport(state: State): string {
+  const take = state.take;
+  if (!take) return "";
+  const now = eventCounts(state);
+  const into = now.map((n, i) => [i, n - (take.before[i] ?? 0)]).filter(([, d]) => d > 0);
+  const added = into.reduce((sum, [, d]) => sum + d, 0);
+  if (added === 0) return "nothing recorded — tap pads while ● REC shows";
+  const seqs = into.map(([i]) => i);
+  const where = seqs.length === 1 ? `SEQ ${seqs[0] + 1} (${now[seqs[0]]} in it)` : `SEQ ${seqs.map((i) => i + 1).join(", ")}`;
+  return `${added} note${added === 1 ? "" : "s"} recorded into ${where}`;
+}
+
+/** The take is over: the status gets its count now, and again as late notes arrive. */
+function endTake(state: State, lead: string): void {
+  const take = state.take;
+  if (!take) return;
+  take.endedAt = state.clock();
+  take.lead = lead;
+  take.shown = `${lead} · ${takeReport(state)}`;
+  state.status = take.shown;
+}
+
+/** Notes reach the project from the engine a moment after the key: keep the count current until they settle. */
+function settleTake(state: State): void {
+  const take = state.take;
+  if (!take || take.endedAt === null) return;
+  if (state.status !== take.shown || state.clock() - take.endedAt > TAKE_SETTLE_MS) {
+    state.take = null;
+    return;
+  }
+  const shown = `${take.lead} · ${takeReport(state)}`;
+  if (shown !== take.shown) state.status = take.shown = shown;
 }
 
 /** Mirrors the engine's transport into the screen state whenever a new status arrives. */
@@ -121,12 +171,14 @@ export function playStop(state: State): void {
 export function stopTransport(state: State): void {
   const now = Date.now();
   const double = !state.playing && now - state.lastStop < DOUBLE_STOP_MS;
+  const recording = state.seqRecord;
   state.lastStop = now;
   link.stop(double);
   state.playing = false;
   state.seqRecord = false;
   state.step = -1;
   state.status = double ? "■ stop — all audio off" : "■ stop";
+  if (recording) endTake(state, state.status);
 }
 
 /** SEQ RECORD arms (PLAY then records) or punches in/out while playing. */
@@ -135,9 +187,12 @@ export function toggleSeqRecord(state: State): void {
     link.record(false);
     state.seqRecord = false;
     state.status = state.playing ? "record off — still playing" : "record disarmed";
+    if (state.playing) endTake(state, state.status);
+    else state.take = null;
     return;
   }
   pushUndo(state); // one snapshot covers the whole take
+  state.take = { before: eventCounts(state), endedAt: null, lead: "", shown: "" };
   link.record(true);
   state.seqRecord = true;
   state.status = state.playing ? "● recording" : "● armed — space starts recording";

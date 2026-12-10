@@ -12,6 +12,7 @@ export function drawIntro(state: State, frame: Frame): void {
     "  2.  space plays the beat. F10 (or ctrl+r) records what you tap.",
     "  3.  tab is SHIFT: tab then a pad runs the function under it.",
     "      y/h u/j i/k turn K1-K3; 7 8 9 are B1-B3; F1/^A SAMPLE, F2/^W SEQ.",
+    "  4.  ctrl+g shows a step-by-step guide to a first song.",
     "",
     "  esc goes back · ? lists every key · ctrl+c quits",
   ];

@@ -4,7 +4,7 @@
 import { TEST_ROOT } from "./testenv.ts";
 import assert from "node:assert";
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { after, before, test } from "node:test";
 
 const { link, PROJECT_ROOT } = await import("./ctx.ts");
@@ -106,7 +106,7 @@ test("worker: a Sample Record take from synthetic input lands on its pad as a 24
   press("pad2"); // the same pad stops
   await until("the take on pad 2", () => padAt(state, 1).sample !== before);
   const path = state.project.library.find((e) => e.id === padAt(state, 1).sample)?.path ?? "";
-  const abs = join(PROJECT_ROOT, path);
+  const abs = resolve(PROJECT_ROOT, path);
   assert.ok(abs.startsWith(join(TEST_ROOT, "recordings")), abs);
   assert.ok(existsSync(abs));
   assert.strictEqual(readFileSync(abs).readUInt16LE(34), 24, "bits per sample");

@@ -73,7 +73,7 @@ export function readCurrent(): LoadedProject {
 }
 
 function appSettings(state: State): Record<string, unknown> {
-  return { introSeen: state.introSeen, inputIndex: state.inputIndex, inputName: state.inputName };
+  return { introSeen: state.introSeen, inputIndex: state.inputIndex, inputName: state.inputName, guideOff: state.guide.off };
 }
 
 /** Writes the current project where it lives (auto-save, ctrl+s, quit). */
@@ -113,6 +113,8 @@ function apply(state: State, project: Project): void {
   link.reset();
   state.history = new History();
   state.copy = null;
+  state.take = null;
+  state.guide.exported = null;
   state.cursor = 0;
   state.bank = 0;
   state.curSeq = 0;
