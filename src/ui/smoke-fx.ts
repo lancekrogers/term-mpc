@@ -194,9 +194,15 @@ async function midiChecks(state: State, app: TestApp, render: () => void): Promi
   app.press("F"); // SHIFT+PAD 8: MIDI CONFIG
   if (process.env.TERM_MPC_DUMP?.split(",").includes("midiconfig")) console.log(`===== MIDICONFIG =====\n${shown()}\n`);
   const page = state.mode === "midiconfig" && shown().includes("Fader Takeover") && !shown().includes("MIDI Port");
-  app.press("enter"); // Parameter Takeover: Scaled -> Instant
-  app.press("="); // -> Pickup
-  const set = state.project.takeover.params === "pickup";
+  app.press("enter"); // select Parameter Takeover
+  app.press("right"); // Scaled -> Instant
+  app.press("right"); // -> Pickup
+  const editing = state.fx.midiEdit && shown().includes("[Pickup]");
+  app.press("enter"); // confirm
+  app.press("right"); // the encoder moves between settings again
+  const rowMoved = state.fx.midiRow === 1;
+  app.press("left");
+  const set = editing && rowMoved && state.project.takeover.params === "pickup";
 
   // Pickup: after keys move START away, dragging K1 does nothing until it crosses the value.
   app.press("f1");

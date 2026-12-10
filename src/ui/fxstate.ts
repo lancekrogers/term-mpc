@@ -20,6 +20,8 @@ export interface FxUi {
   /** The screen KNOB FX returns to when it is turned off. */
   back: string | null;
   midiRow: number;
+  /** MIDI Config: the row's value is selected for the encoder to adjust (push again confirms). */
+  midiEdit: boolean;
   /** A reset waiting for B3 YES / B1 NO. */
   confirm: "settings" | "data" | null;
   /** Takeover: per control id (k1-k3, fader). */
@@ -27,5 +29,5 @@ export interface FxUi {
 }
 
 export function newFxUi(): FxUi {
-  return { padSel: 0, held: new Map(), listCursor: 0, back: null, midiRow: 0, confirm: null, touch: {} };
+  return { padSel: 0, held: new Map(), listCursor: 0, back: null, midiRow: 0, midiEdit: false, confirm: null, touch: {} };
 }

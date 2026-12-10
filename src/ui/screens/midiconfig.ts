@@ -52,6 +52,7 @@ function setTakeover(state: State, row: Row, dir: number): void {
   state.status = `${row.label}: ${NAMES[t[row.key]]}`;
 }
 
+/** ENCODER push: select the row's value (the encoder then adjusts it), push again to confirm; a reset asks first. */
 function push(state: State): void {
   const row = ROWS[state.fx.midiRow];
   if (row.reset) {
@@ -59,7 +60,8 @@ function push(state: State): void {
     state.status = row.reset === "data" ? "RESET DATA deletes the project, recordings and saved projects: B3 YES · B1 NO" : "RESET SETTINGS: B3 YES · B1 NO";
     return;
   }
-  setTakeover(state, row, 1);
+  state.fx.midiEdit = !state.fx.midiEdit;
+  state.status = state.fx.midiEdit ? `${row.label}: turn to change, push to confirm` : `${row.label}: ${NAMES[state.project.takeover[row.key!]]}`;
 }
 
 function answer(state: State, yes: boolean): void {
@@ -100,7 +102,8 @@ function draw(state: State, frame: Frame, rect: Rect): void {
     if (y >= inside.y + inside.rows) return;
     const here = i === state.fx.midiRow;
     const value = row.key ? NAMES[t[row.key]] : "";
-    text(frame, inside.x + 1, y, `${here ? "▸" : " "} ${row.label.padEnd(20)}${value}`, { fg: here ? C.selected : row.reset ? C.muted : C.text, bold: here }, clip(y));
+    const shown = here && state.fx.midiEdit ? `[${value}]` : value;
+    text(frame, inside.x + 1, y, `${here ? "▸" : " "} ${row.label.padEnd(20)}${shown}`, { fg: here ? C.selected : row.reset ? C.muted : C.text, bold: here }, clip(y));
   });
   const y = inside.y + ROWS.length;
   if (y < inside.y + inside.rows) {
@@ -118,6 +121,10 @@ export const midiConfigScreen: Screen = {
     label: "setting",
     turn: (state, dir) => {
       if (state.fx.confirm) return;
+      if (state.fx.midiEdit) {
+        setTakeover(state, ROWS[state.fx.midiRow], dir);
+        return;
+      }
       state.fx.midiRow = clampI(state.fx.midiRow + dir, ROWS.length - 1);
       state.status = ROWS[state.fx.midiRow].label;
     },
@@ -126,9 +133,11 @@ export const midiConfigScreen: Screen = {
   minusPlus: { label: "value", press: (state, dir) => !state.fx.confirm && setTakeover(state, ROWS[state.fx.midiRow], dir) },
   enter: (state) => {
     state.fx.confirm = null;
-    state.status = "MIDI CONFIG: encoder picks · push or -/+ changes · resets ask B3 YES / B1 NO";
+    state.fx.midiEdit = false;
+    state.status = "MIDI CONFIG: turn to a setting · push, turn, push to change it (or -/+) · resets ask B3 YES / B1 NO";
   },
   leave: (state) => {
     state.fx.confirm = null;
+    state.fx.midiEdit = false;
   },
 };

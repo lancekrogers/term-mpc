@@ -175,6 +175,7 @@ export const flexBeatScreen: Screen = {
   },
   padLook: (_state, local) => ({ label: FLEX_PADS[local].toUpperCase(), lit: true, hot: link.fxEcho.flexPad === local, color: local === 0 ? GREY : CYAN }),
   enter: (state) => {
+    link.flexPad(0); // entering starts on PAD 1, Empty
     state.status = "FLEX BEAT: pads 2-16 warp the playing sequence · K1 mode · K3 mix · B3 quantize";
   },
 };

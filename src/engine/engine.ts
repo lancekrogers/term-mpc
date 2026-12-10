@@ -536,7 +536,8 @@ export class Engine {
       if (this.sixteen.kind === "velocity") velocity = Math.round((127 * n) / 16);
       else if (this.sixteen.kind === "tune") semiOffset = n - 4;
       else {
-        cutoff = n <= 8 ? (params.cutoff * n) / 8 : params.cutoff + ((127 - params.cutoff) * (n - 8)) / 8;
+        // Pads 1-8 rise from the minimum to the Cutoff, pads 9-16 from the Cutoff to the maximum.
+        cutoff = n <= 8 ? (params.cutoff * (n - 1)) / 7 : params.cutoff + ((127 - params.cutoff) * (n - 9)) / 7;
         if (params.filterType === "off") filterType = "lpf2";
       }
     }

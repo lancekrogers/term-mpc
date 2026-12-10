@@ -3,8 +3,12 @@
 // sequence, an effect, a pick).
 import { dbToGain } from "../model.ts";
 import type { PadCell } from "./chassis.ts";
+import { armed } from "./modifiers.ts";
 import { currentScreen } from "./screens/index.ts";
 import { PADS, type State, colorOf, globalPad, padAt, padUsed, sampleOf, stepOn } from "./state.ts";
+
+const MUTED = 9;
+const UNMUTED = 11;
 
 export interface PadView extends PadCell {
   /** The label without the pad number. */
@@ -16,13 +20,15 @@ export interface PadView extends PadCell {
 /** The pads in hardware order (pad 1 first) and the outlined one (-1 for none). */
 export function padViews(state: State): { pads: PadView[]; cursor: number } {
   const screen = currentScreen(state);
-  const chop = state.mode === "chop";
+  // MUTE mode works on any screen: every pad shows its sample, lit red when muted, yellow when not.
+  const muting = armed(state, "mute");
+  const chop = state.mode === "chop" && !muting;
   const sliceCount = state.slices.length - 1;
   const pads: PadView[] = [];
   let cursor = state.cursor;
   for (let i = 0; i < PADS; i++) {
     const g = globalPad(state, i);
-    const look = screen.padLook?.(state, i) ?? null;
+    const look = muting ? null : (screen.padLook?.(state, i) ?? null);
     if (look) {
       const keep = look.tags ? padAt(state, i) : null;
       pads.push({
@@ -54,8 +60,8 @@ export function padViews(state: State): { pads: PadView[]; cursor: number } {
     pads.push({
       name,
       label: chop ? `${i + 1}${slice ? " SLC" : ""}` : `${i + 1} ${name.slice(0, 8)}`,
-      color: colorOf(sample),
-      flash: state.flash[i]?.value ?? 0,
+      color: muting ? (muted ? MUTED : UNMUTED) : colorOf(sample),
+      flash: muting && sample ? 1 : (state.flash[i]?.value ?? 0),
       level: Math.min(1, dbToGain(pad.volumeDb)),
       reverse: pad.reverse,
       noteOn: pad.noteOn,

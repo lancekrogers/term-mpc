@@ -192,6 +192,13 @@ function turnKnob(state: State, index: number, dir: number, shift: boolean, o: T
   state.status = `K${index + 1} ${fresh?.label ?? knob.label} ${fresh?.display ?? ""}`;
 }
 
+/** The pad shows something other than its sample here (a sequence, an effect, a pick). */
+function showsOther(state: State, local: number): boolean {
+  if (state.mode === "seq") return false;
+  const look = currentScreen(state).padLook?.(state, local);
+  return !!look && !look.tags;
+}
+
 function nudgeKnob(state: State, dir: number): boolean {
   const knob = knobFor(state, state.knobSel, false);
   if (!knob) return false;
@@ -221,7 +228,7 @@ function padPress(state: State, b: Binding, shift: boolean, by: string | null, v
     consume(state, "erase");
     if (state.mode === "chop") removeSlice(state, local);
     else if (state.mode === "stepedit") askErasePadEvents(state, local);
-    else if (state.mode === "song" || state.mode === "timecorrect") state.status = `ERASE + pad does nothing on ${currentScreen(state).title}`;
+    else if (showsOther(state, local)) state.status = `ERASE + pad does nothing on ${currentScreen(state).title}`;
     else erasePadAction(state, local, held, by);
     return;
   }

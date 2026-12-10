@@ -173,7 +173,10 @@ describe("commands", () => {
     const dark = tone(six("filter", 0, bright, { cutoff: 64 }), 6000, 2000, 10000);
     const mid = tone(six("filter", 7, bright, { cutoff: 64 }), 6000, 2000, 10000);
     const open = tone(six("filter", 15, bright, { cutoff: 64 }), 6000, 2000, 10000);
+    const ninth = tone(six("filter", 8, bright, { cutoff: 64 }), 6000, 2000, 10000);
     assert.ok(dark < mid && mid < open, `cutoff rises across the pads (${dark}, ${mid}, ${open})`);
+    near(ninth, mid, mid * 0.02, "pads 8 and 9 both sit at the Cutoff");
+    assert.ok(dark < 0.001, `pad 1 is at the minimum cutoff (${dark})`);
     near(open, 0.5, 0.05, "pad 16 is fully open");
   });
 
