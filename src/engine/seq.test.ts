@@ -306,7 +306,7 @@ describe("recording", () => {
     assert.equal(first[0].seq, 0);
     // Rest of pass one: the live hit sounded once; it is not replayed in the same pass.
     const pass1 = onsets(render(e, SR * 2 - 22050));
-    assert.equal(pass1.length, 1);
+    assert.deepEqual(pass1.map((o) => o.amp), [1], "the live hit sounds once, not again from the sequence");
     assert.equal(e.status().recording, true, "still recording: overdub");
     // Pass two plays the recorded hit at beat 2.
     const pass2 = onsets(render(e, SR * 2));
@@ -397,6 +397,7 @@ describe("recording", () => {
     // Clicks on the four count-in beats, then the sequence's own event at the downbeat.
     for (let beat = 0; beat < 4; beat++) assert.ok(rms(out, beat * 22050 + 10, beat * 22050 + 600) > 0.01, `count-in beat ${beat}`);
     assert.ok(Math.abs(out[SR * 2] - 0.5) < 1e-3, "pad 2 sounds at the end of the count-in");
+    assert.ok(Math.abs(out[0] - 1) < 1e-3, "only the live hit sounds at the start; the sequence waits for the count-in");
     assert.equal(e.status().countIn, false);
     assert.equal(e.status().recording, true);
   });
@@ -526,7 +527,43 @@ describe("automation", () => {
     const e = engineFor(project());
     e.apply({ type: "play" });
     e.apply({ type: "automate", pad: 0, param: "pan", value: 20 });
-    assert.equal(e.drain().length, 0);
+    assert.deepEqual(e.drain(), []);
+  });
+});
+
+describe("robustness", () => {
+  test("malformed sequencer commands are ignored, never thrown", () => {
+    const p = project((p) => (p.sequences[0].events = [ev(0)]));
+    const e = engineFor(p);
+    const junk: Record<string, unknown>[] = [
+      { type: "setSequence", index: -1, sequence: defaultSequence() },
+      { type: "setSequence", index: 0 },
+      { type: "setSequence", index: 999, sequence: defaultSequence() },
+      { type: "selectSequence", index: 4000 },
+      { type: "selectSequence", index: "x" },
+      { type: "locate", delta: Number.NaN },
+      { type: "seqConfig", bpm: Number.NaN, timeSig: [0, 3], song: [-5, 900, "a"], rtSwing: "lots" },
+      { type: "playSong" },
+      { type: "noteRepeat", on: true, division: "1/7" },
+      { type: "eraseHold", pad: "all", on: true },
+      { type: "automate", pad: 500, param: "volume", value: 1 },
+      { type: "automate", pad: 0, param: "nonsense", value: 1 },
+      { type: "padDown", pad: 900, vel: 100 },
+      { type: "padDown", pad: 0, vel: Number.NaN },
+      { type: "padUp", pad: -3 },
+      { type: "bpm", bpm: Number.NaN },
+    ];
+    for (const cmd of junk) e.apply(cmd as never);
+    const st = e.status();
+    assert.equal(st.bpm, 120);
+    assert.equal(st.length, 7680);
+    assert.equal(st.sequence, 0);
+    assert.equal(st.tick, 0);
+    e.apply({ type: "seqRecall" });
+    e.apply({ type: "play" });
+    const out = onsets(render(e, 4096));
+    assert.deepEqual(out.map((o) => o.at), [0], "still plays its first event");
+    assert.deepEqual(e.drain(), []);
   });
 });
 

@@ -333,12 +333,14 @@ export class Engine {
       }
       case "padDown": {
         const c = cmd as Extract<EngineCommand, { type: "padDown" }>;
+        if (!this.pads[c.pad] || !(c.vel > 0)) return;
         this.seq.padDown(c.pad, this.recordedVelocity(c.pad, c.vel), c.slice);
         this.trigger(c.pad, c.vel, c.slice ?? -1, 0, false, false);
         return;
       }
       case "padUp": {
         const pad = (cmd as { pad: number }).pad;
+        if (!this.pads[pad]) return;
         this.seq.padUp(pad);
         this.releasePad(pad);
         return;

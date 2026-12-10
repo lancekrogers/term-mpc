@@ -3,8 +3,11 @@
 // as a float anchor (frame, tick) plus a tempo, so an event's frame is always
 // computed from the anchor and never from accumulated per-block steps.
 import {
+  AUTO_PARAMS,
+  DIVISIONS,
   divisionTicks,
   PPQ,
+  SEQUENCE_COUNT,
   ticksPerBar,
   type AutoEvent,
   type AutoParam,
@@ -14,104 +17,30 @@ import {
   type Project,
   type Sequence,
 } from "../model.ts";
-import { SR } from "./dsp.ts";
 import type { EngineCommand, EngineEvent, Sequencer, SequencerState, TriggerSink } from "./engine.ts";
+import {
+  autoField,
+  DEFAULT_SEQ_CONFIG as DEFAULT_CONFIG,
+  effectiveBpm,
+  seqConfigOf,
+  sequenceTicks,
+  swingTick,
+  ticksPerFrame,
+  type SeqConfig,
+} from "./timing.ts";
 
-export interface SeqConfig {
-  bpm: number;
-  bpmMode: "seq" | "gbl";
-  timeSig: [number, number];
-  q: Division;
-  /** Time Correct swing, used by Note Repeat. */
-  swing: number;
-  /** Real-time swing applied to playback relative to Q. */
-  rtSwing: number;
-  recQuantize: boolean;
-  metronome: "off" | "on" | "record";
-  metroVolume: number;
-  countIn: boolean;
-  song: number[];
-  /** Emit a "hit"/"click" event per scheduled trigger (afplay fallback). */
-  echoHits: boolean;
-  /** Frames between what the engine renders and what the player hears; live hits are stamped that much earlier. */
-  recOffset: number;
-}
-
-export function seqConfigOf(p: Project): Omit<SeqConfig, "echoHits" | "recOffset"> {
-  return {
-    bpm: p.bpm,
-    bpmMode: p.bpmMode,
-    timeSig: [p.timeSig[0], p.timeSig[1]],
-    q: p.q,
-    swing: p.swing,
-    rtSwing: p.rtSwing,
-    recQuantize: p.recQuantize,
-    metronome: p.metronome,
-    metroVolume: p.metroVolume,
-    countIn: p.countIn,
-    song: p.song.slice(),
-  };
-}
-
-const DEFAULT_CONFIG: SeqConfig = {
-  bpm: 120,
-  bpmMode: "gbl",
-  timeSig: [4, 4],
-  q: "1/16",
-  swing: 50,
-  rtSwing: 50,
-  recQuantize: false,
-  metronome: "off",
-  metroVolume: 0.5,
-  countIn: false,
-  song: [],
-  echoHits: false,
-  recOffset: 0,
-};
-
-// ---------------------------------------------------------------------------
-// Pure timing helpers (shared with the offline renderer and tests)
-// ---------------------------------------------------------------------------
-
-export function ticksPerFrame(bpm: number): number {
-  return (Math.max(1, bpm) * PPQ) / (60 * SR);
-}
-
-export function sequenceTicks(seq: Sequence, timeSig: [number, number]): number {
-  return Math.max(1, seq.bars) * ticksPerBar(timeSig);
-}
-
-export function effectiveBpm(cfg: Pick<SeqConfig, "bpm" | "bpmMode">, seq: Sequence | undefined): number {
-  return cfg.bpmMode === "seq" && seq ? seq.bpm : cfg.bpm;
-}
-
-/** Exact (fractional) frame length of one pass of a sequence. */
-export function sequenceFrames(project: Project, index: number): number {
-  const seq = project.sequences[index];
-  if (!seq) return 0;
-  return sequenceTicks(seq, project.timeSig) / ticksPerFrame(effectiveBpm(project, seq));
-}
-
-/**
- * Swing as a monotonic warp inside each pair of Q divisions: the off-beat
- * grid point moves from Q to Q·swing/50 and everything between is stretched
- * linearly, so events never reorder. Triplet divisions and a pair cut off by
- * the loop end are not swung.
- */
-export function swingTick(t: number, q: number, swing: number, len = Infinity, triplet = false): number {
-  if (swing <= 50 || q <= 0 || triplet) return t;
-  const pair = 2 * q;
-  const base = Math.floor(t / pair) * pair;
-  if (base + pair > len) return t;
-  const s = ((swing - 50) / 50) * q;
-  const ph = t - base;
-  return base + (ph < q ? (ph * (q + s)) / q : q + s + ((ph - q) * (q - s)) / q);
-}
-
-/** The pad field an automation parameter drives. */
-export function autoField(param: AutoParam): keyof Pad {
-  return param === "volume" ? "volumeDb" : param;
-}
+export {
+  autoField,
+  Click,
+  CLICK_HZ,
+  effectiveBpm,
+  seqConfigOf,
+  sequenceFrames,
+  sequenceTicks,
+  swingTick,
+  ticksPerFrame,
+  type SeqConfig,
+} from "./timing.ts";
 
 const isTriplet = (d: Division) => d.endsWith("T");
 const mod = (v: number, n: number) => ((v % n) + n) % n;
@@ -129,47 +58,6 @@ function insertSorted<T extends { tick: number }>(list: T[], item: T): void {
 
 function cloneSequence(s: Sequence): Sequence {
   return { bars: s.bars, bpm: s.bpm, events: s.events.slice(), automation: s.automation.slice() };
-}
-
-// ---------------------------------------------------------------------------
-// Metronome click: a short decaying sine, synthesised in place.
-// ---------------------------------------------------------------------------
-
-const CLICK_FRAMES = Math.round(0.03 * SR);
-export const CLICK_HZ = { accent: 1760, beat: 1320 };
-
-export class Click {
-  private pos = -1;
-  private w = 0;
-  private gain = 0;
-  private startAt = -1;
-  private nextW = 0;
-  private nextGain = 0;
-
-  start(offset: number, accent: boolean, gain: number): void {
-    this.startAt = offset;
-    this.nextW = (2 * Math.PI * (accent ? CLICK_HZ.accent : CLICK_HZ.beat)) / SR;
-    this.nextGain = gain * (accent ? 1 : 0.7);
-  }
-
-  render(outL: Float32Array, outR: Float32Array, at: number, frames: number, master: number): void {
-    if (this.pos < 0 && this.startAt < 0) return;
-    for (let i = 0; i < frames; i++) {
-      if (i === this.startAt) {
-        this.pos = 0;
-        this.w = this.nextW;
-        this.gain = this.nextGain;
-        this.startAt = -1;
-      }
-      if (this.pos < 0) continue;
-      const env = Math.exp((-6 * this.pos) / CLICK_FRAMES);
-      const v = this.gain * master * env * Math.sin(this.w * this.pos);
-      outL[at + i] += v;
-      outR[at + i] += v;
-      if (++this.pos >= CLICK_FRAMES) this.pos = -1;
-    }
-    if (this.startAt >= frames) this.startAt -= frames;
-  }
 }
 
 // ---------------------------------------------------------------------------
@@ -262,7 +150,8 @@ export class Seq implements Sequencer {
   }
 
   setGlobalBpm(bpm: number): void {
-    this.cfg.bpm = Math.max(1, bpm);
+    if (!Number.isFinite(bpm)) return;
+    this.cfg.bpm = Math.min(300, Math.max(1, bpm));
     this.retempo();
   }
 
@@ -280,8 +169,9 @@ export class Seq implements Sequencer {
         return true;
       case "setSequence": {
         const index = c.index as number;
-        if (!Number.isInteger(index) || index < 0) return true;
-        this.seqs[index] = cloneSequence(c.sequence as Sequence);
+        const seq = c.sequence as Sequence | undefined;
+        if (!Number.isInteger(index) || index < 0 || index >= SEQUENCE_COUNT || !seq || !Array.isArray(seq.events)) return true;
+        this.seqs[index] = cloneSequence(seq);
         if (index === this.cur) {
           this.invalidate();
           this.retempo();
@@ -318,10 +208,11 @@ export class Seq implements Sequencer {
         return true;
       case "noteRepeat":
         this.repeatOn = c.on === true;
-        if (typeof c.division === "string") this.repeatDiv = c.division as Division;
+        if (DIVISIONS.includes(c.division as Division)) this.repeatDiv = c.division as Division;
         if (!this.repeatOn) this.repeats.clear();
         return true;
       case "eraseHold":
+        if (!Number.isInteger(c.pad)) return true;
         if (c.on === true) this.erasing.add(c.pad as number);
         else this.erasing.delete(c.pad as number);
         return true;
@@ -340,10 +231,16 @@ export class Seq implements Sequencer {
     const before = this.cfg;
     const next: SeqConfig = { ...before };
     for (const key of Object.keys(DEFAULT_CONFIG) as (keyof SeqConfig)[]) {
-      if (c[key] !== undefined) (next as unknown as Record<string, unknown>)[key] = c[key];
+      const value = c[key];
+      if (value === undefined || typeof value !== typeof DEFAULT_CONFIG[key]) continue;
+      if (typeof value === "number" && !Number.isFinite(value)) continue;
+      (next as unknown as Record<string, unknown>)[key] = value;
     }
-    if (c.timeSig) next.timeSig = [c.timeSig[0], c.timeSig[1]];
-    if (c.song) next.song = c.song.slice();
+    const ts = c.timeSig;
+    if (Array.isArray(ts) && ts[0] >= 1 && [2, 4, 8, 16].includes(ts[1])) next.timeSig = [Math.round(ts[0]), ts[1]];
+    else next.timeSig = before.timeSig;
+    next.song = Array.isArray(c.song) ? c.song.filter((s) => Number.isInteger(s) && s >= 0 && s < SEQUENCE_COUNT) : before.song;
+    next.bpm = Math.min(300, Math.max(1, next.bpm));
     this.cfg = next;
     if (next.q !== before.q || next.rtSwing !== before.rtSwing || next.timeSig[0] !== before.timeSig[0] || next.timeSig[1] !== before.timeSig[1]) {
       this.invalidate();
@@ -465,6 +362,7 @@ export class Seq implements Sequencer {
   }
 
   private locate(tick: number | undefined, delta: number | undefined): void {
+    if (!Number.isFinite(tick ?? 0) || !Number.isFinite(delta ?? 0)) return;
     const len = this.length();
     if (!this.playing) {
       this.pos = mod(Math.round(tick ?? this.pos + (delta ?? 0)), len);
@@ -571,7 +469,7 @@ export class Seq implements Sequencer {
 
   private automate(pad: number, param: AutoParam, value: number): void {
     const t = this.liveTick();
-    if (t < 0 || !this.recording || !Number.isFinite(value)) return;
+    if (t < 0 || !this.recording || !Number.isFinite(value) || !this.host.pads[pad] || !AUTO_PARAMS.includes(param)) return;
     const seq = this.seqs[this.cur];
     if (!seq) return;
     const ev: AutoEvent = { tick: Math.round(t) % this.length(), pad, param, value };
