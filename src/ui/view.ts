@@ -9,6 +9,7 @@ import { drawHelp, legendLine } from "./legend.ts";
 import { armed, tickMods } from "./modifiers.ts";
 import { drawBrowser, drawIntro, drawPicker } from "./overlays.ts";
 import { currentScreen } from "./screens/index.ts";
+import { padsPlaySamples, tempoText } from "./screens/seqtools.ts";
 import { BANK_NAMES, C, PADS, type State, colorOf, globalPad, padAt, padUsed, sampleOf, sixteenOn } from "./state.ts";
 import { releaseHeld, setNoteRepeat, syncTransport } from "./transport.ts";
 
@@ -17,7 +18,7 @@ export function litControls(state: State): Set<string> {
   const lit = new Set<string>();
   const on = (id: string, yes: boolean) => yes && lit.add(id);
   const mode = state.mode;
-  on("sample", mode === "sample" || armed(state, "sample"));
+  on("sample", mode === "sample" || armed(state, "sample") || (mode === "seq" && padsPlaySamples(state)));
   on("seq", mode === "seq" || mode === "stepedit" || armed(state, "seq"));
   on("padfx", mode === "padfx" || mode === "flexbeat");
   on("knobfx", mode === "knobfx" || mode === "fxselect");
@@ -41,7 +42,7 @@ function transportText(state: State): string {
   const pos = state.playing && state.step >= 0 ? `${Math.floor(state.step / 4) + 1}.${(state.step % 4) + 1}` : "--.--";
   const queued = link.status && link.status.queued >= 0 ? `→${link.status.queued + 1}` : "";
   const flags = [state.seqRecord ? "● REC" : "", state.project.metronome !== "off" ? "MET" : "", link.fallback ? "AFPLAY" : ""].filter(Boolean).join(" ");
-  return `${state.playing ? "▶" : "■"} ${pos}  SEQ ${state.curSeq + 1}${queued}  ${state.project.bpm.toFixed(0)} BPM ${flags}`.trim();
+  return `${state.playing ? "▶" : "■"} ${pos}  SEQ ${state.curSeq + 1}${queued}  ${tempoText(state)} BPM ${flags}`.trim();
 }
 
 export function buildChassisModel(state: State): ChassisModel {
@@ -68,6 +69,7 @@ export function buildChassisModel(state: State): ChassisModel {
       marked: !!state.copy?.to.includes(g),
     });
   }
+  const cursor = screenPads(state, pads);
   const knobs = [0, 1, 2].map((i) => {
     const k = knobFor(state, i, shift);
     return k ? { label: k.label, display: k.display, value: k.meter, active: i === state.knobSel } : { label: "", display: "", value: 0, active: false };
@@ -80,7 +82,7 @@ export function buildChassisModel(state: State): ChassisModel {
   return {
     title: screen.title,
     pads,
-    cursor: state.cursor,
+    cursor,
     knobs,
     bLabels,
     fader: faderView(state),
@@ -96,6 +98,21 @@ export function buildChassisModel(state: State): ChassisModel {
     legend: legendLine(state),
     audioError: state.audioError,
   };
+}
+
+/** A screen showing its own things on the pads (sequences, a pad selection). Returns the outlined pad. */
+function screenPads(state: State, pads: PadCell[]): number {
+  const look = currentScreen(state).padLook;
+  if (!look) return state.cursor;
+  let cursor = state.cursor;
+  pads.forEach((cell, i) => {
+    const l = look(state, i);
+    if (!l) return;
+    if (i === cursor && !l.selected) cursor = -1;
+    if (l.selected) cursor = i;
+    pads[i] = { ...cell, label: l.label, used: l.lit, flash: l.hot ? 1 : 0, marked: !!l.marked, muted: false, loop: false, reverse: false, noteOn: false, level: 1, color: l.color ?? (l.lit ? cell.color : 8) };
+  });
+  return cursor;
 }
 
 export function view(state: State, frame: Frame): void {

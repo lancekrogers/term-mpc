@@ -12,6 +12,7 @@ import { armed } from "./modifiers.ts";
 import { type State, curSequence, globalPad, makeState, padAt } from "./state.ts";
 import { mirrorTransport, watchMeters } from "./transport.ts";
 import { view } from "./view.ts";
+import { seqChecks } from "./smoke-seq.ts";
 
 type TestApp = ReturnType<typeof createTestApp>;
 
@@ -72,11 +73,8 @@ export async function smoke(): Promise<void> {
   letGo(app);
   app.press("f2"); // SEQ
   letGo(app);
-  app.press("enter"); // encoder push: toggle a step
-  app.press("right"); // encoder: step cursor
-  app.press("-"); // previous sequence (stays on 1)
-  app.press("="); // SEQ 2: the take below goes here
-  const stepEvent = state.project.sequences[0].events.some((e) => e.pad === 12 && e.tick === 0);
+  app.press("x"); // pad 2 picks SEQ 2: the take below goes here
+  const stepEvent = state.curSeq === 1;
   // The engine's sequencer: arm, play, hit a pad one beat in, and the hit comes back as an event.
   app.press("f10"); // SEQ RECORD arms
   host.render(256);
@@ -103,12 +101,13 @@ export async function smoke(): Promise<void> {
   const songScreen = app.screen().join("\n");
   app.press("7"); // B1 EXPORT
   app.press("9"); // B3: a new sequence
-  const free = state.project.sequences.findIndex((s, i) => i > 1 && s.events.length > 0);
+  const free = state.project.sequences.findIndex((s, i) => i !== 1 && s.events.length > 0);
   const songSeq = state.project.song.join() === "1,1" && free >= 0 && state.project.sequences[free].bars === 2 * state.project.sequences[1].bars;
   app.press("7"); // B1 EXPORT
-  app.press("8"); // B2: audio (offline render in a worker)
+  app.press("8"); // B2: audio (offline render in a worker), named
+  app.press("9"); // B3 Do It
   for (let i = 0; i < 100 && !/exported|failed/.test(state.status); i++) await new Promise((r) => setTimeout(r, 50));
-  const exported = /song exported to .*\.wav/.test(state.status) && readdirSync(RECORD_DIR).some((f) => f.startsWith("song-"));
+  const exported = /song exported to .*\.wav/.test(state.status) && readdirSync(RECORD_DIR).some((f) => f.startsWith("song"));
   if (!songSeq || !exported) console.log("song export:", { songSeq, exported, status: state.status });
   app.press("f9"); // SAMPLE RECORD
   app.press("ctrl+t"); // input self-test (no-op in smoke)
@@ -200,11 +199,10 @@ export async function smoke(): Promise<void> {
   app.press("1");
   app.press("f2");
   letGo(app);
-  app.press("h"); // K1: BPM down
-  app.press("j"); // K2: swing down
-  app.press("k"); // K3: length down
-  const edited = state.project.bpm === 119 && curSequence(state).bars === 1;
-  app.press("enter"); // a step to clear
+  app.press("h"); // K1: length down
+  app.press("j"); // K2: Q coarser
+  app.press("i"); // K3: RT swing up
+  const edited = curSequence(state).bars === 1 && state.project.q === "1/8T" && state.project.rtSwing === 51;
   app.press("backspace"); // ERASE + pad 2: in SEQ, erases sequence 2
   app.press("x");
   const cleared = curSequence(state).events.length === 0;
@@ -268,7 +266,7 @@ export async function smoke(): Promise<void> {
     title: joined.includes("term-mpc"),
     modes: joined.includes("SAMPLE") && joined.includes("SEQ") && joined.includes("CHOP"),
     waveform: chopScreen.includes("slices"),
-    seq: seqScreen.includes("steps") && stepEvent,
+    seq: seqScreen.includes("LEN") && stepEvent,
     transport,
     song: songScreen.includes("parts") && songSeq && exported,
     record: recScreen.includes("record"),
@@ -286,6 +284,7 @@ export async function smoke(): Promise<void> {
     meters,
     legend,
     ...fresh,
+    ...(await seqChecks(cols, rows)),
   };
   await link.close();
   console.log("SMOKE:", JSON.stringify(found));

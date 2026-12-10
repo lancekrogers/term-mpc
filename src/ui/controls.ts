@@ -2,11 +2,12 @@
 // resolved here, so keys, clicks and the wheel all behave the same.
 import { ACTIONS, minusPlus, type ActionCtx } from "./actions.ts";
 import { BY_ID, type ActionName, type Binding } from "./bindings.ts";
-import { erasePadAction, faderMove, finishCopy, jumpBank, mainVolumeMove, setBpm, toggleCopyTarget, toggleMute } from "./edit.ts";
+import { erasePadAction, faderMove, finishCopy, jumpBank, mainVolumeMove, toggleCopyTarget, toggleMute } from "./edit.ts";
 import { armed, consume, isRepeat, pressMod } from "./modifiers.ts";
 import { removeSlice } from "./screens/chop.ts";
 import { currentScreen } from "./screens/index.ts";
-import { placeholder } from "./screens/placeholder.ts";
+import { askEraseAutomation, confirmButtons, faderParam, knobParam, nudgeTempo } from "./screens/seqtools.ts";
+import { askErasePadEvents } from "./screens/stepedit.ts";
 import type { ButtonDef, KnobDef } from "./screens/types.ts";
 import { KEY_VELOCITY, type State, padName, sampleOf } from "./state.ts";
 import { fire, repeatDivisions, setRepeatDivision } from "./transport.ts";
@@ -96,14 +97,21 @@ export function turnControl(state: State, id: string, dir: number, o: TurnOpts =
     case "knob":
       turnKnob(state, b.arg ?? 0, dir, shift, o);
       return;
-    case "fader":
+    case "fader": {
       if (armed(state, "erase")) {
         consume(state, "erase");
-        placeholder(state, "ERASE automation", "the sequence screens");
+        askEraseAutomation(state, faderParam(state));
+        return;
+      }
+      const own = currentScreen(state).fader;
+      if (own) {
+        if (o.to === undefined) own(state, dir, shift);
+        else if (!o.drag) own(state, o.to >= 0.5 ? 1 : -1, shift);
         return;
       }
       faderMove(state, dir, o.to);
       return;
+    }
     case "mainVolume":
       mainVolumeMove(state, dir, o.to);
       return;
@@ -111,8 +119,7 @@ export function turnControl(state: State, id: string, dir: number, o: TurnOpts =
       if (dir === 0) return;
       if (armed(state, "tapTempo")) {
         consume(state, "tapTempo");
-        setBpm(state, state.project.bpm + dir);
-        state.status = `BPM ${state.project.bpm}`;
+        nudgeTempo(state, dir);
         return;
       }
       const enc = currentScreen(state).encoder;
@@ -134,6 +141,7 @@ export function knobFor(state: State, index: number, shift: boolean): KnobDef | 
 }
 
 export function buttonFor(state: State, index: number, shift: boolean): ButtonDef | null {
+  if (state.seqUi.confirm) return confirmButtons(state)[index];
   if (state.noteRepeat) {
     const division = repeatDivisions(state, shift)[index];
     return { label: division, press: () => setRepeatDivision(state, division), active: state.nrDivision === division };
@@ -151,7 +159,8 @@ function pressButton(state: State, index: number, shift: boolean): void {
 function turnKnob(state: State, index: number, dir: number, shift: boolean, o: TurnOpts): void {
   if (armed(state, "erase")) {
     consume(state, "erase");
-    placeholder(state, "ERASE automation", "the sequence screens");
+    const k = knobFor(state, index, shift);
+    askEraseAutomation(state, k ? knobParam(state, k.apply, dir) : null);
     return;
   }
   const knob = knobFor(state, index, shift);
@@ -198,6 +207,7 @@ function padPress(state: State, b: Binding, shift: boolean, by: string | null, v
     const held = state.mods.erase.down !== null && state.releases;
     consume(state, "erase");
     if (state.mode === "chop") removeSlice(state, local);
+    else if (state.mode === "stepedit") askErasePadEvents(state, local);
     else erasePadAction(state, local, held, by);
     return;
   }

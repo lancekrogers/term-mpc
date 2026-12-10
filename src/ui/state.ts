@@ -5,6 +5,7 @@ import { type Sample } from "../wav.ts";
 import { join, relative } from "node:path";
 import { PROJECT_ROOT, SAMPLE_DIR, SAMPLE_FILES, link } from "./ctx.ts";
 import { newMods, type ModHost } from "./modifiers.ts";
+import { newSeqUi, type SeqUi } from "./sequi.ts";
 
 export const ROWS = 4;
 export const COLS = 4;
@@ -119,8 +120,6 @@ export interface State extends ModHost {
   seqSel: number;
   songCursor: number;
   songPos: number;
-  /** B1 on the SONG screen: B2 exports audio, B3 a sequence, B1 cancels. */
-  songExport: boolean;
   // ui
   knobPage: number;
   /** Last knob turned (highlighted). */
@@ -158,6 +157,8 @@ export interface State extends ModHost {
   browsing: boolean;
   browseFiles: BrowseEntry[];
   browseCursor: number;
+  // ---- sequence screens (sequi.ts) ----
+  seqUi: SeqUi;
 }
 
 /** The built-in kit for a first run: the four drums across bank A. */
@@ -206,7 +207,6 @@ export function makeState(clock: () => number = () => performance.now()): State 
     seqSel: 0,
     songCursor: 0,
     songPos: 0,
-    songExport: false,
     knobPage: 0,
     knobSel: 0,
     help: false,
@@ -230,6 +230,7 @@ export function makeState(clock: () => number = () => performance.now()): State 
     browsing: false,
     browseFiles: [],
     browseCursor: 0,
+    seqUi: newSeqUi(),
     mods: newMods(),
     releases: false,
     clock,

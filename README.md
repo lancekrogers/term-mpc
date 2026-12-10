@@ -59,13 +59,19 @@ or slider; the wheel turns whatever is under the pointer.
 
 ## Making a beat
 
-1. `F2` (SEQ), `space` to play. Tap pads while playing to hear the kit.
-2. `F10` to record: play pads and the hits land in the sequence. (`enter`
-   toggles a step by hand; `←`/`→` move the step cursor.)
-3. `5` (CHOP) on a break: the pads become slices; record those too.
-4. `-`/`=` switch sequences; build a verse/chorus across SEQ 1 / SEQ 2.
-5. SHIFT+pad 12 (`R`) opens SONG: pads pick a sequence, `enter` inserts it,
-   `space` plays the chain, B1 exports it as audio or one long sequence.
+1. `F2` (SEQ): the pads pick sequences (PAD BANK reaches all 128); while
+   playing, a picked sequence is queued. Hold `F2` and press `F1` for
+   Sample/Seq mode (pads play samples, the Sequence display stays).
+2. `F10` arms recording (the pads play samples), `space` plays and records;
+   `F10` again keeps playing, `.` stops. B1 opens the BPM window (`enter`
+   switches whole/decimal, B1 closes it), B2 SEQ/GBL tempo, B3 Rec Quantize.
+3. SHIFT+SEQ (`tab` `F2`) is Step Edit: `←`/`→` step at Q, `-`/`=` or a pad
+   picks an event, the fader (`o`/`l`) nudges it, K3 sets its velocity.
+4. SHIFT+pad 14 (`@`) is Time Correct: pads (or B2 all), K1 Q, K2 Shift,
+   K3 Swing, B3 Do It.
+5. SHIFT+pad 12 (`R`) opens SONG: pads pick a sequence, B3 inserts it,
+   `p` plays from the top, `P` from the highlight; B1 exports it as audio
+   (name it with the encoder, B3 Do It) or as one long sequence.
 
 ## Sampling
 

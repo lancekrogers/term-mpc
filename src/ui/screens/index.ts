@@ -7,10 +7,11 @@ import { recordScreen } from "./record.ts";
 import { sampleScreen } from "./sample.ts";
 import { seqScreen } from "./seq.ts";
 import { songScreen } from "./song.ts";
+import { stepEditScreen } from "./stepedit.ts";
+import { timeCorrectScreen } from "./timecorrect.ts";
 import type { Screen } from "./types.ts";
 
 const EFFECTS = "the effects screens";
-const SEQUENCE = "the sequence screens";
 const MENUS = "the menu screens";
 
 export const SCREENS: Record<ScreenId, Screen> = {
@@ -24,8 +25,8 @@ export const SCREENS: Record<ScreenId, Screen> = {
   knobfx: placeholderScreen("knobfx", "KNOB FX", EFFECTS, "K1-K3 play an effect on chosen pads."),
   fxselect: placeholderScreen("fxselect", "FX SELECT", EFFECTS, "Pick the Knob FX and the pads it affects."),
   compressor: placeholderScreen("compressor", "COMPRESSOR", EFFECTS, "Attack, release, amount, in boost, color."),
-  timecorrect: placeholderScreen("timecorrect", "TIME CORRECT", SEQUENCE, "Quantize, shift and swing pads' events."),
-  stepedit: placeholderScreen("stepedit", "STEP EDIT", SEQUENCE, "Step through events and edit them."),
+  timecorrect: timeCorrectScreen,
+  stepedit: stepEditScreen,
   fader: placeholderScreen("fader", "FADER", MENUS, "Choose what the fader controls, or turn it off."),
   midiconfig: placeholderScreen("midiconfig", "MIDI CONFIG", MENUS, "Takeover settings and the two resets."),
   project: placeholderScreen("project", "PROJECT", "the project screens", "Load, save and start projects."),
@@ -39,6 +40,7 @@ export function setScreen(state: State, id: ScreenId): void {
   if (state.mode === id) return;
   state.project.sixteenLevels.on = false; // 16 Levels is a SAMPLE-mode pad behaviour
   SCREENS[state.mode].leave?.(state);
+  state.seqUi.confirm = null;
   state.mode = id;
   state.knobPage = 0;
   state.knobSel = 0;

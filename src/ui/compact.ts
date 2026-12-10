@@ -8,6 +8,8 @@ import { link } from "./ctx.ts";
 import { legendLine } from "./legend.ts";
 import { armed } from "./modifiers.ts";
 import { globalName } from "./screens/record.ts";
+import { currentScreen } from "./screens/index.ts";
+import { tempoText } from "./screens/seqtools.ts";
 import { BANK_NAMES, C, COLS, ROWS, type State, colorOf, globalPad, padAt, padUsed, sampleOf, stepOn } from "./state.ts";
 
 /** Panel buttons shown in the compact button row, most used first. */
@@ -64,7 +66,7 @@ function drawHeader(state: State, frame: Frame, rect: Rect): void {
     link.fallback ? "AFPLAY" : "",
     armed(state, "shift") ? "SHIFT" : "",
   ].filter(Boolean);
-  const right = `${flags.join(" ")}${flags.length ? "  " : ""}${chain}BANK ${BANK_NAMES[state.bank]}  SEQ ${state.curSeq + 1}${queued}  ${state.project.bpm.toFixed(0)} BPM  ${state.playing ? "▶" : "■"} ${pos}`;
+  const right = `${flags.join(" ")}${flags.length ? "  " : ""}${chain}BANK ${BANK_NAMES[state.bank]}  SEQ ${state.curSeq + 1}${queued}  ${tempoText(state)} BPM  ${state.playing ? "▶" : "■"} ${pos}`;
   const rx = Math.max(10, rect.columns - right.length - 1);
   text(frame, rx, 0, right, { fg: state.playing ? C.play : C.muted, bold: true }, rect);
 }
@@ -99,26 +101,29 @@ function drawPads(state: State, frame: Frame, rect: Rect): void {
       const pad = (ROWS - 1 - r) * COLS + c; // pad 1 bottom-left
       const box: Rect = { x: rect.x + c * (padW + gap), y: rect.y + r * padH, columns: padW, rows: padH };
       const sample = sampleOf(state, chop ? state.chopSource : pad);
-      const color = colorOf(sample);
-      const selected = pad === state.cursor;
+      const look = currentScreen(state).padLook?.(state, pad) ?? null;
+      const color = look?.color ?? colorOf(sample);
+      const selected = look ? look.selected : pad === state.cursor;
       const kitPad = padAt(state, pad);
       const gpad = globalPad(state, pad);
       const muted = kitPad.mute && !chop;
       const sliceHere = chop && pad < sliceCount;
-      const v = Math.min(1, Math.max(0, state.flash[pad].value));
+      const v = look ? (look.hot ? 1 : 0) : Math.min(1, Math.max(0, state.flash[pad].value));
       const live =
         state.playing && !muted && stepOn(state, state.curSeq, gpad, Math.max(0, state.step)) && !(chop && sliceHere);
 
       const inner = drawBox(frame.cells, box, {
         border: selected ? "heavy" : "rounded",
-        style: frame.styles.style({ fg: live ? color : selected ? C.selected : sliceHere ? C.slice : C.line }),
+        style: frame.styles.style({ fg: look?.marked ? C.rec : live ? color : selected ? C.selected : sliceHere ? C.slice : C.line }),
       });
 
       paint(frame, inner, { bg: v > 0.02 ? (sliceHere ? C.slice : color) : C.panel });
       const hot = v > 0.5;
       const nameFg = hot ? "#000000" : muted ? C.faint : selected ? C.selected : sliceHere ? C.slice : color;
       text(frame, inner.x + 1, inner.y, String(pad + 1).padStart(2, " "), { fg: nameFg, bold: true });
-      const name = chop
+      const name = look
+        ? look.label
+        : chop
         ? sliceHere
           ? "SLICE"
           : "—"
@@ -126,7 +131,7 @@ function drawPads(state: State, frame: Frame, rect: Rect): void {
       text(frame, inner.x + 4, inner.y, name, { fg: nameFg, bold: selected || hot || sliceHere });
 
       if (inner.columns > 6 && !chop) {
-        const used = padUsed(state, gpad);
+        const used = look ? look.lit : padUsed(state, gpad);
         const markColor = muted ? C.rec : used ? color : C.faint;
         text(frame, inner.x + inner.columns - 2, inner.y, muted ? "M" : used ? "▪" : " ", { fg: markColor, bold: muted });
       }

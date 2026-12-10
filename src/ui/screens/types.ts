@@ -47,4 +47,22 @@ export interface Screen {
   pad?: (state: State, local: number, hit: PadPress) => boolean;
   enter?: (state: State) => void;
   leave?: (state: State) => void;
+  /** The fader, when the screen uses it (otherwise it moves the fader target). */
+  fader?: (state: State, dir: number, shift: boolean) => void;
+  /** What a pad shows instead of its sample (a sequence, a selection), or null. */
+  padLook?: (state: State, local: number) => PadLook | null;
+}
+
+export interface PadLook {
+  label: string;
+  /** Has content (dimly lit when false). */
+  lit: boolean;
+  /** Filled bright (playing, or blinking while queued). */
+  hot: boolean;
+  /** Outlined as the current one. */
+  selected: boolean;
+  /** Picked (Time Correct, COPY). */
+  marked?: boolean;
+  /** Palette colour instead of the sample's. */
+  color?: number;
 }
