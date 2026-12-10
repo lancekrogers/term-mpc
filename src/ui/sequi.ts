@@ -7,12 +7,6 @@ export interface Confirm {
   run: () => void;
 }
 
-/** The song name typed with the encoder before an audio export. */
-export interface NameEntry {
-  chars: string[];
-  at: number;
-}
-
 export interface SeqUi {
   /** Sample/Seq mode: the Sequence display stays while the pads play samples. */
   sampleSeq: boolean;
@@ -30,9 +24,8 @@ export interface SeqUi {
   tcAll: boolean;
   /** Time Correct Shift, in ticks. */
   tcShift: number;
-  /** Song export: B1 opens the menu, B2 the name entry. */
-  exportStage: "none" | "menu" | "name";
-  name: NameEntry;
+  /** Song export: B1 opens the menu (B2 audio asks for a name, B3 makes a sequence). */
+  exportStage: "none" | "menu";
   /** Song audio export progress 0..1 while it renders. */
   progress: number | null;
 }
@@ -49,7 +42,6 @@ export function newSeqUi(): SeqUi {
     tcAll: false,
     tcShift: 0,
     exportStage: "none",
-    name: { chars: [], at: 0 },
     progress: null,
   };
 }

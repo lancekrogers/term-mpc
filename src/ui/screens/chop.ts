@@ -154,11 +154,6 @@ export const chopPage: Page = {
   shift: [zoomParam("ZOOM:START", "sliceStart"), zoomParam("ZOOM:END", "sliceEnd"), threshold],
 };
 
-/** Kept for callers that ask for the chop page's knobs directly. */
-export function chopKnobs(state: State) {
-  return sampleKnobs(state);
-}
-
 /** Manual chop: is a tap now a slice mark (the sample is playing for marking)? */
 function marking(state: State): boolean {
   return state.clock() < sui(state).markUntil;
@@ -216,10 +211,16 @@ export const chopScreen: Screen = {
     { label: "SPLIT", press: () => split(state) },
     { label: "MERGE", press: () => merge(state) },
   ],
-  // Not spread: sample.ts and this file import each other.
-  encoder: (...args) => paramControls.encoder?.(...args),
-  push: (...args) => paramControls.push?.(...args),
-  minusPlus: (...args) => paramControls.minusPlus?.(...args),
+  // Read when used, not spread: sample.ts and this file import each other.
+  get encoder() {
+    return paramControls.encoder;
+  },
+  get push() {
+    return paramControls.push;
+  },
+  get minusPlus() {
+    return paramControls.minusPlus;
+  },
   pad: (state, local, hit) => {
     const p = sourcePad(state);
     if (marking(state)) {

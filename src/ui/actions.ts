@@ -1,5 +1,4 @@
-// Every named action a control can run. Behaviour that arrives with a later
-// screen opens its placeholder screen or names itself on the status line.
+// Every named action a control can run.
 import { type Division } from "../model.ts";
 import { link, rt } from "./ctx.ts";
 import type { ActionName } from "./bindings.ts";
@@ -27,11 +26,10 @@ import {
 } from "./edit.ts";
 import { armed, clearMods, consume } from "./modifiers.ts";
 import { currentScreen, setScreen } from "./screens/index.ts";
-import { placeholder } from "./screens/placeholder.ts";
 import { toggleKnobFx } from "./screens/knobfx.ts";
 import { openPicker, testInput } from "./screens/record.ts";
 import { cancelSeqUi, enterSampleSeq, leaveSampleSeq } from "./screens/seqtools.ts";
-import { openFrom, toggleWarpMode, trim } from "./screens/sample-edits.ts";
+import { openFrom, openSaveSample, toggleWarpMode, trim } from "./screens/sample-edits.ts";
 import { recall, sampleRecordButton, stopStream, stopTake } from "./screens/sample-record.ts";
 import { type ScreenId, type State, BANK_NAMES } from "./state.ts";
 import { play, playStop, seqRecall, setNoteRepeat, setRepeatDivision, shiftRepeatWindow, stopTransport, toggleSeqRecord } from "./transport.ts";
@@ -47,10 +45,6 @@ export interface ActionCtx {
 type ActionFn = (state: State, c: ActionCtx) => void;
 
 const open = (id: ScreenId): ActionFn => (state) => setScreen(state, id);
-const later =
-  (name: string, arrivesWith: string): ActionFn =>
-  (state) =>
-    placeholder(state, name, arrivesWith);
 const seqEdit =
   (name: string, edit: keyof typeof SEQ_EDITS): ActionFn =>
   (state) =>
@@ -121,7 +115,7 @@ export const ACTIONS: Record<ActionName, ActionFn> = {
   bankNext: (state) => switchBank(state, 1),
   bankPrev: (state) => switchBank(state, -1),
   sampleSelect: openBrowser,
-  saveSample: (state) => openFrom(state, "savesample"),
+  saveSample: openSaveSample,
   tapTempo,
   metro: cycleMetronome,
   shift: (state) => {
@@ -184,10 +178,6 @@ export function minusPlus(state: State, dir: number, nudgeKnob: (dir: number) =>
 }
 
 export function quitApp(state: State): void {
-  if (state.sampling) {
-    state.sampling.cancel();
-    state.sampling = null;
-  }
   stopStream(state);
   saveState(state);
   // Close the engine first so the sink gets EOF rather than SIGKILL.

@@ -8,11 +8,12 @@ import { defaultPad, type Pad } from "../../model.ts";
 import { assignSample, extractSlice, nextFreePad, normalizeSample, peakLevel, saveSample, trimSample } from "../../sampleedit.ts";
 import { PROJECT_ROOT, RECORD_DIR, link, rt } from "../ctx.ts";
 import { pushUndo, syncEngine } from "../edit.ts";
-import { C, type ScreenId, type State, clamp, globalPad, padAt, padName, sampleOf } from "../state.ts";
+import { C, type ScreenId, type State, clamp, globalPad, padAt } from "../state.ts";
 import { globalName } from "./record.ts";
 import { setScreen } from "./index.ts";
 import { editIndex, editPad, sui } from "./sample-state.ts";
 import { boxFor } from "./sample.ts";
+import { openNameEntry } from "../nameentry.ts";
 import type { Screen } from "./types.ts";
 
 /** Pad settings for a brand-new sample: whole sample, slices given or none. */
@@ -113,89 +114,37 @@ export function openFrom(state: State, id: ScreenId): void {
   if (!MENUS.has(state.mode)) ui.back = state.mode;
   setScreen(state, id);
 }
-export const MENUS = new Set<ScreenId>(["savesample", "resample", "fader", "inputconfig"]);
+export const MENUS = new Set<ScreenId>(["resample", "fader", "inputconfig"]);
 
 export function goBackFrom(state: State): void {
   setScreen(state, MENUS.has(sui(state).back) ? "sample" : sui(state).back);
 }
 
-// ---- Save Sample: a name, then B3 Do It ----
+// ---- Save Sample: the shared name entry, then a new WAV ----
 
-const CHARS = " ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-const MAX_NAME = 32;
-
-function turnChar(state: State, dir: number): void {
-  const ui = sui(state);
-  const chars = [...ui.name.padEnd(ui.nameAt + 1, " ")];
-  const at = Math.max(0, CHARS.indexOf(chars[ui.nameAt]));
-  chars[ui.nameAt] = CHARS[(at + dir + CHARS.length) % CHARS.length];
-  ui.name = chars.join("").trimEnd();
-}
-
-function doSave(state: State): void {
-  const ui = sui(state);
+/** SHIFT+SAMPLE SELECT: names the selected pad's sample and writes it as a new WAV the pad then uses. */
+export function openSaveSample(state: State): void {
   const pad = editIndex(state);
   const p = state.project.pads[pad];
-  const audio = audioOf(p);
-  const name = ui.name.trim();
-  if (!audio || !name) {
-    state.status = audio ? "SAVE SAMPLE: type a name first" : "SAVE SAMPLE: no sample on this pad";
+  if (!audioOf(p)) {
+    state.status = "SAVE SAMPLE: no sample on this pad";
     return;
   }
-  pushUndo(state);
-  const rel = storeAudio(state, pad, audio, name, {});
-  goBackFrom(state);
-  state.status = `saved ${rel}`;
+  openNameEntry(state, {
+    title: "SAVE SAMPLE",
+    initial: baseName(state, p).slice(0, 32),
+    hint: `pad ${globalName(pad)} → ${relative(PROJECT_ROOT, RECORD_DIR) || "."}/<name>.wav`,
+    onDone: (s, name) => {
+      const audio = audioOf(s.project.pads[pad]);
+      if (!audio) {
+        s.status = "SAVE SAMPLE: the pad has no sample now";
+        return;
+      }
+      pushUndo(s);
+      s.status = `saved ${storeAudio(s, pad, audio, name, {})}`;
+    },
+  });
 }
-
-export const saveSampleScreen: Screen = {
-  id: "savesample",
-  title: "SAVE SAMPLE",
-  draw: (state, frame, rect) => {
-    const inside = boxFor(state, frame, rect, "SAVE SAMPLE");
-    const ui = sui(state);
-    const name = ui.name.padEnd(Math.max(ui.name.length, ui.nameAt + 1), " ");
-    text(frame, inside.x + 1, inside.y, `pad ${padName(state, state.cursor)}  ${sampleOf(state, state.cursor)?.name ?? "(empty)"}`, { fg: C.muted }, inside);
-    text(frame, inside.x + 1, inside.y + 1, "NAME ", { fg: C.muted }, inside);
-    for (let i = 0; i < name.length; i++) {
-      const at = i === ui.nameAt;
-      text(frame, inside.x + 6 + i, inside.y + 1, name[i] === " " && at ? "_" : name[i], { fg: at ? "#000000" : C.text, bg: at ? C.accent : undefined, bold: true }, inside);
-    }
-    if (inside.rows > 3) text(frame, inside.x + 1, inside.y + 3, "encoder letter · push next · -/+ move · B2 erase (SHIFT: all) · B3 Do It", { fg: C.faint }, inside);
-  },
-  buttons: (state) => [
-    { label: "CANCEL", press: () => goBackFrom(state) },
-    {
-      label: "ERASE",
-      press: () => {
-        const ui = sui(state);
-        ui.name = ui.name.slice(0, ui.nameAt) + ui.name.slice(ui.nameAt + 1);
-      },
-    },
-    { label: "DO IT!", press: () => doSave(state) },
-  ],
-  shiftButtons: (state) => [
-    null,
-    {
-      label: "ERASE ALL",
-      press: () => {
-        sui(state).name = "";
-        sui(state).nameAt = 0;
-      },
-    },
-    null,
-  ],
-  encoder: { label: "letter", turn: (state, dir) => turnChar(state, dir) },
-  push: { label: "next", press: (state) => (sui(state).nameAt = Math.min(MAX_NAME - 1, sui(state).nameAt + 1)) },
-  minusPlus: { label: "move", press: (state, dir) => (sui(state).nameAt = clamp(sui(state).nameAt + dir, 0, Math.min(MAX_NAME - 1, sui(state).name.length))) },
-  enter: (state) => {
-    const ui = sui(state);
-    const p = editPad(state);
-    ui.name = p.sample ? baseName(state, p).slice(0, MAX_NAME) : "";
-    ui.nameAt = Math.min(MAX_NAME - 1, ui.name.length);
-    state.status = p.sample ? "SAVE SAMPLE: name it, then B3 Do It (B1 cancels)" : "SAVE SAMPLE: this pad has no sample";
-  },
-};
 
 // ---- Resample: render the current sequence onto a chosen pad ----
 

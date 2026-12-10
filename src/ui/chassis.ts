@@ -141,8 +141,10 @@ function padCell(frame: Frame, rect: Rect, cell: PadCell, selected: boolean): vo
   const mark = tags.join("").slice(0, 3);
   const room = Math.max(1, inner.columns - (mark ? mark.length + 1 : 0));
   const ly = inner.y + Math.max(0, Math.floor((inner.rows - 1) / 2));
-  text(frame, inner.x, ly, cell.label.slice(0, room), { fg: labelFg, bold: true }, inner);
-  if (mark) text(frame, inner.x + inner.columns - mark.length, ly, mark, { fg: hot ? 0 : cell.muted ? P.red : cell.color, bold: true });
+  // Text carries its own background: without it a lit pad's label would sit on the terminal's.
+  const bg = hot ? cell.color : undefined;
+  text(frame, inner.x, ly, cell.label.slice(0, room), { fg: labelFg, bg, bold: true }, inner);
+  if (mark) text(frame, inner.x + inner.columns - mark.length, ly, mark, { fg: hot ? 0 : cell.muted ? P.red : cell.color, bg, bold: true });
   if (cell.level < 0.995) {
     const barY = rect.y + rect.rows - 1;
     const filled = Math.max(1, Math.round(cell.level * (rect.columns - 2)));

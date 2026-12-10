@@ -9,7 +9,6 @@ import {
   halfSeq,
   halfSpeed,
   libraryId,
-  setBars,
   stepBars,
   type Pad,
   type Sequence,
@@ -20,9 +19,7 @@ import { editPad } from "./screens/sample-state.ts";
 import { readCurrent, saveCurrent } from "./session.ts";
 import {
   BANK_NAMES,
-  KEY_VELOCITY,
   type State,
-  addEvent,
   clamp,
   clampI,
   curSequence,
@@ -32,11 +29,8 @@ import {
   globalPad,
   padAt,
   padName,
-  patternLen,
-  removeEvents,
   sampleOf,
   stepDb,
-  stepOn,
 } from "./state.ts";
 
 // ---------------------------------------------------------------------------
@@ -78,29 +72,6 @@ export function automateChanges(state: State, pad: number, before: Pad): void {
   }
 }
 
-/** Steps the selected pad through the bank, in hardware order. */
-export function moveCursor(state: State, dir: number): void {
-  state.cursor = (state.cursor + dir + 16) % 16;
-  const sample = sampleOf(state, state.cursor);
-  state.status = `pad ${padName(state, state.cursor)}  ${sample?.name ?? ""}`;
-}
-
-export function switchSeq(state: State, seq: number): void {
-  const next = clampI(seq, state.project.sequences.length - 1);
-  if (state.playing && state.playChain) {
-    state.status = "the song is playing — stop it to pick a sequence";
-    return;
-  }
-  link.selectSequence(next);
-  if (state.playing) {
-    state.status = `SEQ ${next + 1} queued — plays after SEQ ${state.curSeq + 1}`;
-    return;
-  }
-  state.curSeq = next;
-  state.stepCursor = Math.min(state.stepCursor, patternLen(state) - 1);
-  state.status = `SEQ ${state.curSeq + 1}`;
-}
-
 /** PAD BANK: next bank, or the previous one with SHIFT. */
 export function switchBank(state: State, dir: number): void {
   state.bank = (state.bank + dir + BANK_NAMES.length) % BANK_NAMES.length;
@@ -133,21 +104,6 @@ export function assignFile(state: State, pad: number, path: string, display?: Sa
   }
   if (display) link.display.set(entry.id, display);
   state.project.pads[pad].sample = entry.id;
-}
-
-export function toggleStep(state: State): void {
-  pushUndo(state);
-  const pad = globalPad(state, state.cursor);
-  const next = !stepOn(state, state.curSeq, pad, state.stepCursor);
-  if (next) addEvent(state, pad, state.stepCursor, KEY_VELOCITY);
-  else removeEvents(state, pad, state.stepCursor);
-  state.status = `SEQ ${state.curSeq + 1} pad ${padName(state, state.cursor)} step ${state.stepCursor + 1}: ${next ? "on" : "off"}`;
-}
-
-export function moveStep(state: State, delta: number): void {
-  const len = patternLen(state);
-  state.stepCursor = (state.stepCursor + delta + len) % len;
-  state.status = `step ${state.stepCursor + 1}/${len}`;
 }
 
 export function toggleMute(state: State, local = state.cursor): void {
@@ -243,22 +199,10 @@ export function transformSeq(state: State, name: string, edit: (seq: Sequence, t
   }
   pushUndo(state);
   state.project.sequences[state.curSeq] = next;
-  state.stepCursor = Math.min(state.stepCursor, patternLen(state) - 1);
   state.status = `${name}: SEQ ${state.curSeq + 1} is ${next.bars} bar${next.bars === 1 ? "" : "s"}`;
 }
 export const SEQ_EDITS = { halfSeq, doubleSeq, halfSpeed, doubleSpeed };
 
-export function setLength(state: State, bars: number): void {
-  const seq = curSequence(state);
-  const next = setBars(seq, bars);
-  if (next === seq) {
-    state.status = `SEQ ${state.curSeq + 1} is ${seq.bars} bars (from a song) — its length is fixed`;
-    return;
-  }
-  state.project.sequences[state.curSeq] = next;
-  state.stepCursor = Math.min(state.stepCursor, patternLen(state) - 1);
-  state.status = `length ${next.bars} bar${next.bars === 1 ? "" : "s"}`;
-}
 export { stepBars };
 
 /** Sets the tempo SEQ/GBL points at: the current sequence's own, or the project's. */
@@ -457,6 +401,5 @@ export function loadState(state: State): boolean {
   if (typeof extra.inputName === "string") state.inputName = extra.inputName;
   if (extra.introSeen === true) state.introSeen = true;
   state.curSeq = clampI(state.curSeq, state.project.sequences.length - 1);
-  state.stepCursor = Math.min(state.stepCursor, patternLen(state) - 1);
   return true;
 }

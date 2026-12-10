@@ -1,6 +1,5 @@
 import { center, drawBox, paint, text, type Frame } from "tui";
-import { relative } from "node:path";
-import { PROJECT_ROOT, RECORD_DIR, SAMPLE_DIR, STATE_PATH, link } from "./ctx.ts";
+import { link } from "./ctx.ts";
 import { isSystemName } from "./screens/record.ts";
 import { C, type State } from "./state.ts";
 

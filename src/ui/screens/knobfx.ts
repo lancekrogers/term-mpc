@@ -5,7 +5,7 @@
 import { text, type Frame, type Rect } from "tui";
 import { KNOB_FX, KNOB_FX_NAMES } from "../../engine/fx/index.ts";
 import { link } from "../ctx.ts";
-import { BANK_NAMES, C, PADS, type ScreenId, type State, clampI, globalPad, sampleOf } from "../state.ts";
+import { BANK_NAMES, C, PADS, type ScreenId, type State, clampI, colorOf, globalPad, sampleOf } from "../state.ts";
 import { drawParams, effectKnobs, fxBox } from "./fxparams.ts";
 import type { ButtonDef, KnobDef, Screen } from "./types.ts";
 
@@ -67,7 +67,7 @@ const buttons = (state: State): (ButtonDef | null)[] => [
 
 function maskFace(state: State, local: number) {
   const name = (sampleOf(state, local)?.name.replace(/\.[a-z0-9]+$/i, "") ?? "—").toUpperCase();
-  return { label: name, lit: state.project.knobFx.pads[globalPad(state, local)] };
+  return { label: name, lit: true, hot: state.project.knobFx.pads[globalPad(state, local)], color: colorOf(sampleOf(state, local)), tags: true };
 }
 
 function stateText(state: State): string {
@@ -103,7 +103,7 @@ export const knobFxScreen: Screen = {
   knobs: (state) => knobsOf(state, false),
   shiftKnobs: (state) => knobsOf(state, true),
   buttons,
-  padFace: maskFace,
+  padLook: maskFace,
   enter: (state) => {
     state.status = `KNOB FX ${state.project.knobFx.type} ${stateText(state)}`;
   },
@@ -163,7 +163,7 @@ export const fxSelectScreen: Screen = {
   push: { label: "load", press: loadHighlighted },
   minusPlus: { label: "effect", press: (state, dir) => moveList(state, dir) },
   pad: (state, local) => togglePad(state, local),
-  padFace: maskFace,
+  padLook: maskFace,
   enter: (state) => {
     state.fx.listCursor = Math.max(0, KNOB_FX_NAMES.indexOf(state.project.knobFx.type));
     state.status = "FX SELECT: encoder or -/+ browse, push loads · pads pick which pads feed it · B2 all · B3 bypass";

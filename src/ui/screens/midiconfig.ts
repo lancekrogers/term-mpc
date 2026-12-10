@@ -1,13 +1,11 @@
 // MIDI CONFIG (SHIFT+PAD 8): only what exists in a terminal, the three
 // takeover settings and the two resets (each behind B3 YES / B1 NO). MIDI
 // ports, channels, sync and CV have no counterpart here and are not shown.
-import { existsSync, lstatSync, readdirSync, rmdirSync, unlinkSync } from "node:fs";
-import { homedir } from "node:os";
-import { join, resolve } from "node:path";
 import { text, type Frame, type Rect } from "tui";
-import { History, TAKEOVERS, type Takeover } from "../../model.ts";
-import { PROJECT_ROOT, RECORD_DIR, SAMPLE_DIR, STATE_PATH, link } from "../ctx.ts";
+import { TAKEOVERS, type Takeover } from "../../model.ts";
+import { resetData } from "../../projects.ts";
 import { saveState } from "../edit.ts";
+import { resetPaths, restartWith } from "../session.ts";
 import { C, type State, clampI, defaultProject } from "../state.ts";
 import { fxBox } from "./fxparams.ts";
 import type { ButtonDef, Screen } from "./types.ts";
@@ -23,58 +21,6 @@ const ROWS: Row[] = [
 const NAMES: Record<Takeover, string> = { pickup: "Pickup", scaled: "Scaled", instant: "Instant" };
 const DEFAULTS = { params: "scaled", knobFx: "scaled", fader: "pickup" } as const;
 
-/** Where user data lives: only these are touched by RESET DATA. */
-export function dataPaths(): { state: string; records: string; projects: string | null } {
-  return { state: STATE_PATH, records: RECORD_DIR, projects: process.env.TERM_MPC_PROJECTS_DIR || null };
-}
-
-/** A directory RESET DATA may clear files from (never "/", home, the app or its samples). */
-function safeDir(dir: string | null): string | null {
-  if (!dir || !dir.trim()) return null;
-  const d = resolve(dir);
-  const refused = ["/", homedir(), resolve(PROJECT_ROOT), resolve(SAMPLE_DIR)];
-  if (refused.includes(d) || !existsSync(d) || !lstatSync(d).isDirectory()) return null;
-  return d;
-}
-
-function removeFiles(dir: string, keep: (name: string) => boolean): number {
-  let n = 0;
-  for (const name of readdirSync(dir)) {
-    const path = join(dir, name);
-    if (keep(name) || !lstatSync(path).isFile()) continue;
-    unlinkSync(path);
-    n++;
-  }
-  return n;
-}
-
-const appFile = (name: string) => /\.(wav|json)$/i.test(name);
-
-/**
- * Deletes what the app wrote: the state file, recordings (*.wav) in the record
- * folder, and project folders (project.json and their *.wav) in the projects
- * folder. Nothing else, and nothing below one folder level. Returns files removed.
- */
-export function resetData(paths = dataPaths()): number {
-  let removed = 0;
-  if (paths.state.endsWith(".json") && existsSync(paths.state) && lstatSync(paths.state).isFile()) {
-    unlinkSync(paths.state);
-    removed++;
-  }
-  const records = safeDir(paths.records);
-  if (records) removed += removeFiles(records, (name) => !/\.wav$/i.test(name));
-  const projects = safeDir(paths.projects);
-  if (projects) {
-    for (const name of readdirSync(projects)) {
-      const dir = join(projects, name);
-      if (!lstatSync(dir).isDirectory() || !existsSync(join(dir, "project.json"))) continue;
-      removed += removeFiles(dir, (file) => !appFile(file));
-      if (readdirSync(dir).length === 0) rmdirSync(dir);
-    }
-  }
-  return removed;
-}
-
 function resetSettings(state: State): void {
   state.project.takeover = { ...DEFAULTS };
   state.fx.touch = {};
@@ -88,17 +34,12 @@ function resetSettings(state: State): void {
 function wipe(state: State): void {
   let removed = 0;
   try {
-    removed = resetData();
+    removed = resetData(resetPaths());
   } catch (err) {
     state.status = `RESET DATA stopped: ${(err as Error).message}`;
     return;
   }
-  state.project = defaultProject();
-  state.history = new History();
-  state.curSeq = 0;
-  state.cursor = 0;
-  state.bank = 0;
-  link.reset();
+  restartWith(state, defaultProject());
   saveState(state);
   state.status = `data reset: ${removed} file${removed === 1 ? "" : "s"} removed, a new project started`;
 }
@@ -137,14 +78,14 @@ function draw(state: State, frame: Frame, rect: Rect): void {
   const clip = (y: number): Rect => ({ x: inside.x + 1, y, columns: inside.columns - 2, rows: 1 });
   const confirm = state.fx.confirm;
   if (confirm) {
-    const p = dataPaths();
+    const p = resetPaths();
     const lines =
       confirm === "data"
         ? [
             "RESET DATA? This cannot be undone. Deletes:",
-            `${p.state}`,
-            `${p.records}/*.wav`,
-            p.projects ? `${p.projects}/<project>/ (project files and *.wav)` : "(no projects folder set)",
+            p.state ? p.state : "(no project file)",
+            p.records ? `${p.records}/*.wav` : "(no record folder)",
+            p.projects ? `${p.projects}/<project>/ (project files, *.wav, samples/*.wav)` : "(no projects folder)",
             "B1 NO        B3 YES",
           ]
         : ["RESET SETTINGS?", "Takeover, input device and intro go back to defaults.", "", "B1 NO        B3 YES"];

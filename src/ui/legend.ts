@@ -1,9 +1,10 @@
 // The bottom line and the help screen, both read from the binding table.
 import { center, drawBox, paint, text, type Frame } from "tui";
-import { relative } from "node:path";
+import { join, relative } from "node:path";
 import { BINDINGS, BY_ID, keyLabel, type Binding, type Group } from "./bindings.ts";
 import { buttonFor, knobFor } from "./controls.ts";
-import { PROJECT_ROOT, RECORD_DIR, SAMPLE_DIR, STATE_PATH } from "./ctx.ts";
+import { PROJECT_ROOT, RECORD_DIR, SAMPLE_DIR } from "./ctx.ts";
+import { LAYOUT, currentName, overrideFile } from "./session.ts";
 import { armed } from "./modifiers.ts";
 import { engineLine } from "./overlays.ts";
 import { currentScreen } from "./screens/index.ts";
@@ -85,12 +86,15 @@ export function helpRows(): (HelpRow | { title: string })[] {
   return rows;
 }
 
+/** A path relative to the app when it is inside it. */
+const where = (path: string) => (relative(PROJECT_ROOT, path).startsWith("..") ? path : relative(PROJECT_ROOT, path) || ".");
+
 function footer(): string[] {
   return [
     "SHIFT, ERASE: tap once to arm, the next control uses it (or hold, where the terminal reports key release).",
     "MUTE, NOTE REPEAT: tap to toggle.  PAD BANK, SAMPLE, SEQ, TAP TEMPO: hold, then the pad/encoder.",
     "Mouse: click higher on a pad = harder; drag on a pad = pressure; drag knobs/fader; wheel turns them.",
-    `sounds: ${relative(PROJECT_ROOT, SAMPLE_DIR)}/ ${relative(PROJECT_ROOT, RECORD_DIR)}/  project: ${relative(PROJECT_ROOT, STATE_PATH)}`,
+    `samples: ${where(SAMPLE_DIR)}/  new recordings: ${where(RECORD_DIR)}/  project: ${where(overrideFile() ?? join(LAYOUT.projectsDir, currentName()))}`,
     `audio: ${engineLine()}`,
   ];
 }

@@ -22,13 +22,10 @@ export interface SampleUi {
   streamIndex: number;
   /** The pad a take started on (-1 none), until the engine reports it idle. */
   takePad: number;
-  /** Save Sample name entry. */
-  name: string;
-  nameAt: number;
   /** Fader menu and Input Config rows. */
   faderRow: number;
   configRow: number;
-  /** Screen to return to from Input Config, Fader, Resample and Save Sample. */
+  /** Screen to return to from Input Config, Fader and Resample. */
   back: ScreenId;
   /** Resample: rendering (the pad), or -1. */
   rendering: number;
@@ -50,8 +47,6 @@ export function sui(state: State): SampleUi {
       stream: null,
       streamIndex: -1,
       takePad: -1,
-      name: "",
-      nameAt: 0,
       faderRow: 0,
       configRow: 0,
       back: "sample",

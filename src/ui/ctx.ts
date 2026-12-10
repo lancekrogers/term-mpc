@@ -8,7 +8,6 @@ export let RECORD_DIR = process.env.TERM_MPC_RECORD_DIR ?? join(PROJECT_ROOT, "r
 export function setRecordDir(dir: string): void {
   if (!process.env.TERM_MPC_RECORD_DIR) RECORD_DIR = dir;
 }
-export const STATE_PATH = process.env.TERM_MPC_STATE ?? join(PROJECT_ROOT, "state.json");
 export const SAMPLE_FILES = ["kick.wav", "snare.wav", "hihat.wav", "clap.wav"];
 export const TICK_PATH = join(SAMPLE_DIR, "tick.wav");
 export const SMOKE = process.env.TERM_MPC_SMOKE === "1";

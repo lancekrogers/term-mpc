@@ -1,5 +1,5 @@
 import assert from "node:assert";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
@@ -17,6 +17,7 @@ import {
   openStartup,
   readFrom,
   readSettings,
+  resetData,
   safeName,
   userSamplesDir,
   writeSettings,
@@ -298,4 +299,57 @@ test("the shipped demo and kits load, with every sample present", () => {
   }
   const demo = readFrom(join(layout.contentDir, "demos", demos[0])).project;
   assert.ok(demo.song.length > 0);
+});
+
+test("resetData: the app's files go, everything else stays", () => {
+  const root = appRoot();
+  const home = join(root, "home");
+  const projects = join(root, "projects");
+  const rec = join(root, "recordings");
+  const put = (path: string) => (mkdirSync(join(path, ".."), { recursive: true }), writeFileSync(path, "x"));
+  const state = join(root, "state.json");
+  put(state);
+  put(join(rec, "take.wav"));
+  put(join(rec, "notes.txt"));
+  put(join(rec, "keep", "deep.wav"));
+  for (const name of ["Beat", WORKING]) {
+    put(join(projects, name, "project.json"));
+    put(join(projects, name, "samples", "rec-A1.wav"));
+  }
+  put(join(projects, "Beat", "cover.png"));
+  put(join(projects, "Beat", "samples", "readme.txt"));
+  put(join(projects, "settings.json"));
+  put(join(projects, "loose", "a.wav")); // no project.json: not a project
+  put(join(root, "outside.wav"));
+  symlinkSync(join(root, "outside.wav"), join(rec, "linked.wav"));
+  const removed = resetData({ state, records: rec, projects, roots: [home, root], sealed: [join(root, "samples")] });
+  assert.strictEqual(removed, 7);
+  assert.ok(!existsSync(state));
+  assert.deepStrictEqual(readdirSync(rec).sort(), ["keep", "linked.wav", "notes.txt"]);
+  assert.ok(existsSync(join(rec, "keep", "deep.wav")) && existsSync(join(root, "outside.wav")));
+  assert.ok(!existsSync(join(projects, WORKING)), "the hidden working project goes too");
+  assert.deepStrictEqual(readdirSync(join(projects, "Beat")).sort(), ["cover.png", "samples"]);
+  assert.deepStrictEqual(readdirSync(join(projects, "Beat", "samples")), ["readme.txt"]);
+  assert.ok(!existsSync(join(projects, "settings.json")) && existsSync(join(projects, "loose", "a.wav")));
+  assert.ok(existsSync(join(root, "samples", "kick.wav")));
+});
+
+test("resetData refuses home, the app root, shipped trees and anything holding them", () => {
+  const root = appRoot();
+  const home = join(root, "home");
+  const shipped = join(root, "samples");
+  const user = join(home, "Music", "term-mpc");
+  mkdirSync(user, { recursive: true });
+  writeFileSync(join(user, "mine.wav"), "x");
+  writeFileSync(join(home, "a.wav"), "x");
+  mkdirSync(join(shipped, "sub"), { recursive: true });
+  writeFileSync(join(shipped, "sub", "project.json"), "{}");
+  writeFileSync(join(shipped, "sub", "x.wav"), "x");
+  const paths = { state: join(shipped, "x.json"), roots: [home, root], sealed: [shipped, user] };
+  for (const dir of [home, root, "/", shipped, join(shipped, "sub"), user, join(home, "Music"), scratch]) {
+    assert.strictEqual(resetData({ ...paths, records: dir, projects: dir }), 0, dir);
+  }
+  assert.ok(existsSync(join(user, "mine.wav")) && existsSync(join(home, "a.wav")) && existsSync(join(shipped, "kick.wav")));
+  assert.ok(existsSync(join(shipped, "sub", "project.json")) && existsSync(join(shipped, "sub", "x.wav")));
+  assert.strictEqual(resetData({ ...paths, state: null, records: null, projects: null }), 0);
 });

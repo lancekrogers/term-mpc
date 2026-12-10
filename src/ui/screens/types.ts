@@ -49,12 +49,10 @@ export interface Screen {
   leave?: (state: State) => void;
   /** The fader, when the screen uses it (otherwise it moves the fader target). */
   fader?: (state: State, dir: number, shift: boolean) => void;
-  /** What a pad shows instead of its sample (a sequence, a selection), or null. */
+  /** What a pad shows instead of its sample (a sequence, an effect, a pick), or null. */
   padLook?: (state: State, local: number) => PadLook | null;
   /** Replaces the generated bottom line (a page where the keys do something else, like typing). */
   legend?: (state: State) => string;
-  /** What a pad shows instead of its sample (effects screens). */
-  padFace?: (state: State, local: number) => PadFace | null;
   /** A vertical drag on a held pad: pressure 0..1. */
   pressure?: (state: State, local: number, value: number) => void;
   /** The mouse button was let go. */
@@ -62,24 +60,18 @@ export interface Screen {
 }
 
 export interface PadLook {
+  /** Shown after the pad number. */
   label: string;
-  /** Has content (dimly lit when false). */
+  /** Has content: marked, and in the sample's colour unless `color` says otherwise (grey when false). */
   lit: boolean;
-  /** Filled bright (playing, or blinking while queued). */
+  /** Filled bright (playing, engaged, in the mask, or blinking while queued). */
   hot: boolean;
-  /** Outlined as the current one. */
-  selected: boolean;
+  /** Outlined as the current one; when left out, the selected pad is. */
+  selected?: boolean;
   /** Picked (Time Correct, COPY). */
   marked?: boolean;
-  /** Palette colour instead of the sample's. */
+  /** Palette colour. */
   color?: number;
-}
-
-export interface PadFace {
-  label: string;
-  /** Drawn filled, in `color`. */
-  lit: boolean;
-  color?: number;
-  /** The pad shows only the face: no sample tags (mute, loop, reverse, Note On) or level bar. */
-  bare?: boolean;
+  /** Keep the pad's sample tags (mute, loop, reverse, Note On) and level bar. */
+  tags?: boolean;
 }

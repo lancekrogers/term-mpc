@@ -8,6 +8,8 @@ import type { EngineCommand } from "../engine/engine.ts";
 import { PROJECT_ROOT, link } from "./ctx.ts";
 import { syncEngine } from "./edit.ts";
 import { onKey } from "./keys.ts";
+import { pressControl, turnControl } from "./controls.ts";
+import { nameEntryText } from "./nameentry.ts";
 import { PAGES } from "./screens/sample-params.ts";
 import { detachEvents } from "./screens/sample-record.ts";
 import { sui } from "./screens/sample-state.ts";
@@ -288,16 +290,20 @@ export async function sampleSmoke(cols: number, rows: number): Promise<Record<st
   const fader = check("fader menu", inFader && pan && off && state.project.faderOn && state.mode === "sample" && padAt(state, state.cursor).pan !== pan0, { inFader, pan, off });
   state.project.fader = "padVolume";
 
-  app.press(":"); // SHIFT+SAMPLE SELECT: SAVE SAMPLE
-  const inSave = state.mode === "savesample";
-  app.press("*"); // SHIFT+B2 erase all
-  app.press("right"); // A
-  app.press("enter");
-  app.press("right");
-  app.press("right"); // B
-  app.press("9"); // DO IT
+  const pathBefore = pathOf(state.cursor);
+  app.press(":"); // SHIFT+SAMPLE SELECT: SAVE SAMPLE, in the shared name entry
+  const inSave = state.mode === "nameentry" && app.screen().join("\n").includes("SAVE SAMPLE") && nameEntryText(state) !== "";
+  pressControl(state, "b1"); // B1 cancels back to the sample page, nothing written
+  const cancelled = state.mode === "sample" && pathOf(state.cursor) === pathBefore;
+  app.press(":");
+  pressControl(state, "shift");
+  pressControl(state, "b2"); // SHIFT+B2 clears
+  turnControl(state, "encoder", 1, { shift: true }); // encoder: A
+  pressControl(state, "encoder"); // push: next
+  app.type("B");
+  pressControl(state, "b3"); // DO IT
   const saved = pathOf(state.cursor);
-  const save = check("save sample", inSave && /AB(-\d+)?\.wav$/.test(saved) && bits(saved) === 24 && state.mode === "sample", { inSave, saved });
+  const save = check("save sample", inSave && cancelled && /AB(-\d+)?\.wav$/.test(saved) && bits(saved) === 24 && state.mode === "sample", { inSave, cancelled, saved });
 
   app.press("E"); // SHIFT+PAD 11 RESAMPLE
   const inResample = state.mode === "resample";

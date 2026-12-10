@@ -7,6 +7,7 @@ import { RECORD_DIR, link } from "./ctx.ts";
 import { syncEngine } from "./edit.ts";
 import { onKey } from "./keys.ts";
 import { legendLine } from "./legend.ts";
+import { nameEntryText } from "./nameentry.ts";
 import { makeState } from "./state.ts";
 import { mirrorTransport } from "./transport.ts";
 import { view } from "./view.ts";
@@ -96,12 +97,15 @@ export async function seqChecks(cols: number, rows: number): Promise<Record<stri
   app.press("right");
   render(256);
   const byBeat = host.status.tick;
+  letGo();
+  for (let i = 0; i < 100 && app.frame.animating; i++) app.advance(50); // pad flashes settle: nothing asks for frames now
+  const quiet = !state.playing && !state.seqRecord && !app.frame.animating;
   app.press("shift+right");
   render(256);
   const at = host.status.tick;
   app.advance(50); // the next frame shows where the engine put it, with no forced redraw
   const shown = app.screen().join("\n").includes(`${Math.floor(at / 3840) + 1}.${Math.floor((at % 3840) / 960) + 1}.${String(at % 960).padStart(3, "0")}`);
-  const playhead = log("playhead", byBeat === (from + 960) % len && at === (from + 1200) % len && shown, { from, byBeat, at, shown });
+  const playhead = log("playhead", quiet && byBeat === (from + 960) % len && at === (from + 1200) % len && shown, { quiet, from, byBeat, at, shown });
 
   // K1/K2/K3 and their SHIFT pages.
   app.press("Y"); // SHIFT+K1: 2 -> 3 bars
@@ -145,12 +149,25 @@ export async function seqChecks(cols: number, rows: number): Promise<Record<stri
   app.press("v");
   render(256);
   const queued = state.curSeq === 2 && host.status.queued === 3 && /→ SEQ 4/.test(screen());
+  // The queued pad (pad 4) blinks: filled on one 250 ms phase, not on the next; the playing pad stays filled.
+  const fill = (id: string) => {
+    const r = state.hits.find((h) => h.id === id)?.rect;
+    return r ? String(app.cell(r.x + 1, r.y + 1).bg) : "";
+  };
+  const phases: [string, string][] = [];
+  for (let i = 0; i < 2; i++) {
+    app.advance(250);
+    phases.push([fill("pad4"), fill("pad3")]);
+  }
+  const blinks = phases[0][0] !== phases[1][0] && phases[0][1] === phases[1][1] && phases[0][1] !== fill("pad5");
+  if (!blinks) console.log("blink:", phases, fill("pad5"));
   render(2 * 4 * BEAT);
   const switched = state.curSeq === 3 && host.status.queued === -1;
   app.press(".");
   render(256);
   app.press("c");
   const copy = log("copy", copied && queued && switched && state.curSeq === 2, { copied, queued, switched });
+  const queuedBlink = log("queuedBlink", queued && blinks, phases);
 
   // Step Edit (SHIFT+SEQ): step to beat 2, velocity, fader nudge, pad select, erase, ERASE+pad confirm.
   app.press("tab");
@@ -244,18 +261,15 @@ export async function seqChecks(cols: number, rows: number): Promise<Record<stri
   app.press("9"); // export: a new sequence
   const made = state.project.sequences.findIndex((s, i) => i !== 2 && i !== 3 && s.events.length === 4 && s.bars === 4);
   app.press("7");
-  app.press("8"); // export: audio, then the name
-  app.press("*"); // SHIFT+B2 clears it
-  app.press("right"); // a
-  app.press("enter");
-  app.press("right");
-  app.press("right"); // b
-  const named = state.seqUi.exportStage === "name" && /SONG NAME/.test(screen());
+  app.press("8"); // export: audio, then the shared name entry
+  const songAsked = state.mode === "nameentry" && nameEntryText(state) === "song" && /EXPORT SONG/.test(screen());
+  app.type("ab"); // typing replaces the untouched "song"
+  const named = songAsked && nameEntryText(state) === "ab";
   dumps.push(["song-name", screen()]);
   const target = join(RECORD_DIR, "ab.wav");
   const before = existsSync(target) ? readdirSync(RECORD_DIR).filter((f) => /^ab(-\d+)?\.wav$/.test(f)).length : 0;
-  app.press("9");
-  const progress = /RENDER/.test(screen());
+  app.press("enter"); // Do It: back on the Song screen, rendering
+  const progress = state.mode === "song" && /RENDER/.test(screen());
   for (let i = 0; i < 100 && state.seqUi.progress !== null; i++) await new Promise((r) => setTimeout(r, 50));
   const after = readdirSync(RECORD_DIR).filter((f) => /^ab(-\d+)?\.wav$/.test(f)).length;
   const song = log("song", listed && fromHere && made >= 0 && named && progress && after === before + 1 && /exported/.test(state.status), {
@@ -272,5 +286,5 @@ export async function seqChecks(cols: number, rows: number): Promise<Record<stri
 
   const which = (process.env.TERM_MPC_DUMP ?? "").split(",");
   for (const [name, text] of dumps) if (which.includes(name) || which.includes("seqscreens")) console.log(`===== ${name.toUpperCase()} =====\n${text}\n`);
-  return { seqPads, sampleSeq, recordTwo, overview, playhead, knobs, bpm, copy, stepEdit, timeCorrect, autoErase, songScreens: song };
+  return { seqPads, sampleSeq, recordTwo, overview, playhead, knobs, bpm, copy, queuedBlink, stepEdit, timeCorrect, autoErase, songScreens: song };
 }

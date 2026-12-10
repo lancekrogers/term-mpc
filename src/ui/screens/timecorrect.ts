@@ -138,7 +138,7 @@ export const timeCorrectScreen: Screen = {
     const pad = globalPad(state, local);
     const sample = link.sample(state.project, padAt(state, local).sample);
     return {
-      label: `${local + 1} ${(sample?.name.replace(/\.[a-z0-9]+$/i, "") ?? "—").toUpperCase()}`,
+      label: (sample?.name.replace(/\.[a-z0-9]+$/i, "") ?? "—").toUpperCase(),
       lit: curSequence(state).events.some((e) => e.pad === pad),
       hot: false,
       selected: false,

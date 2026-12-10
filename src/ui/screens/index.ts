@@ -8,9 +8,8 @@ import { compressorScreen } from "./compressor.ts";
 import { fxSelectScreen, knobFxScreen } from "./knobfx.ts";
 import { midiConfigScreen } from "./midiconfig.ts";
 import { flexBeatScreen, padFxScreen } from "./padfx.ts";
-import { placeholderScreen } from "./placeholder.ts";
 import { recordScreen } from "./sample-record.ts";
-import { resampleScreen, saveSampleScreen } from "./sample-edits.ts";
+import { resampleScreen } from "./sample-edits.ts";
 import { faderScreen, inputConfigScreen } from "./sample-menus.ts";
 import { projectScreen } from "./project.ts";
 import { sampleScreen } from "./sample.ts";
@@ -19,8 +18,6 @@ import { songScreen } from "./song.ts";
 import { stepEditScreen } from "./stepedit.ts";
 import { timeCorrectScreen } from "./timecorrect.ts";
 import type { Screen } from "./types.ts";
-
-const MENUS = "the menu screens";
 
 // Built on first use: screens and the registry import each other.
 let registry: Record<ScreenId, Screen> | null = null;
@@ -42,7 +39,6 @@ const build = (): Record<ScreenId, Screen> => ({
   midiconfig: midiConfigScreen,
   project: projectScreen(),
   inputconfig: inputConfigScreen,
-  savesample: saveSampleScreen,
   resample: resampleScreen,
   browser: browserScreen(),
   nameentry: nameEntryScreen,

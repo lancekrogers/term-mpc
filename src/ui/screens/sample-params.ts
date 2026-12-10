@@ -198,7 +198,6 @@ export const PARAMS = {
   fenvDepth: env("DEPTH", "fenvDepth"),
 } satisfies Record<string, Param>;
 
-export type ParamId = keyof typeof PARAMS;
 type Slot = Param | null;
 
 export interface Page {

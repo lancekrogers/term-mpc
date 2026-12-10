@@ -1,6 +1,6 @@
 import { createSpring, type Rect, type Spring } from "tui";
-import { cutoffHz, libraryId, newProject, PADS_PER_BANK, History, ticksPerBar, type Division, type NoteEvent, type Pad, type Project } from "../model.ts";
-import { type AudioDevice, type Recording } from "../sampler.ts";
+import { libraryId, newProject, PADS_PER_BANK, History, ticksPerBar, type Division, type Pad, type Project } from "../model.ts";
+import { type AudioDevice } from "../sampler.ts";
 import { type Sample } from "../wav.ts";
 import { join, relative } from "node:path";
 import { PROJECT_ROOT, SAMPLE_DIR, SAMPLE_FILES, link } from "./ctx.ts";
@@ -11,12 +11,9 @@ import { newFxUi, type FxUi } from "./fxstate.ts";
 export const ROWS = 4;
 export const COLS = 4;
 export const PADS = ROWS * COLS;
-/** Sequences shown on the interim SONG screen's grid at a time. */
-export const SEQS = 8;
 /** A second STOP within this long stops all audio. */
 export const DOUBLE_STOP_MS = 400;
 export const STEP_TICKS = 240;
-export const REGION_COUNTS = [4, 8, 16];
 export const BANK_NAMES = "ABCDEFGH";
 export const KEY_VELOCITY = 100;
 
@@ -37,7 +34,6 @@ export type ScreenId =
   | "midiconfig"
   | "project"
   | "inputconfig"
-  | "savesample"
   | "resample"
   | "browser"
   | "nameentry";
@@ -81,7 +77,6 @@ export interface State extends ModHost {
   bank: number;
   project: Project;
   curSeq: number;
-  stepCursor: number;
   // transport
   taps: number[];
   playing: boolean;
@@ -99,16 +94,9 @@ export interface State extends ModHost {
   nrWindow: number;
   // chop
   chopSource: number;
-  chopType: "regions" | "threshold";
-  regions: number;
-  threshold: number;
   /** Slice boundaries as fractions of the [start,end] window. */
   slices: number[];
-  // record mode
-  sampling: Recording | null;
-  samplingStart: number;
-  samplingTimer: ReturnType<typeof setTimeout> | null;
-  recPad: number;
+  // input device
   inputIndex: number | null;
   inputName: string;
   devices: AudioDevice[];
@@ -177,7 +165,6 @@ export function makeState(clock: () => number = () => performance.now()): State 
     bank: 0,
     project: defaultProject(),
     curSeq: 0,
-    stepCursor: 0,
     taps: [],
     playing: false,
     playChain: false,
@@ -189,14 +176,7 @@ export function makeState(clock: () => number = () => performance.now()): State 
     nrDivision: "1/16",
     nrWindow: 1,
     chopSource: 0,
-    chopType: "regions",
-    regions: 8,
-    threshold: 0.4,
     slices: [0, 1],
-    sampling: null,
-    samplingStart: 0,
-    samplingTimer: null,
-    recPad: 0,
     inputIndex: envInputIndex(),
     inputName: "",
     devices: [],
@@ -290,12 +270,6 @@ export function stepDb(db: number, dir: number): number {
   const next = db + dir;
   return next < -74 ? -Infinity : Math.min(6, next);
 }
-export function semiText(pad: Pad): string {
-  return `${pad.semi > 0 ? "+" : ""}${pad.semi}st`;
-}
-export function cutoffText(pad: Pad): string {
-  return pad.filterType === "off" ? "open" : `${Math.round(cutoffHz(pad.cutoff))}`;
-}
 // ---------------------------------------------------------------------------
 // Sequences: the engine's sequencer plays and records 960 PPQ events; these
 // screens show them on a 16th-note grid.
@@ -311,19 +285,6 @@ export function patternLen(state: State): number {
 export function stepOn(state: State, seq: number, pad: number, step: number): boolean {
   const lo = step * STEP_TICKS;
   return state.project.sequences[seq].events.some((e) => e.pad === pad && e.tick >= lo && e.tick < lo + STEP_TICKS);
-}
-export function addEvent(state: State, pad: number, step: number, vel: number): void {
-  const seq = curSequence(state);
-  const tick = step * STEP_TICKS;
-  if (seq.events.some((e) => e.pad === pad && e.tick === tick)) return;
-  const ev: NoteEvent = { tick, pad, vel, dur: STEP_TICKS };
-  const at = seq.events.findIndex((e) => e.tick > tick);
-  seq.events.splice(at < 0 ? seq.events.length : at, 0, ev);
-}
-export function removeEvents(state: State, pad: number, step: number): void {
-  const seq = curSequence(state);
-  const lo = step * STEP_TICKS;
-  seq.events = seq.events.filter((e) => !(e.pad === pad && e.tick >= lo && e.tick < lo + STEP_TICKS));
 }
 export function padUsed(state: State, pad: number): boolean {
   const end = patternLen(state) * STEP_TICKS;

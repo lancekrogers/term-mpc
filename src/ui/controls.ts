@@ -9,7 +9,6 @@ import { currentScreen } from "./screens/index.ts";
 import { askEraseAutomation, confirmButtons, faderParam, knobParam, nudgeTempo } from "./screens/seqtools.ts";
 import { askErasePadEvents } from "./screens/stepedit.ts";
 import { knobFxKnob } from "./screens/knobfx.ts";
-import { placeholder } from "./screens/placeholder.ts";
 import type { ButtonDef, KnobDef } from "./screens/types.ts";
 import { KEY_VELOCITY, type State, padName, sampleOf } from "./state.ts";
 import { fire, repeatDivisions, setRepeatDivision } from "./transport.ts";

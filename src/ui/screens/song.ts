@@ -7,10 +7,9 @@ import { songInsert as songInsertAt, songRemove as songRemoveAt, songToSequence 
 import { relative } from "node:path";
 import { PROJECT_ROOT, RECORD_DIR, link, rt } from "../ctx.ts";
 import { pushUndo } from "../edit.ts";
-import { armed } from "../modifiers.ts";
 import { C, type State, clampI, globalPad, seqHasNotes } from "../state.ts";
 import { boxFor } from "./sample.ts";
-import { clearName, deleteChar, moveCursor, nameOf, nameText, nextChar, turnChar } from "./nameentry.ts";
+import { openNameEntry } from "../nameentry.ts";
 import { drawOverlays, drawPopup, sequenceName, sequencePadLook } from "./seqtools.ts";
 import type { ButtonDef, Screen } from "./types.ts";
 
@@ -35,14 +34,8 @@ function buttons(state: State): (ButtonDef | null)[] {
     case "menu":
       return [
         { label: "CANCEL", press: () => stage(state, "none", "export cancelled") },
-        { label: "AUDIO", press: () => openName(state) },
+        { label: "AUDIO", press: () => askSongName(state) },
         { label: "SEQUENCE", press: () => (stage(state, "none", ""), exportSongSequence(state)) },
-      ];
-    case "name":
-      return [
-        { label: "CANCEL", press: () => stage(state, "none", "export cancelled") },
-        { label: "DELETE", press: () => deleteChar(state.seqUi.name) },
-        { label: "DO IT", press: () => exportSongAudio(state, nameText(state.seqUi.name)) },
       ];
     default:
       return [
@@ -65,25 +58,26 @@ function openExport(state: State): void {
   stage(state, "menu", "export the song: B2 audio mixdown · B3 new sequence · B1 cancel");
 }
 
-function openName(state: State): void {
-  state.seqUi.name = nameOf(state.seqUi.name.chars.length ? nameText(state.seqUi.name) : "song");
-  stage(state, "name", "name the song: ←→ letter (SHIFT capitals) · ⏎ next · -/+ move · B2 delete · B3 Do It");
+/** B1 then B2: the shared name entry, then the mixdown renders. */
+function askSongName(state: State): void {
+  stage(state, "none", "");
+  openNameEntry(state, {
+    title: "EXPORT SONG",
+    initial: "song",
+    hint: `→ ${relative(PROJECT_ROOT, RECORD_DIR) || "."}/<name>.wav`,
+    onDone: (s, name) => exportSongAudio(s, name),
+  });
 }
-
-const naming = (state: State) => state.seqUi.exportStage === "name";
 
 export const songScreen: Screen = {
   id: "song",
   title: "SONG",
   draw: (state, frame, rect) => drawSongScreen(state, frame, rect),
   buttons,
-  shiftButtons: (state) => (naming(state) ? [null, { label: "CLEAR", press: () => clearName(state.seqUi.name) }, null] : buttons(state)),
-  encoder: {
-    label: "entry/letter",
-    turn: (state, dir, shift) => (naming(state) ? turnChar(state.seqUi.name, dir, shift || armed(state, "shift")) : browse(state, dir)),
-  },
-  push: { label: "insert/next", press: (state) => (naming(state) ? nextChar(state.seqUi.name) : songInsert(state)) },
-  minusPlus: { label: "entry/move", press: (state, dir) => (naming(state) ? moveCursor(state.seqUi.name, dir) : browse(state, dir)) },
+  shiftButtons: buttons,
+  encoder: { label: "entry", turn: (state, dir) => browse(state, dir) },
+  push: { label: "insert", press: (state) => songInsert(state) },
+  minusPlus: { label: "entry", press: (state, dir) => browse(state, dir) },
   pad: (state, local) => {
     pickSeq(state, globalPad(state, local));
     return true;
@@ -205,16 +199,5 @@ function drawExport(state: State, frame: Frame, r: Rect): void {
       { text: "B2 audio mixdown (WAV)", style: { fg: C.text, bold: true } },
       { text: "B3 new sequence · B1 cancel", style: { fg: C.text } },
     ]);
-  } else if (ui.exportStage === "name") {
-    const n = ui.name;
-    const shown = [...n.chars];
-    while (shown.length <= n.at) shown.push(" ");
-    const chars = shown.join("");
-    const inner = drawPopup(frame, r, "SONG NAME", [
-      { text: chars.padEnd(Math.max(16, chars.length)), style: { fg: C.selected, bold: true } },
-      { text: "←→ letter ⏎ next B3 Do It", style: { fg: C.muted } },
-    ]);
-    const x = inner.x + n.at;
-    if (x < inner.x + inner.columns) text(frame, x, inner.y, shown[n.at] === " " ? "_" : shown[n.at], { fg: "#000000", bg: C.accent, bold: true });
   }
 }

@@ -235,6 +235,11 @@ async function midiChecks(state: State, app: TestApp, render: () => void): Promi
     writeFileSync(join(rec, "smoke-notes.txt"), "x");
     writeFileSync(join(proj, "project.json"), "{}");
     writeFileSync(join(proj, "kick.wav"), "x");
+    const working = join(env.TERM_MPC_PROJECTS_DIR, ".working");
+    mkdirSync(join(working, "samples"), { recursive: true });
+    writeFileSync(join(working, "project.json"), "{}");
+    writeFileSync(join(working, "samples", "rec-A1.wav"), "x");
+    writeFileSync(join(env.TERM_MPC_PROJECTS_DIR, "settings.json"), "{}");
     writeFileSync(env.TERM_MPC_STATE, "{}");
     state.project.bpm = 99;
     app.press("right");
@@ -251,11 +256,54 @@ async function midiChecks(state: State, app: TestApp, render: () => void): Promi
       !existsSync(join(rec, "smoke-take.wav")) &&
       existsSync(join(rec, "smoke-notes.txt")) &&
       !existsSync(proj) &&
+      !existsSync(working) &&
+      !existsSync(join(env.TERM_MPC_PROJECTS_DIR, "settings.json")) &&
       !existsSync(env.TERM_MPC_STATE) &&
       state.project.bpm === 120;
     if (!data) console.log("resetData:", { asked, kept, bpm: state.project.bpm });
   } else {
     console.log("resetData: skipped (state, record and projects paths must all be under a temp folder)");
   }
-  return { takeover, resets: settings && data };
+  return { takeover, resets: settings && data, ...defaultTakeover(state, app) };
+}
+
+/** The default modes after RESET SETTINGS: Scaled K1-K3 on a stepped parameter, Pickup on the fader. */
+function defaultTakeover(state: State, app: TestApp): Record<string, boolean> {
+  const p = state.project;
+  const modes = p.takeover.params === "scaled" && p.takeover.fader === "pickup";
+  state.fx.touch = {};
+  app.press("f2"); // Sequence screen: K3 RT Swing, 26 steps
+  app.advance(600);
+  p.rtSwing = 55;
+  const k3 = (to: number) => turnControl(state, "k3", 0, { to, drag: true });
+  k3(0.2);
+  const grabbed = p.rtSwing === 55;
+  for (let i = 0; i < 10; i++) app.press("i"); // keys: 65 %
+  const moved = p.rtSwing === 65;
+  const arrow = !state.hits.some((h) => h.id === "k3") || app.screen().join("\n").includes("▶65%");
+  const seen: number[] = [];
+  for (let i = 1; i <= 20; i++) {
+    k3(0.2 + (0.4 * i) / 20);
+    seen.push(p.rtSwing);
+  }
+  const scaled = modes && grabbed && moved && arrow && seen[9] > 65 && seen.every((v, i) => i === 0 || v >= seen[i - 1]) && seen.at(-1)! < 75;
+  if (!scaled) console.log("scaledTakeover:", { modes, grabbed, moved, arrow, seen });
+
+  app.press("f1");
+  app.advance(600);
+  p.fader = "padVolume";
+  p.faderOn = true;
+  const pad = padAt(state, state.cursor);
+  const fader = (to: number) => turnControl(state, "fader", 0, { to, drag: true });
+  fader(0.5);
+  const at = pad.volumeDb;
+  for (let i = 0; i < 6; i++) app.press("o"); // keys move the volume up 6 dB
+  const keyed = pad.volumeDb;
+  fader(0.45);
+  const held = pad.volumeDb === keyed && /FADER: move it/.test(state.status);
+  fader(0.7); // crosses the value: picked up
+  const picked = Math.abs(pad.volumeDb - (-74 + 0.7 * 80)) < 0.11;
+  const faderTakeover = keyed === at + 6 && held && picked;
+  if (!faderTakeover) console.log("faderTakeover:", { at, keyed, held, picked, db: pad.volumeDb, status: state.status });
+  return { scaledTakeover: scaled, faderTakeover };
 }

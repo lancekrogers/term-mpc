@@ -1,6 +1,5 @@
 import { paint, text, type Frame } from "tui";
-import { dbToGain } from "../model.ts";
-import { drawChassis, type ChassisModel, type PadCell } from "./chassis.ts";
+import { drawChassis, type ChassisModel } from "./chassis.ts";
 import { drawCompact } from "./compact.ts";
 import { buttonFor, knobFor } from "./controls.ts";
 import { link } from "./ctx.ts";
@@ -10,9 +9,16 @@ import { armed, tickMods } from "./modifiers.ts";
 import { drawIntro, drawPicker } from "./overlays.ts";
 import { currentScreen } from "./screens/index.ts";
 import { padsPlaySamples, tempoText } from "./screens/seqtools.ts";
-import { BANK_NAMES, C, PADS, type State, colorOf, globalPad, padAt, padUsed, sampleOf, sixteenOn } from "./state.ts";
+import { BANK_NAMES, C, PADS, type State, padAt, sixteenOn } from "./state.ts";
+import { padViews } from "./padview.ts";
 import { releaseHeld, setNoteRepeat, syncTransport } from "./transport.ts";
 import { takeoverArrow } from "./takeover.ts";
+import { takeActive } from "./screens/sample-record.ts";
+
+/** The input meters replace the output meters while sampling. */
+export function inputShown(state: State): boolean {
+  return state.mode === "record" || state.mode === "inputconfig" || takeActive(state);
+}
 
 /** Panel buttons lit now. */
 export function litControls(state: State): Set<string> {
@@ -27,7 +33,7 @@ export function litControls(state: State): Set<string> {
   on("loop", padAt(state, state.cursor).loop);
   on("mute", armed(state, "mute"));
   on("16levels", sixteenOn(state));
-  on("samplerecord", mode === "record" || !!state.sampling);
+  on("samplerecord", mode === "record" || takeActive(state));
   on("seqrecord", state.seqRecord);
   on("play", state.playing);
   on("erase", armed(state, "erase") || !!state.copy);
@@ -47,36 +53,12 @@ function transportText(state: State): string {
 }
 
 export function buildChassisModel(state: State): ChassisModel {
-  const chop = state.mode === "chop";
-  const sliceCount = state.slices.length - 1;
   const shift = armed(state, "shift");
-  const pads: PadCell[] = [];
-  for (let i = 0; i < PADS; i++) {
-    const sample = sampleOf(state, chop ? state.chopSource : i);
-    const name = (sample?.name.replace(/\.[a-z0-9]+$/i, "") ?? "—").toUpperCase().slice(0, 8);
-    const pad = padAt(state, i);
-    const g = globalPad(state, i);
-    pads.push({
-      label: chop ? `${i + 1}${i < sliceCount ? " SLC" : ""}` : `${i + 1} ${name}`,
-      color: colorOf(sample),
-      flash: state.flash[i]?.value ?? 0,
-      level: Math.min(1, dbToGain(pad.volumeDb)),
-      reverse: pad.reverse,
-      noteOn: pad.noteOn,
-      loop: pad.loop,
-      muted: pad.mute && !chop,
-      used: !chop && padUsed(state, g),
-      slice: chop && i < sliceCount,
-      marked: !!state.copy?.to.includes(g),
-    });
-    const face = currentScreen(state).padFace?.(state, i);
-    if (face) Object.assign(pads[i], { label: `${i + 1} ${face.label}`, flash: face.lit ? 1 : 0, color: face.color ?? pads[i].color, used: false, slice: false });
-    if (face?.bare) Object.assign(pads[i], { muted: false, loop: false, reverse: false, noteOn: false, level: 1 });
-  }
-  const cursor = screenPads(state, pads);
+  const { pads, cursor } = padViews(state);
   const knobs = [0, 1, 2].map((i) => {
     const k = knobFor(state, i, shift);
-    return k ? { label: k.label, display: `${takeoverArrow(state, `k${i + 1}`, k.meter)}${k.display}`, value: k.meter, active: i === state.knobSel } : { label: "", display: "", value: 0, active: false };
+    const arrow = k?.set ? takeoverArrow(state, `k${i + 1}`, k.meter) : "";
+    return k ? { label: k.label, display: `${arrow}${k.display}`, value: k.meter, active: i === state.knobSel } : { label: "", display: "", value: 0, active: false };
   });
   const bLabels = [0, 1, 2].map((i) => {
     const def = buttonFor(state, i, shift);
@@ -91,11 +73,12 @@ export function buildChassisModel(state: State): ChassisModel {
     bLabels,
     fader: (() => {
       const f = faderView(state);
-      return { ...f, display: `${takeoverArrow(state, "fader", f.value)}${f.display}` };
+      const arrow = screen.fader ? "" : takeoverArrow(state, "fader", f.value);
+      return { ...f, display: `${arrow}${f.display}` };
     })(),
     mainVolume: state.project.mainVolume,
     bank: BANK_NAMES[state.bank],
-    meters: { ...state.meters, showInput: state.mode === "record" || !!state.sampling },
+    meters: { ...state.meters, showInput: inputShown(state) },
     lit: litControls(state),
     shift,
     encoder: screen.encoder?.label ?? (screen.push ? `⏎ ${screen.push.label}` : "—"),
@@ -105,21 +88,6 @@ export function buildChassisModel(state: State): ChassisModel {
     legend: legendLine(state),
     audioError: state.audioError,
   };
-}
-
-/** A screen showing its own things on the pads (sequences, a pad selection). Returns the outlined pad. */
-function screenPads(state: State, pads: PadCell[]): number {
-  const look = currentScreen(state).padLook;
-  if (!look) return state.cursor;
-  let cursor = state.cursor;
-  pads.forEach((cell, i) => {
-    const l = look(state, i);
-    if (!l) return;
-    if (i === cursor && !l.selected) cursor = -1;
-    if (l.selected) cursor = i;
-    pads[i] = { ...cell, label: l.label, used: l.lit, flash: l.hot ? 1 : 0, marked: !!l.marked, muted: false, loop: false, reverse: false, noteOn: false, level: 1, color: l.color ?? (l.lit ? cell.color : 8) };
-  });
-  return cursor;
 }
 
 export function view(state: State, frame: Frame): void {
@@ -140,7 +108,7 @@ export function view(state: State, frame: Frame): void {
 
   paint(frame, rect, { bg: C.bg });
   syncTransport(state, frame);
-  if (state.sampling) frame.animate();
+  if (takeActive(state)) frame.animate();
   for (let i = 0; i < PADS; i++) state.flash[i]?.update(frame);
 
   const screen = currentScreen(state);

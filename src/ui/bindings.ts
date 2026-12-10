@@ -140,8 +140,8 @@ export const BINDINGS: Binding[] = [
   { id: "help", group: "app", label: "HELP", keys: ["?"], action: "help", panel: false, help: "this list" },
   { id: "back", group: "app", label: "BACK", keys: ["escape"], action: "back", panel: false, help: "close / disarm / back to SAMPLE" },
   { id: "quit", group: "app", label: "QUIT", keys: ["ctrl+c", "ctrl+q"], action: "quit", panel: false, help: "quit (saves)" },
-  { id: "save", group: "app", label: "SAVE", keys: ["ctrl+s"], action: "save", panel: false, help: "save state.json" },
-  { id: "load", group: "app", label: "RELOAD", keys: ["ctrl+o"], action: "load", panel: false, help: "reload state.json" },
+  { id: "save", group: "app", label: "SAVE", keys: ["ctrl+s"], action: "save", panel: false, help: "save the project now (it also auto-saves)" },
+  { id: "load", group: "app", label: "RELOAD", keys: ["ctrl+o"], action: "load", panel: false, help: "reload the project from disk" },
   { id: "inputtest", group: "app", label: "INPUT TEST", keys: ["ctrl+t"], action: "inputTest", panel: false, help: "play a sound and check the input hears it" },
   { id: "inputpick", group: "app", label: "INPUT", keys: ["ctrl+d"], action: "inputPick", panel: false, help: "choose the input device" },
 ];

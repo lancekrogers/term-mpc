@@ -108,7 +108,7 @@ export async function smoke(): Promise<void> {
   const songSeq = state.project.song.join() === "1,1" && free >= 0 && state.project.sequences[free].bars === 2 * state.project.sequences[1].bars;
   app.press("7"); // B1 EXPORT
   app.press("8"); // B2: audio (offline render in a worker), named
-  app.press("9"); // B3 Do It
+  app.press("enter"); // Do It in the name entry (digits type there)
   for (let i = 0; i < 100 && !/exported|failed/.test(state.status); i++) await new Promise((r) => setTimeout(r, 50));
   const exported = /song exported to .*\.wav/.test(state.status) && readdirSync(RECORD_DIR).some((f) => f.startsWith("song"));
   if (!songSeq || !exported) console.log("song export:", { songSeq, exported, status: state.status });

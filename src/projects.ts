@@ -3,7 +3,7 @@
 // written relative to it ("./samples/kick.wav") and read back as absolute
 // paths; paths into the shipped `samples/` and `content/` trees stay relative
 // to the app root, where every other relative path resolves too.
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, extname, isAbsolute, join, relative, resolve } from "node:path";
 import { libraryId, newProject, readProject, saveProject, type LoadedProject, type Project } from "./model.ts";
 
@@ -254,6 +254,98 @@ export function kitInto(project: Project, kit: Project, withSequences: boolean):
   }
   const pads = kit.pads.map((p) => ({ ...structuredClone(p), sample: p.sample ? (ids.get(p.sample) ?? null) : null }));
   return { ...project, pads, library };
+}
+
+// ---- RESET DATA ----
+
+/** What RESET DATA deletes, and what it must never reach. */
+export interface ResetPaths {
+  /** The project file the app writes (the TERM_MPC_STATE file, or the old state.json). */
+  state: string | null;
+  /** Where takes and exports are written: its top-level *.wav go. */
+  records: string | null;
+  /** Every project folder in it (hidden ones too) loses its project files and samples; settings.json goes. */
+  projects: string | null;
+  /** A target may not be one of these or hold one ("/", home, the app root). */
+  roots: string[];
+  /** A target may not be, hold, or sit inside one of these (shipped samples, content, the user's sample folder). */
+  sealed: string[];
+}
+
+function guarded(path: string | null, p: ResetPaths): string | null {
+  if (!path || !path.trim()) return null;
+  const d = resolve(path);
+  if (d === "/") return null;
+  for (const r of p.roots) if (d === resolve(r) || isInside(r, d)) return null;
+  for (const s of p.sealed) if (d === resolve(s) || isInside(s, d) || isInside(d, s)) return null;
+  return d;
+}
+
+const isFile = (path: string) => {
+  try {
+    return lstatSync(path).isFile();
+  } catch {
+    return false;
+  }
+};
+const isDir = (path: string) => {
+  try {
+    return lstatSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+};
+
+/** Deletes the files in `dir` (not below it, never through a link) whose names match. */
+function removeMatching(dir: string, match: RegExp): number {
+  let n = 0;
+  for (const name of readdirSync(dir)) {
+    const path = join(dir, name);
+    if (!match.test(name) || !isFile(path)) continue;
+    unlinkSync(path);
+    n++;
+  }
+  return n;
+}
+
+function removeIfEmpty(dir: string): void {
+  if (isDir(dir) && readdirSync(dir).length === 0) rmdirSync(dir);
+}
+
+/**
+ * Deletes what the app wrote and nothing else: the project file, *.wav in the
+ * record folder, and in each project folder its *.json and *.wav and the
+ * *.wav in its `samples/` (emptied folders go), plus the projects folder's
+ * settings.json. A path that fails `guarded` is skipped. Returns files removed.
+ */
+export function resetData(p: ResetPaths): number {
+  let removed = 0;
+  const state = guarded(p.state, p);
+  if (state && state.endsWith(".json") && isFile(state)) {
+    unlinkSync(state);
+    removed++;
+  }
+  const records = guarded(p.records, p);
+  if (records && isDir(records)) removed += removeMatching(records, /\.wav$/i);
+  const projects = guarded(p.projects, p);
+  if (projects && isDir(projects)) {
+    for (const name of readdirSync(projects)) {
+      const dir = join(projects, name);
+      if (!isDir(dir) || !isFile(join(dir, PROJECT_FILE))) continue;
+      const samples = join(dir, "samples");
+      if (isDir(samples)) {
+        removed += removeMatching(samples, /\.wav$/i);
+        removeIfEmpty(samples);
+      }
+      removed += removeMatching(dir, /\.(wav|json)$/i);
+      removeIfEmpty(dir);
+    }
+    if (isFile(join(projects, SETTINGS_FILE))) {
+      unlinkSync(join(projects, SETTINGS_FILE));
+      removed++;
+    }
+  }
+  return removed;
 }
 
 // ---- auto-save ----

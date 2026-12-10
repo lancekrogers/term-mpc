@@ -2,7 +2,7 @@ import { type Frame } from "tui";
 import { PADS_PER_BANK, type Division } from "../model.ts";
 import { TICK_PATH, link } from "./ctx.ts";
 import { pushUndo } from "./edit.ts";
-import { DOUBLE_STOP_MS, KEY_VELOCITY, PADS, STEP_TICKS, type State, clampI, globalPad, padName, patternLen, sampleOf } from "./state.ts";
+import { DOUBLE_STOP_MS, KEY_VELOCITY, PADS, STEP_TICKS, type State, clampI, globalPad, padName, sampleOf } from "./state.ts";
 
 // ---------------------------------------------------------------------------
 // Playback / transport
@@ -83,10 +83,7 @@ export function mirrorTransport(state: State): void {
   state.playChain = st.playing && st.songPos >= 0;
   if (st.playing) {
     state.songPos = Math.max(0, st.songPos);
-    if (state.curSeq !== st.sequence) {
-      state.curSeq = st.sequence;
-      state.stepCursor = Math.min(state.stepCursor, patternLen(state) - 1);
-    }
+    state.curSeq = st.sequence;
   }
 }
 

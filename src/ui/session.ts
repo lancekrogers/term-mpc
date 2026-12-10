@@ -2,12 +2,13 @@
 // project, a demo, a kit or a new one.
 import { mkdtempSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { History, newProject, readProject, saveProject, type LoadedProject, type Project } from "../model.ts";
 import {
   AutoSaver,
   UNTITLED,
   WORKING,
+  isInside,
   kitInto,
   layoutFor,
   listContent,
@@ -20,8 +21,9 @@ import {
   userSamplesDir,
   writeSettings,
   writeTo,
+  type ResetPaths,
 } from "../projects.ts";
-import { PROJECT_ROOT, SMOKE, link, setRecordDir } from "./ctx.ts";
+import { PROJECT_ROOT, RECORD_DIR, SMOKE, link, setRecordDir } from "./ctx.ts";
 import { type State } from "./state.ts";
 import { stopTransport } from "./transport.ts";
 
@@ -114,7 +116,6 @@ function apply(state: State, project: Project): void {
   state.cursor = 0;
   state.bank = 0;
   state.curSeq = 0;
-  state.stepCursor = 0;
   state.seqSel = 0;
   state.songCursor = 0;
   saver?.markSaved();
@@ -185,4 +186,24 @@ export function startNew(state: State): void {
   flush(state);
   apply(state, newProject(UNTITLED));
   remember(WORKING);
+}
+
+const TEMP = [tmpdir(), "/tmp", "/private/tmp"].map((d) => resolve(d));
+
+/** What RESET DATA may delete: the paths this session writes to. A headless run only ever gets temp paths. */
+export function resetPaths(): ResetPaths {
+  const scratch = (p: string | null) => (!SMOKE || (p !== null && TEMP.some((t) => isInside(p, t))) ? p : null);
+  return {
+    state: scratch(LAYOUT.override ?? LAYOUT.legacyState),
+    records: scratch(RECORD_DIR),
+    projects: scratch(LAYOUT.projectsDir),
+    roots: [homedir(), PROJECT_ROOT],
+    sealed: [...LAYOUT.shipped, USER_SAMPLES_DIR],
+  };
+}
+
+/** After RESET DATA: `project` becomes the unsaved working project, without writing the old one back. */
+export function restartWith(state: State, project: Project): void {
+  apply(state, project);
+  setCurrent(WORKING);
 }

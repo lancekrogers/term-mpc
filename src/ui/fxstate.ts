@@ -6,6 +6,8 @@ export interface Touch {
   val: number;
   /** The control holds the parameter (it follows the pointer). */
   synced: boolean;
+  /** Scaled: the value the last move asked for, before a stepped parameter snapped it. */
+  virt?: number;
 }
 
 export interface FxUi {
