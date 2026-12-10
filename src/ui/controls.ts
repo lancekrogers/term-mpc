@@ -6,10 +6,13 @@ import { erasePadAction, faderMove, finishCopy, jumpBank, mainVolumeMove, setBpm
 import { armed, consume, isRepeat, pressMod } from "./modifiers.ts";
 import { removeSlice } from "./screens/chop.ts";
 import { currentScreen } from "./screens/index.ts";
+import { knobFxKnob } from "./screens/knobfx.ts";
 import { placeholder } from "./screens/placeholder.ts";
 import type { ButtonDef, KnobDef } from "./screens/types.ts";
 import { KEY_VELOCITY, type State, padName, sampleOf } from "./state.ts";
 import { fire, repeatDivisions, setRepeatDivision } from "./transport.ts";
+import { takeover } from "./takeover.ts";
+import { faderView } from "./edit.ts";
 
 export interface PressOpts {
   /** The key's own SHIFT variant was used (e.g. "Z"). */
@@ -102,7 +105,9 @@ export function turnControl(state: State, id: string, dir: number, o: TurnOpts =
         placeholder(state, "ERASE automation", "the sequence screens");
         return;
       }
-      faderMove(state, dir, o.to);
+      if (o.to === undefined) faderMove(state, dir);
+      else if (!takeover(state, "fader", faderView(state).value, o.to, (v) => (faderMove(state, dir, v), faderView(state).value)))
+        state.status = `FADER: move it to ${Math.round(faderView(state).value * 100)}% to pick up ${faderView(state).label}`;
       return;
     case "mainVolume":
       mainVolumeMove(state, dir, o.to);
@@ -125,6 +130,8 @@ export function turnControl(state: State, id: string, dir: number, o: TurnOpts =
 
 /** The knob K1-K3 on this screen (SHIFT's, when there is one). */
 export function knobFor(state: State, index: number, shift: boolean): KnobDef | null {
+  const fx = knobFxKnob(state, index, shift);
+  if (fx !== undefined) return fx;
   const screen = currentScreen(state);
   if (shift) {
     const k = screen.shiftKnobs?.(state)[index];
@@ -164,8 +171,14 @@ function turnKnob(state: State, index: number, dir: number, shift: boolean, o: T
     knob.apply(dir);
     return;
   }
-  if (knob.set) knob.set(o.to);
-  else if (!o.drag) knob.apply(o.to >= knob.meter ? 1 : -1);
+  const set = knob.set;
+  if (set) {
+    const id = `k${index + 1}`;
+    if (!takeover(state, id, knob.meter, o.to, (v) => (set(v), knobFor(state, index, shift)?.meter ?? v))) {
+      state.status = `K${index + 1} ${knob.label}: move to ${Math.round(knob.meter * 100)}% to pick it up`;
+      return;
+    }
+  } else if (!o.drag) knob.apply(o.to >= knob.meter ? 1 : -1);
   const fresh = knobFor(state, index, shift);
   state.status = `K${index + 1} ${fresh?.label ?? knob.label} ${fresh?.display ?? ""}`;
 }

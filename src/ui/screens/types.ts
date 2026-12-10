@@ -47,4 +47,17 @@ export interface Screen {
   pad?: (state: State, local: number, hit: PadPress) => boolean;
   enter?: (state: State) => void;
   leave?: (state: State) => void;
+  /** What a pad shows instead of its sample (effects screens). */
+  padFace?: (state: State, local: number) => PadFace | null;
+  /** A vertical drag on a held pad: pressure 0..1. */
+  pressure?: (state: State, local: number, value: number) => void;
+  /** The mouse button was let go. */
+  mouseUp?: (state: State) => void;
+}
+
+export interface PadFace {
+  label: string;
+  /** Drawn filled, in `color`. */
+  lit: boolean;
+  color?: number;
 }

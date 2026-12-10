@@ -5,6 +5,7 @@ import { type Sample } from "../wav.ts";
 import { join, relative } from "node:path";
 import { PROJECT_ROOT, SAMPLE_DIR, SAMPLE_FILES, link } from "./ctx.ts";
 import { newMods, type ModHost } from "./modifiers.ts";
+import { newFxUi, type FxUi } from "./fxstate.ts";
 
 export const ROWS = 4;
 export const COLS = 4;
@@ -158,6 +159,8 @@ export interface State extends ModHost {
   browsing: boolean;
   browseFiles: BrowseEntry[];
   browseCursor: number;
+  // effects screens and MIDI Config
+  fx: FxUi;
 }
 
 /** The built-in kit for a first run: the four drums across bank A. */
@@ -230,6 +233,7 @@ export function makeState(clock: () => number = () => performance.now()): State 
     browsing: false,
     browseFiles: [],
     browseCursor: 0,
+    fx: newFxUi(),
     mods: newMods(),
     releases: false,
     clock,

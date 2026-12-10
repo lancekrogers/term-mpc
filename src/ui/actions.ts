@@ -28,6 +28,7 @@ import {
 import { armed, clearMods, consume } from "./modifiers.ts";
 import { currentScreen, setScreen } from "./screens/index.ts";
 import { placeholder } from "./screens/placeholder.ts";
+import { toggleKnobFx } from "./screens/knobfx.ts";
 import { openPicker, testInput } from "./screens/record.ts";
 import { type ScreenId, type State, BANK_NAMES } from "./state.ts";
 import { play, playStop, seqRecall, setNoteRepeat, setRepeatDivision, shiftRepeatWindow, stopTransport, toggleSeqRecord } from "./transport.ts";
@@ -69,7 +70,7 @@ export const ACTIONS: Record<ActionName, ActionFn> = {
   stepEdit: open("stepedit"),
   padFx: open("padfx"),
   flexBeat: open("flexbeat"),
-  knobFx: open("knobfx"),
+  knobFx: (state) => toggleKnobFx(state, setScreen),
   fxSelect: open("fxselect"),
   chop: (state) => setScreen(state, state.mode === "chop" ? "sample" : "chop"),
   noteOn: toggleNoteOn,

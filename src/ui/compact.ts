@@ -7,6 +7,7 @@ import { BY_ID, primaryKey } from "./bindings.ts";
 import { link } from "./ctx.ts";
 import { legendLine } from "./legend.ts";
 import { armed } from "./modifiers.ts";
+import { currentScreen } from "./screens/index.ts";
 import { globalName } from "./screens/record.ts";
 import { BANK_NAMES, C, COLS, ROWS, type State, colorOf, globalPad, padAt, padUsed, sampleOf, stepOn } from "./state.ts";
 
@@ -99,13 +100,14 @@ function drawPads(state: State, frame: Frame, rect: Rect): void {
       const pad = (ROWS - 1 - r) * COLS + c; // pad 1 bottom-left
       const box: Rect = { x: rect.x + c * (padW + gap), y: rect.y + r * padH, columns: padW, rows: padH };
       const sample = sampleOf(state, chop ? state.chopSource : pad);
-      const color = colorOf(sample);
+      const face = currentScreen(state).padFace?.(state, pad);
+      const color = face?.color ?? colorOf(sample);
       const selected = pad === state.cursor;
       const kitPad = padAt(state, pad);
       const gpad = globalPad(state, pad);
       const muted = kitPad.mute && !chop;
       const sliceHere = chop && pad < sliceCount;
-      const v = Math.min(1, Math.max(0, state.flash[pad].value));
+      const v = face ? (face.lit ? 1 : 0) : Math.min(1, Math.max(0, state.flash[pad].value));
       const live =
         state.playing && !muted && stepOn(state, state.curSeq, gpad, Math.max(0, state.step)) && !(chop && sliceHere);
 
@@ -118,7 +120,9 @@ function drawPads(state: State, frame: Frame, rect: Rect): void {
       const hot = v > 0.5;
       const nameFg = hot ? "#000000" : muted ? C.faint : selected ? C.selected : sliceHere ? C.slice : color;
       text(frame, inner.x + 1, inner.y, String(pad + 1).padStart(2, " "), { fg: nameFg, bold: true });
-      const name = chop
+      const name = face
+        ? face.label.slice(0, Math.max(0, inner.columns - 6))
+        : chop
         ? sliceHere
           ? "SLICE"
           : "—"

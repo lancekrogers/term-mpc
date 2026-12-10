@@ -4,6 +4,7 @@ import { pressControl, turnControl } from "./controls.ts";
 import { type Control, type State, clamp, globalPad } from "./state.ts";
 import { MOUSE, releaseMouseMods } from "./modifiers.ts";
 import { releaseHeld, setNoteRepeat } from "./transport.ts";
+import { currentScreen } from "./screens/index.ts";
 
 export function insideRect(x: number, y: number, r: Rect): boolean {
   return x >= r.x && x < r.x + r.columns && y >= r.y && y < r.y + r.rows;
@@ -64,14 +65,18 @@ export function handleMouse(state: State, key: Key): boolean {
   if (m.action === "drag" && state.dragId) {
     const control = state.hits.find((h) => h.id === state.dragId);
     if (!control) return true;
-    if (BY_ID.get(control.id)?.group === "pad") state.pressure.value = height(m.y, control.rect);
-    else dragTo(state, control, m.x, m.y, true);
+    const pad = BY_ID.get(control.id);
+    if (pad?.group === "pad") {
+      state.pressure.value = height(m.y, control.rect);
+      currentScreen(state).pressure?.(state, pad.arg ?? 0, state.pressure.value);
+    } else dragTo(state, control, m.x, m.y, true);
     return true;
   }
   if (m.action === "release") {
     state.dragId = null;
     state.pressure.value = 0;
     for (const [pad, by] of [...state.held]) if (by === MOUSE) releaseHeld(state, pad);
+    currentScreen(state).mouseUp?.(state);
     if (releaseMouseMods(state).includes("noteRepeat")) setNoteRepeat(state, false);
     return true;
   }

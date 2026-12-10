@@ -11,6 +11,7 @@ import { drawBrowser, drawIntro, drawPicker } from "./overlays.ts";
 import { currentScreen } from "./screens/index.ts";
 import { BANK_NAMES, C, PADS, type State, colorOf, globalPad, padAt, padUsed, sampleOf, sixteenOn } from "./state.ts";
 import { releaseHeld, setNoteRepeat, syncTransport } from "./transport.ts";
+import { takeoverArrow } from "./takeover.ts";
 
 /** Panel buttons lit now. */
 export function litControls(state: State): Set<string> {
@@ -20,7 +21,7 @@ export function litControls(state: State): Set<string> {
   on("sample", mode === "sample" || armed(state, "sample"));
   on("seq", mode === "seq" || mode === "stepedit" || armed(state, "seq"));
   on("padfx", mode === "padfx" || mode === "flexbeat");
-  on("knobfx", mode === "knobfx" || mode === "fxselect");
+  on("knobfx", mode === "knobfx" || mode === "fxselect" || state.project.knobFx.on);
   on("chop", mode === "chop");
   on("loop", padAt(state, state.cursor).loop);
   on("mute", armed(state, "mute"));
@@ -67,10 +68,12 @@ export function buildChassisModel(state: State): ChassisModel {
       slice: chop && i < sliceCount,
       marked: !!state.copy?.to.includes(g),
     });
+    const face = currentScreen(state).padFace?.(state, i);
+    if (face) Object.assign(pads[i], { label: `${i + 1} ${face.label}`, flash: face.lit ? 1 : 0, color: face.color ?? pads[i].color, used: false, slice: false });
   }
   const knobs = [0, 1, 2].map((i) => {
     const k = knobFor(state, i, shift);
-    return k ? { label: k.label, display: k.display, value: k.meter, active: i === state.knobSel } : { label: "", display: "", value: 0, active: false };
+    return k ? { label: k.label, display: `${takeoverArrow(state, `k${i + 1}`, k.meter)}${k.display}`, value: k.meter, active: i === state.knobSel } : { label: "", display: "", value: 0, active: false };
   });
   const bLabels = [0, 1, 2].map((i) => {
     const def = buttonFor(state, i, shift);
@@ -83,7 +86,10 @@ export function buildChassisModel(state: State): ChassisModel {
     cursor: state.cursor,
     knobs,
     bLabels,
-    fader: faderView(state),
+    fader: (() => {
+      const f = faderView(state);
+      return { ...f, display: `${takeoverArrow(state, "fader", f.value)}${f.display}` };
+    })(),
     mainVolume: state.project.mainVolume,
     bank: BANK_NAMES[state.bank],
     meters: { ...state.meters, showInput: state.mode === "record" || !!state.sampling },
