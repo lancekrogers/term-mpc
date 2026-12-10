@@ -11,6 +11,7 @@ import { helpRows, legendLine } from "./legend.ts";
 import { armed } from "./modifiers.ts";
 import { type State, curSequence, globalPad, makeState, padAt } from "./state.ts";
 import { mirrorTransport, watchMeters } from "./transport.ts";
+import { sampleSmoke } from "./smoke-sample.ts";
 import { view } from "./view.ts";
 import { seqChecks } from "./smoke-seq.ts";
 
@@ -111,10 +112,8 @@ export async function smoke(): Promise<void> {
   if (!songSeq || !exported) console.log("song export:", { songSeq, exported, status: state.status });
   app.press("f9"); // SAMPLE RECORD
   app.press("ctrl+t"); // input self-test (no-op in smoke)
-  app.press("tab"); // SHIFT, then SAMPLE = INPUT CONFIG: the picker, first row SYSTEM AUDIO
-  app.press("f1");
-  app.press("enter"); // choose SYSTEM → resolves to a loopback device
-  app.press("enter"); // record into the selected pad (smoke-blocked)
+  app.press("ctrl+d"); // the device picker, first row SYSTEM AUDIO
+  app.press("enter"); // choose SYSTEM → resolves to a loopback device, shown as the SOURCE
   const recScreen = app.screen().join("\n");
   if (process.env.TERM_MPC_DUMP) {
     const which = process.env.TERM_MPC_DUMP.split(",");
@@ -147,7 +146,7 @@ export async function smoke(): Promise<void> {
   } else {
     // The compact console has no K1 slider: the keys turn it.
     const cur = padAt(state, state.cursor);
-    for (let i = 0; i < 5; i++) app.press("y");
+    for (let i = 0; i < 8; i++) app.press("y");
     dragFlag = cur.start > 0.05;
     cur.start = 0;
   }
@@ -216,7 +215,7 @@ export async function smoke(): Promise<void> {
   app.press("t");
   letGo(app);
   app.press("f9");
-  app.press("y"); // K1: LENGTH SEQ
+  app.press("u"); // K2: REC LENGTH SEQ
   app.press("f1");
   letGo(app);
   app.press("6");
@@ -229,9 +228,9 @@ export async function smoke(): Promise<void> {
   app.settle();
   app.press("space");
   app.press("5"); // CHOP
-  app.press("y"); // K1 TYPE: regions -> threshold
-  app.press("u"); // K2: threshold up
-  const thresholdChop = state.chopType === "threshold";
+  for (let i = 0; i < 4; i++) app.press("k"); // K3 chop type back to THRESHOLD
+  app.press("I"); // SHIFT+K3: threshold up, re-chopped
+  const thresholdChop = padAt(state, state.chopSource).chop.on && padAt(state, state.chopSource).chop.type === "threshold";
   app.press("R"); // SONG
   app.press("enter");
   for (let i = 0; i < 4; i++) app.press("8"); // B2 removes entries
@@ -269,8 +268,8 @@ export async function smoke(): Promise<void> {
     seq: seqScreen.includes("LEN") && stepEvent,
     transport,
     song: songScreen.includes("parts") && songSeq && exported,
-    record: recScreen.includes("record"),
-    system: recScreen.includes("system"),
+    record: recScreen.includes("SAMPLE RECORD"),
+    system: recScreen.includes("SYSTEM AUDIO"),
     noteOn: noteOnFlag,
     reverse: reverseFlag,
     sixteen: sixteenFlag,
@@ -285,6 +284,7 @@ export async function smoke(): Promise<void> {
     legend,
     ...fresh,
     ...(await seqChecks(cols, rows)),
+    ...(await sampleSmoke(cols, rows)),
   };
   await link.close();
   console.log("SMOKE:", JSON.stringify(found));
@@ -298,7 +298,7 @@ function legendCheck(state: State, app: TestApp): boolean {
   app.settle();
   const line = legendLine(state);
   const shown = app.screen().join("\n");
-  const ok = line.includes("y/h START") && line.includes("7 TRIM") && line.includes("8 FX") && shown.includes(line.slice(0, 30));
+  const ok = line.includes("y/h START") && line.includes("7 TRIM") && line.includes("8 TUNE") && shown.includes(line.slice(0, 30));
   if (!ok) console.log("legend:", line);
   return ok;
 }
@@ -435,9 +435,9 @@ async function behaviourChecks(cols: number, rows: number): Promise<Record<strin
   }
   const encoder = state.hits.find((h) => h.id === "encoder")?.rect;
   if (encoder) {
-    const before = state.cursor;
-    app.wheel(encoder.x + 2, encoder.y + 1, "up");
-    mouse &&= state.cursor !== before;
+    const before = padAt(state, state.cursor).start;
+    app.wheel(encoder.x + 2, encoder.y + 1, "up"); // the encoder adjusts the selected parameter (K1 START)
+    mouse &&= padAt(state, state.cursor).start > before;
   }
   return { shiftPad, shiftActions, placeholders, modifiers: modifiers && mouseHold, mouse };
 }

@@ -3,7 +3,9 @@
 import { type ScreenId, type State } from "../state.ts";
 import { chopScreen } from "./chop.ts";
 import { placeholderScreen } from "./placeholder.ts";
-import { recordScreen } from "./record.ts";
+import { recordScreen } from "./sample-record.ts";
+import { resampleScreen, saveSampleScreen } from "./sample-edits.ts";
+import { faderScreen, inputConfigScreen } from "./sample-menus.ts";
 import { sampleScreen } from "./sample.ts";
 import { seqScreen } from "./seq.ts";
 import { songScreen } from "./song.ts";
@@ -27,9 +29,12 @@ export const SCREENS: Record<ScreenId, Screen> = {
   compressor: placeholderScreen("compressor", "COMPRESSOR", EFFECTS, "Attack, release, amount, in boost, color."),
   timecorrect: timeCorrectScreen,
   stepedit: stepEditScreen,
-  fader: placeholderScreen("fader", "FADER", MENUS, "Choose what the fader controls, or turn it off."),
+  fader: faderScreen,
   midiconfig: placeholderScreen("midiconfig", "MIDI CONFIG", MENUS, "Takeover settings and the two resets."),
   project: placeholderScreen("project", "PROJECT", "the project screens", "Load, save and start projects."),
+  inputconfig: inputConfigScreen,
+  savesample: saveSampleScreen,
+  resample: resampleScreen,
 };
 
 export function currentScreen(state: State): Screen {

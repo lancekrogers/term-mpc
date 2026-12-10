@@ -34,7 +34,10 @@ export type ScreenId =
   | "stepedit"
   | "fader"
   | "midiconfig"
-  | "project";
+  | "project"
+  | "inputconfig"
+  | "savesample"
+  | "resample";
 
 export const SAMPLE_COLORS: Record<string, number> = {
   "kick.wav": 9,
