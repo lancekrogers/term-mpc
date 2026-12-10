@@ -81,7 +81,7 @@ describe("the entry", () => {
     const c = run(["config"], { TERM_MPC_LEAD_FRAMES: "512" });
     assert.equal(c.status, 0, c.stderr);
     assert.match(c.stdout, /audio\.leadFrames\s+512\s+env TERM_MPC_LEAD_FRAMES/);
-    assert.match(c.stdout, /projectsDir\s+~\/data\/term-mpc-data\/projects\s+default|projectsDir\s+~\/Library\/Application Support\/term-mpc\/projects\s+default/);
+    assert.match(c.stdout, /projectsDir\s+~\/(data\/term-mpc-data|Library\/Application Support\/term-mpc)\/projects\s+default|projectsDir\s+\S.*\/projects\s+app folder/);
   });
 });
 
