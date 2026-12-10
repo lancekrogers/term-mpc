@@ -21,7 +21,6 @@ import { SMOKE, STATE_PATH, link } from "./ctx.ts";
 import {
   BANK_NAMES,
   KEY_VELOCITY,
-  SEQS,
   type State,
   addEvent,
   clamp,
@@ -87,7 +86,7 @@ export function moveCursor(state: State, dir: number): void {
 }
 
 export function switchSeq(state: State, seq: number): void {
-  const next = clampI(seq, SEQS - 1);
+  const next = clampI(seq, state.project.sequences.length - 1);
   if (state.playing && state.playChain) {
     state.status = "the song is playing — stop it to pick a sequence";
     return;
@@ -262,10 +261,13 @@ export function setLength(state: State, bars: number): void {
 }
 export { stepBars };
 
-export function setBpm(state: State, bpm: number): void {
+/** Sets the tempo SEQ/GBL points at: the current sequence's own, or the project's. */
+export function setBpm(state: State, bpm: number): number {
   const p = state.project;
-  p.bpm = clamp(Math.round(bpm), 40, 240);
-  curSequence(state).bpm = p.bpm;
+  const v = clamp(Math.round(bpm * 10) / 10, 30, 300);
+  if (p.bpmMode === "seq") curSequence(state).bpm = v;
+  else p.bpm = v;
+  return v;
 }
 
 export function tapTempo(state: State): void {
@@ -282,8 +284,7 @@ export function tapTempo(state: State): void {
     state.status = "tap tempo: too fast";
     return;
   }
-  setBpm(state, 60000 / avg);
-  state.status = `tap tempo: ${state.project.bpm} BPM`;
+  state.status = `tap tempo: ${setBpm(state, 60000 / avg).toFixed(1)} BPM`;
 }
 
 // ---------------------------------------------------------------------------
@@ -297,7 +298,7 @@ export function tapTempo(state: State): void {
  */
 export function erasePadAction(state: State, local: number, held: boolean, heldKey: string | null): void {
   const pad = globalPad(state, local);
-  if (state.mode === "seq") {
+  if (state.mode === "seq" && !state.seqUi.sampleSeq && !state.seqRecord) {
     const seq = state.project.sequences[pad];
     if (!seq) return;
     pushUndo(state);
@@ -305,8 +306,8 @@ export function erasePadAction(state: State, local: number, held: boolean, heldK
     state.status = `SEQ ${pad + 1} erased`;
     return;
   }
-  if (state.playing) {
-    if (held && heldKey) {
+  if (state.playing || state.seqRecord) {
+    if (state.playing && held && heldKey) {
       link.eraseHold(pad, true);
       state.erasing.add(pad);
       state.held.set(pad, heldKey);
@@ -330,7 +331,7 @@ export function erasePadAction(state: State, local: number, held: boolean, heldK
 
 /** SHIFT+ERASE: the selected pad (or the current sequence in Sequence Mode) is the source. */
 export function startCopy(state: State): void {
-  const seq = state.mode === "seq";
+  const seq = state.mode === "seq" && !state.seqUi.sampleSeq;
   state.copy = { kind: seq ? "seq" : "pad", from: seq ? state.curSeq : globalPad(state, state.cursor), to: [] };
   state.status = `COPY ${seq ? `SEQ ${state.curSeq + 1}` : `pad ${padName(state, state.cursor)}`}: tap pads, then ERASE to copy (esc cancels)`;
 }
@@ -459,7 +460,7 @@ export function loadState(state: State): boolean {
   if (typeof extra.inputIndex === "number") state.inputIndex = extra.inputIndex;
   if (typeof extra.inputName === "string") state.inputName = extra.inputName;
   if (extra.introSeen === true) state.introSeen = true;
-  state.curSeq = clampI(state.curSeq, SEQS - 1);
+  state.curSeq = clampI(state.curSeq, state.project.sequences.length - 1);
   state.stepCursor = Math.min(state.stepCursor, patternLen(state) - 1);
   return true;
 }

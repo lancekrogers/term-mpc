@@ -29,6 +29,7 @@ import { armed, clearMods, consume } from "./modifiers.ts";
 import { currentScreen, setScreen } from "./screens/index.ts";
 import { placeholder } from "./screens/placeholder.ts";
 import { openPicker, testInput } from "./screens/record.ts";
+import { cancelSeqUi, enterSampleSeq, leaveSampleSeq } from "./screens/seqtools.ts";
 import { type ScreenId, type State, BANK_NAMES } from "./state.ts";
 import { play, playStop, seqRecall, setNoteRepeat, setRepeatDivision, shiftRepeatWindow, stopTransport, toggleSeqRecord } from "./transport.ts";
 
@@ -59,13 +60,20 @@ export const ACTIONS: Record<ActionName, ActionFn> = {
   modeSample: (state) => {
     if (armed(state, "seq")) {
       consume(state, "seq");
-      placeholder(state, "SAMPLE/SEQ mode (hold SEQ + SAMPLE)", "the sequence screens");
+      enterSampleSeq(state);
       return;
     }
-    setScreen(state, "sample");
+    leaveSampleSeq(state, "sample");
   },
   inputConfig: (state) => openPicker(state, "choose"),
-  modeSeq: open("seq"),
+  modeSeq: (state) => {
+    if (armed(state, "sample")) {
+      consume(state, "sample");
+      enterSampleSeq(state);
+      return;
+    }
+    leaveSampleSeq(state, "seq");
+  },
   stepEdit: open("stepedit"),
   padFx: open("padfx"),
   flexBeat: open("flexbeat"),
@@ -188,11 +196,7 @@ export function goBack(state: State): void {
     state.status = "copy cancelled";
     return;
   }
-  if (state.songExport) {
-    state.songExport = false;
-    state.status = "export cancelled";
-    return;
-  }
+  if (cancelSeqUi(state)) return;
   if (cleared.length > 0) {
     state.status = `${cleared.map((m) => m.toUpperCase()).join(" ")} off`;
     return;

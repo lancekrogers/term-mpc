@@ -711,12 +711,15 @@ export class Seq implements Sequencer {
     const div = divisionTicks(this.repeatDiv);
     const len = this.length();
     const trip = isTriplet(this.repeatDiv);
+    // While recording, a grid point already in the sequence plays from it: repeating it would double the hit.
+    const seq = this.recording ? this.seqs[this.cur] : undefined;
     for (const [pad, r] of this.repeats) {
       for (; r.next * div < len; r.next++) {
         const g = r.next * div;
         const eff = swingTick(g, div, this.cfg.swing, len, trip);
         if (eff >= tB) break;
         if (eff < tA) continue;
+        if (seq?.events.some((e) => e.pad === pad && e.tick === g && !this.fresh.has(e))) continue;
         this.fire(this.offset(eff, start), pad, r.vel, r.slice, out);
         if (this.recording) this.recordNote(this.cur, g, pad, r.vel, r.slice, false, this.fresh, this.pass);
       }
