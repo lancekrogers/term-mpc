@@ -2,17 +2,20 @@
 // commands (`apply`) and `process`; no I/O, timers or globals, so every
 // behaviour renders offline in tests exactly as it does live.
 import {
+  AUTO_PARAMS,
   bankOf,
   defaultPad,
   offsetSeconds,
   PAD_COUNT,
   PADS_PER_BANK,
   velocityGain,
+  type AutoParam,
   type FilterType,
   type Pad,
   type Project,
 } from "../model.ts";
 import { dbToGain, SR } from "./dsp.ts";
+import { autoField, Click, Seq } from "./seq.ts";
 import { timeStretch } from "./stretch.ts";
 import { Voice, type VoiceStart } from "./voice.ts";
 
@@ -20,8 +23,14 @@ export const MAX_VOICES = 32;
 /** Extra slots so fading voices never block a new one. */
 const POOL = MAX_VOICES + 8;
 export const MAX_BLOCK = 4096;
+/** Block size of real-time rendering; offline renders use it too so per-block updates match. */
+export const BLOCK = 256;
 const INPUT_RING = 1 << 16;
 const MAX_TRIGGERS = 512;
+const DOWN = 0;
+const UP = 1;
+const PARAM = 2;
+const CLICK = 3;
 const WARP_CACHE = 8;
 const LIMIT = 4;
 
@@ -66,11 +75,25 @@ export interface EngineStatus {
   voices: number;
   /** Seconds of input held for Recall. */
   recall: number;
+  /** SEQ RECORD pressed while stopped: PLAY will record. */
+  armed: boolean;
+  /** Tempo in effect (the sequence's own in SEQ BPM mode). */
+  bpm: number;
+  /** Length of the current sequence in ticks. */
+  length: number;
+  noteRepeat: boolean;
+  /** Pad hits from the last loop can be recalled into the sequence. */
+  seqRecall: boolean;
+  /** `id` of the last transport command the sequencer applied (commands may carry one). */
+  cmdId: number;
 }
 
 export type EngineEvent =
   | { type: "note"; seq: number; tick: number; pad: number; vel: number; dur: number; slice?: number }
   | { type: "auto"; seq: number; tick: number; pad: number; param: string; value: number }
+  | { type: "erase"; seq: number; pad: number; ticks: number[] }
+  | { type: "hit"; pad: number; vel: number; slice?: number }
+  | { type: "click"; accent: boolean }
   | { type: "capture"; id: string; l: Float32Array; r: Float32Array }
   | { type: string; [key: string]: unknown };
 
@@ -82,6 +105,9 @@ export type EngineEvent =
 export interface TriggerSink {
   padDown(offset: number, pad: number, vel: number, slice?: number): void;
   padUp(offset: number, pad: number): void;
+  /** Sets a pad parameter (automation) at `offset`, before any hit at the same offset. */
+  param?(offset: number, pad: number, param: AutoParam, value: number): void;
+  click?(offset: number, accent: boolean, gain: number): void;
 }
 
 export interface SequencerState {
@@ -92,6 +118,12 @@ export interface SequencerState {
   sequence: number;
   queued: number;
   songPos: number;
+  armed: boolean;
+  bpm: number;
+  length: number;
+  noteRepeat: boolean;
+  seqRecall: boolean;
+  cmdId: number;
 }
 
 /** Called once per block with the absolute frame range it covers. */
@@ -127,17 +159,6 @@ export interface CaptureTap {
 
 export type CommandHandler = (cmd: EngineCommand) => boolean;
 
-const IDLE: SequencerState = {
-  tick: 0,
-  playing: false,
-  recording: false,
-  countIn: false,
-  sequence: 0,
-  queued: -1,
-  songPos: -1,
-};
-const NO_SEQUENCER: Sequencer = { block() {}, state: () => IDLE };
-
 // ---------------------------------------------------------------------------
 
 interface SampleBuf {
@@ -170,7 +191,10 @@ export class Engine {
   private monitorOn = false;
   private monitorFx = false;
 
-  private sequencer: Sequencer = NO_SEQUENCER;
+  /** The built-in sequencer; always receives transport commands and live hits. */
+  readonly seq: Seq;
+  private sequencer: Sequencer;
+  private click = new Click();
   private slots: Record<SlotName, FxSlot | null> = { knobFx: null, padFx: null, flexBeat: null, compressor: null };
   private inputTaps: InputTap[] = [];
   private captureTaps: CaptureTap[] = [];
@@ -191,9 +215,12 @@ export class Engine {
   private ringWrite = 0;
 
   private trigOffset = new Int32Array(MAX_TRIGGERS);
+  private trigKind = new Int8Array(MAX_TRIGGERS);
   private trigPad = new Int16Array(MAX_TRIGGERS);
   private trigVel = new Int16Array(MAX_TRIGGERS);
   private trigSlice = new Int16Array(MAX_TRIGGERS);
+  private trigValue = new Float64Array(MAX_TRIGGERS);
+  private trigOrder = new Int32Array(MAX_TRIGGERS);
   private trigCount = 0;
   private readonly sink: TriggerSink;
   private readonly ctx: FxContext = { sampleRate: SR, bpm: 120, frame: 0, playing: false, tick: 0 };
@@ -219,24 +246,36 @@ export class Engine {
   private inputPeak = 0;
 
   constructor() {
-    const queue = (offset: number, pad: number, vel: number, slice: number) => {
+    const queue = (kind: number, offset: number, pad: number, vel: number, slice: number, value: number) => {
       if (this.trigCount >= MAX_TRIGGERS) return;
       const n = this.trigCount++;
+      this.trigKind[n] = kind;
       this.trigOffset[n] = offset;
       this.trigPad[n] = pad;
       this.trigVel[n] = vel;
       this.trigSlice[n] = slice;
+      this.trigValue[n] = value;
     };
     this.sink = {
-      padDown: (offset, pad, vel, slice) => queue(offset, pad, vel, slice ?? -1),
-      padUp: (offset, pad) => queue(offset, pad, 0, -1),
+      padDown: (offset, pad, vel, slice) => queue(DOWN, offset, pad, vel, slice ?? -1, 0),
+      padUp: (offset, pad) => queue(UP, offset, pad, 0, -1, 0),
+      param: (offset, pad, param, value) => queue(PARAM, offset, pad, AUTO_PARAMS.indexOf(param), -1, value),
+      click: (offset, accent, gain) => queue(CLICK, offset, -1, accent ? 1 : 0, -1, gain),
     };
+    this.seq = new Seq(this);
+    this.sequencer = this.seq;
+    this.addCommandHandler((cmd) => this.seq.handle(cmd));
+  }
+
+  get currentFrame(): number {
+    return this.frame;
   }
 
   // ---- seams ----
 
+  /** Replaces the sequencer that drives playback; null restores the built-in one. */
   setSequencer(seq: Sequencer | null): void {
-    this.sequencer = seq ?? NO_SEQUENCER;
+    this.sequencer = seq ?? this.seq;
   }
   setSlot(name: SlotName, slot: FxSlot | null): void {
     this.slots[name] = slot;
@@ -288,17 +327,22 @@ export class Engine {
         const pad = this.pads[c.pad];
         if (!pad) return;
         Object.assign(pad, c.params);
+        this.seq.padChanged(c.pad, c.params);
         if (c.params.mute === true) this.cutPad(c.pad);
         return;
       }
       case "padDown": {
         const c = cmd as Extract<EngineCommand, { type: "padDown" }>;
-        this.trigger(c.pad, c.vel, c.slice ?? -1, 0, false);
+        this.seq.padDown(c.pad, this.recordedVelocity(c.pad, c.vel), c.slice);
+        this.trigger(c.pad, c.vel, c.slice ?? -1, 0, false, false);
         return;
       }
-      case "padUp":
-        this.releasePad((cmd as { pad: number }).pad);
+      case "padUp": {
+        const pad = (cmd as { pad: number }).pad;
+        this.seq.padUp(pad);
+        this.releasePad(pad);
         return;
+      }
       case "preview": {
         const c = cmd as Extract<EngineCommand, { type: "preview" }>;
         this.preview(c.id, c.gainDb ?? 0);
@@ -314,7 +358,7 @@ export class Engine {
         this.kitDb = (cmd as { db: number }).db;
         return;
       case "bpm":
-        this.bpm = Math.max(1, (cmd as { bpm: number }).bpm);
+        this.seq.setGlobalBpm((cmd as { bpm: number }).bpm);
         return;
       case "sixteenLevels": {
         const c = cmd as Extract<EngineCommand, { type: "sixteenLevels" }>;
@@ -353,6 +397,14 @@ export class Engine {
     this.monitorOn = p.record.monitor === "on";
     this.monitorFx = p.record.inputFx;
     for (let i = 0; i < PAD_COUNT; i++) if (this.pads[i].mute) this.cutPad(i);
+    this.seq.setProject(p);
+  }
+
+  /** The velocity a live hit records with: FULL LEVEL and the 16 Levels velocity ramp resolved. */
+  private recordedVelocity(pad: number, vel: number): number {
+    if (this.fullLevel) return 127;
+    if (this.sixteen.on && this.sixteen.kind === "velocity") return Math.round((127 * ((pad % PADS_PER_BANK) + 1)) / 16);
+    return vel;
   }
 
   feedInput(l: Float32Array, r: Float32Array): void {
@@ -382,6 +434,12 @@ export class Engine {
     }
     const s = this.sequencer.state();
     const out: EngineStatus = {
+      armed: s.armed,
+      bpm: s.bpm,
+      length: s.length,
+      noteRepeat: s.noteRepeat,
+      seqRecall: s.seqRecall,
+      cmdId: s.cmdId,
       frame: this.frame,
       tick: s.tick,
       playing: s.playing,
@@ -450,15 +508,18 @@ export class Engine {
     return render;
   }
 
-  /** `slice` -1 plays the whole Start..End region. `delay` is in frames. */
-  private trigger(pad: number, vel: number, slice: number, delay: number, linked: boolean): void {
+  /**
+   * `slice` -1 plays the whole Start..End region. `delay` is in frames.
+   * Sequenced hits already carry the velocity FULL LEVEL gave them when recorded.
+   */
+  private trigger(pad: number, vel: number, slice: number, delay: number, linked: boolean, sequenced: boolean): void {
     const own = this.pads[pad];
     if (!own) return;
     let params = own;
     let semiOffset = 0;
     let cutoff = -1;
     let filterType: FilterType | null = null;
-    let velocity = this.fullLevel ? 127 : vel;
+    let velocity = this.fullLevel && !sequenced ? 127 : vel;
     if (this.sixteen.on) {
       params = this.pads[this.sixteen.pad] ?? own;
       const n = (pad % PADS_PER_BANK) + 1;
@@ -540,7 +601,7 @@ export class Engine {
 
     if (!linked && own.padLink > 0) {
       const target = bankOf(pad) * PADS_PER_BANK + own.padLink - 1;
-      if (target !== pad) this.trigger(target, vel, -1, delay, true);
+      if (target !== pad) this.trigger(target, vel, -1, delay, true, sequenced);
     }
   }
 
@@ -604,12 +665,27 @@ export class Engine {
     this.sequencer.block(this.frame, frames, this.sink);
     this.sortTriggers();
     let pos = 0;
-    for (let i = 0; i < this.trigCount; i++) {
+    let clickAt = -1;
+    let clickAccent = false;
+    let clickGain = 0;
+    for (let o = 0; o < this.trigCount; o++) {
+      const i = this.trigOrder[o];
       const off = Math.min(frames, Math.max(0, this.trigOffset[i]));
+      const kind = this.trigKind[i];
+      if (kind === CLICK) {
+        clickAt = off;
+        clickAccent = this.trigVel[i] > 0;
+        clickGain = this.trigValue[i];
+        continue;
+      }
       this.renderVoices(pos, off);
       pos = Math.max(pos, off);
       const pad = this.trigPad[i];
-      if (this.trigVel[i] > 0) this.trigger(pad, this.trigVel[i], this.trigSlice[i], 0, false);
+      if (kind === PARAM) {
+        this.setParam(pad, this.trigVel[i], this.trigValue[i]);
+        continue;
+      }
+      if (kind === DOWN) this.trigger(pad, this.trigVel[i], this.trigSlice[i], 0, false, true);
       else this.releasePad(pad);
       for (const v of this.voices) {
         if (v.active && v.pad === pad) v.toKnobBus = this.knobOn && this.knobPads[pad] === true;
@@ -660,28 +736,32 @@ export class Engine {
     this.peakL = pl;
     this.peakR = pr;
     for (const tap of this.captureTaps) tap.capture(dryL, dryR, frames);
+    // The click joins the output after the capture taps, so Resample never records it.
+    if (clickAt >= 0) this.click.start(clickAt, clickAccent, clickGain);
+    this.click.render(outL, outR, at, frames, this.mainVolume * this.mainVolume);
     this.frame += frames;
   }
 
+  private setParam(pad: number, index: number, value: number): void {
+    const p = this.pads[pad];
+    const param = AUTO_PARAMS[index];
+    if (!p || !param) return;
+    (p as unknown as Record<string, number>)[autoField(param)] = value;
+    for (const v of this.voices) if (v.active && v.pad === pad) v.refresh(1);
+  }
+
+  /** Stable order by offset; a pad's release, parameter or hit keeps the order it was queued in. */
   private sortTriggers(): void {
     const n = this.trigCount;
-    for (let i = 1; i < n; i++) {
+    const order = this.trigOrder;
+    for (let i = 0; i < n; i++) {
       const o = this.trigOffset[i];
-      const p = this.trigPad[i];
-      const v = this.trigVel[i];
-      const s = this.trigSlice[i];
       let j = i - 1;
-      while (j >= 0 && this.trigOffset[j] > o) {
-        this.trigOffset[j + 1] = this.trigOffset[j];
-        this.trigPad[j + 1] = this.trigPad[j];
-        this.trigVel[j + 1] = this.trigVel[j];
-        this.trigSlice[j + 1] = this.trigSlice[j];
+      while (j >= 0 && this.trigOffset[order[j]] > o) {
+        order[j + 1] = order[j];
         j--;
       }
-      this.trigOffset[j + 1] = o;
-      this.trigPad[j + 1] = p;
-      this.trigVel[j + 1] = v;
-      this.trigSlice[j + 1] = s;
+      order[j + 1] = i;
     }
   }
 

@@ -1,11 +1,11 @@
 // Real-time pacing: renders the engine into the sink so that frames written
 // minus frames the sink reports consumed stays near a target lead. Pipe
 // back-pressure is never used for pacing; a pipe buffers far too much.
-import type { Engine, EngineEvent, EngineStatus } from "./engine.ts";
+import { BLOCK, type Engine, type EngineEvent, type EngineStatus } from "./engine.ts";
 import { SR } from "./dsp.ts";
 import { nullSink, type Sink, type SinkKind } from "./sink.ts";
 
-export const BLOCK = 256;
+export { BLOCK };
 const TICK_MS = 2;
 const STATUS_MS = 33;
 
@@ -35,6 +35,12 @@ export function idleStatus(sink: SinkKind = "null", leadTarget = 1024): HostStat
     activePads: [0, 0, 0, 0],
     voices: 0,
     recall: 0,
+    armed: false,
+    bpm: 120,
+    length: 0,
+    noteRepeat: false,
+    seqRecall: false,
+    cmdId: 0,
     sink,
     lead: 0,
     leadTarget,

@@ -38,11 +38,13 @@ import {
   cutoffHz,
   dbToGain,
   defaultPad,
+  AUTO_PARAMS,
   libraryId,
   newProject,
   PADS_PER_BANK,
   readProject,
   saveProject,
+  ticksPerBar,
   type ChopType,
   type NoteEvent,
   type Pad,
@@ -63,7 +65,9 @@ const ROWS = 4;
 const COLS = 4;
 const PADS = ROWS * COLS;
 const SEQS = 8;
-const BAR_CHOICES = [1, 2];
+const BAR_CHOICES = [1, 2, 4, 8, 16, 32, 64, 128];
+/** A second STOP within this long stops all audio. */
+const DOUBLE_STOP_MS = 400;
 const STEP_TICKS = 240;
 const REGION_COUNTS = [4, 8, 16];
 const BANK_NAMES = "ABCDEFGH";
@@ -132,10 +136,14 @@ interface State {
   taps: number[];
   playing: boolean;
   playChain: boolean;
+  /** Armed, counting in or recording. */
   seqRecord: boolean;
-  playStart: number;
-  nextStepAt: number;
+  /** 16th step under the playhead, -1 when stopped. */
   step: number;
+  /** Engine frame of the last status mirrored into this state. */
+  statusFrame: number;
+  lastStop: number;
+  noteRepeat: boolean;
   // chop
   chopSource: number;
   chopType: "regions" | "threshold";
@@ -209,9 +217,10 @@ function makeState(): State {
     playing: false,
     playChain: false,
     seqRecord: false,
-    playStart: -1,
-    nextStepAt: 0,
     step: -1,
+    statusFrame: -1,
+    lastStop: 0,
+    noteRepeat: false,
     chopSource: 0,
     chopType: "regions",
     regions: 8,
@@ -321,7 +330,8 @@ function cutoffText(pad: Pad): string {
 }
 
 // ---------------------------------------------------------------------------
-// Sequences: the frame-driven step sequencer reads and writes 960 PPQ events.
+// Sequences: the engine's sequencer plays and records 960 PPQ events; these
+// screens show them on a 16th-note grid.
 // ---------------------------------------------------------------------------
 
 function curSequence(state: State) {
@@ -329,7 +339,7 @@ function curSequence(state: State) {
 }
 /** Steps (16ths) in the current sequence. */
 function patternLen(state: State): number {
-  return curSequence(state).bars * 16;
+  return Math.max(1, Math.floor((curSequence(state).bars * ticksPerBar(state.project.timeSig)) / STEP_TICKS));
 }
 function stepOn(state: State, seq: number, pad: number, step: number): boolean {
   const lo = step * STEP_TICKS;
@@ -411,7 +421,6 @@ function fire(state: State, local: number, select: boolean, heldKey: string | nu
   trigger(state, pad, vel);
   if (heldKey) state.held.set(pad, heldKey);
   state.status = `▸ pad ${padName(state, local)}  ${sample.name}`;
-  if (state.seqRecord && state.playing && state.step >= 0) addEvent(state, pad, state.step, vel);
 }
 
 function releaseHeld(state: State, pad: number): void {
@@ -442,83 +451,105 @@ function playClick(accent: boolean): void {
   link.preview("__metronome", TICK_PATH, accent ? 0 : -5);
 }
 
-function fireStep(state: State, step: number): void {
-  const lo = step * STEP_TICKS;
-  for (const e of curSequence(state).events) {
-    if (e.tick >= lo && e.tick < lo + STEP_TICKS) trigger(state, e.pad, e.vel, e.slice);
-  }
-  if (state.project.metronome !== "off" && step % 4 === 0) playClick(step === 0);
+function syncTransport(state: State, frame: Frame): void {
+  if (state.playing || state.seqRecord) frame.animate();
+  mirrorTransport(state);
 }
 
-function advanceTransport(state: State, frame: Frame): void {
-  if (!state.playing) return;
-  frame.animate();
-  if (state.playStart < 0) {
-    state.playStart = frame.time;
-    state.nextStepAt = frame.time;
-    state.step = -1;
-  }
-  const stepMs = 60000 / state.project.bpm / 4;
-  const swing = (state.project.rtSwing - 50) / 50;
-  const song = state.project.song;
-  let guard = 0;
-  while (frame.time >= state.nextStepAt && guard++ < 8) {
-    const prev = state.step;
-    const len = patternLen(state);
-    const next = (prev + 1) % len;
-    if (next === 0 && prev === len - 1 && state.playChain && song.length > 1) {
-      state.songPos = (state.songPos + 1) % song.length;
-      state.curSeq = song[state.songPos];
+/** Mirrors the engine's transport into the screen state whenever a new status arrives. */
+function mirrorTransport(state: State): void {
+  const st = link.status;
+  // A status that predates the last transport command would undo what the key just did.
+  if (!st || st.frame === state.statusFrame || !link.transportSettled) return;
+  state.statusFrame = st.frame;
+  state.playing = st.playing;
+  state.seqRecord = st.recording || st.armed || st.countIn;
+  state.step = st.playing ? Math.floor(st.tick / STEP_TICKS) : -1;
+  state.playChain = st.playing && st.songPos >= 0;
+  if (st.playing) {
+    state.songPos = Math.max(0, st.songPos);
+    if (state.curSeq !== st.sequence) {
+      state.curSeq = st.sequence;
       state.stepCursor = Math.min(state.stepCursor, patternLen(state) - 1);
     }
-    state.step = next;
-    fireStep(state, next);
-    state.nextStepAt += stepMs * (next % 2 === 0 ? 1 + swing : 1 - swing);
   }
-  if (state.nextStepAt < frame.time - stepMs * 4) state.nextStepAt = frame.time;
 }
 
+/** PLAY / STOP. With SHIFT: CONTINUE from the playhead, or the song from the highlighted entry. */
 function togglePlay(state: State): void {
   if (state.playing) {
-    state.playing = false;
-    state.playStart = -1;
-    state.step = -1;
-    state.status = "■ stop";
+    stopTransport(state);
     return;
   }
-  const song = state.project.song;
+  const shifted = state.shift;
+  state.shift = false;
   if (state.mode === "song") {
+    const song = state.project.song;
     if (song.length === 0) {
       state.status = "song is empty — enter adds a sequence";
       return;
     }
-    state.playChain = true;
-    state.songPos = clampI(state.songCursor, song.length - 1);
+    state.songPos = shifted ? clampI(state.songCursor, song.length - 1) : 0;
     state.curSeq = song[state.songPos];
+    state.playChain = true;
+    link.playSong(state.songPos);
   } else {
     state.playChain = false;
+    link.play(shifted);
   }
   state.playing = true;
-  state.playStart = -1;
-  state.step = -1;
-  state.status = state.playChain ? "▶ song" : `▶ SEQ ${state.curSeq + 1}`;
+  state.status = state.playChain ? "▶ song" : `▶ SEQ ${state.curSeq + 1}${shifted ? " (continue)" : ""}`;
 }
 
+/** STOP; pressed twice quickly it also stops all audio. */
+function stopTransport(state: State): void {
+  const now = Date.now();
+  const double = !state.playing && now - state.lastStop < DOUBLE_STOP_MS;
+  state.lastStop = now;
+  link.stop(double);
+  state.playing = false;
+  state.seqRecord = false;
+  state.step = -1;
+  state.status = double ? "■ stop — all audio off" : "■ stop";
+}
+
+/** SEQ RECORD arms (PLAY then records) or punches in/out while playing; SHIFT recalls the last loop. */
 function toggleSeqRecord(state: State): void {
-  if (state.seqRecord) {
-    state.seqRecord = false;
-    state.status = "record off";
+  if (state.shift) {
+    state.shift = false;
+    pushUndo(state);
+    link.recall();
+    state.status = "recall: last loop's hits added";
     return;
   }
-  pushUndo(state); // one snapshot covers the take
-  state.seqRecord = true;
-  if (!state.playing) {
-    state.playChain = false;
-    state.playing = true;
-    state.playStart = -1;
-    state.step = -1;
+  if (state.seqRecord) {
+    link.record(false);
+    state.seqRecord = false;
+    state.status = state.playing ? "record off — still playing" : "record disarmed";
+    return;
   }
-  state.status = "● recording SEQ — play pads";
+  pushUndo(state); // one snapshot covers the whole take
+  link.record(true);
+  state.seqRecord = true;
+  state.status = state.playing ? "● recording" : "● armed — space starts recording";
+}
+
+/** NOTE REPEAT: held pads repeat at 1/16 (the full division choice arrives with the new screens). */
+function toggleNoteRepeat(state: State): void {
+  state.noteRepeat = !state.noteRepeat;
+  link.noteRepeat(state.noteRepeat, "1/16");
+  state.status = `note repeat ${state.noteRepeat ? "on (1/16) — hold a pad" : "off"}`;
+}
+
+/** Records knob/fader moves on the selected pad as automation (the engine ignores them unless recording). */
+function automateChanges(state: State, pad: number, before: Pad): void {
+  const now = state.project.pads[pad];
+  if (!now || !state.seqRecord) return;
+  for (const param of AUTO_PARAMS) {
+    const field = param === "volume" ? "volumeDb" : param;
+    const value = now[field] as number;
+    if (value !== before[field] && Number.isFinite(value)) link.automate(pad, param, value);
+  }
 }
 
 /** Arrow keys over the pads: up is toward pads 13-16 (the top row). */
@@ -531,7 +562,13 @@ function moveCursor(state: State, up: number, right: number): void {
 }
 
 function switchSeq(state: State, seq: number): void {
-  state.curSeq = clampI(seq, SEQS - 1);
+  const next = clampI(seq, SEQS - 1);
+  link.selectSequence(next);
+  if (state.playing) {
+    state.status = `SEQ ${next + 1} queued — plays after SEQ ${state.curSeq + 1}`;
+    return;
+  }
+  state.curSeq = next;
   state.stepCursor = Math.min(state.stepCursor, patternLen(state) - 1);
   state.status = `SEQ ${state.curSeq + 1}`;
 }
@@ -1611,7 +1648,7 @@ function handleKey(state: State, key: Key): boolean {
     if (ch === "g") return (cycleSwing(state), true);
     if (ch === "m") {
       const p = state.project;
-      p.metronome = p.metronome === "off" ? "on" : "off";
+      p.metronome = p.metronome === "off" ? "on" : p.metronome === "on" ? "record" : "off";
       state.status = `metronome ${p.metronome}`;
       return true;
     }
@@ -1798,8 +1835,7 @@ function deviceControl(state: State, id: string): void {
       toggleSeqRecord(state);
       break;
     case "stop":
-      if (state.playing) togglePlay(state);
-      else state.status = "already stopped";
+      stopTransport(state);
       break;
     case "play":
       if (!state.playing) togglePlay(state);
@@ -1809,7 +1845,7 @@ function deviceControl(state: State, id: string): void {
       eraseAction(state);
       break;
     case "noterepeat":
-      state.status = "not implemented yet";
+      toggleNoteRepeat(state);
       break;
     default:
       break;
@@ -1840,7 +1876,7 @@ function view(state: State, frame: Frame): void {
   }
 
   paint(frame, rect, { bg: C.bg });
-  advanceTransport(state, frame);
+  syncTransport(state, frame);
   if (state.sampling) frame.animate();
 
   // The MPC Sample chassis when the terminal has room; a compact console otherwise.
@@ -1886,7 +1922,8 @@ function drawHeader(state: State, frame: Frame, rect: Rect): void {
       : "--.--";
   const song = state.project.song;
   const chain = state.playChain && song.length > 0 ? `SONG ${state.songPos + 1}/${song.length} · ` : "";
-  const right = `${chain}BANK ${BANK_NAMES[state.bank]}  SEQ ${state.curSeq + 1}   ${state.project.bpm.toFixed(0)} BPM   ${state.playing ? "▶" : "■"} ${pos}`;
+  const queued = link.status && link.status.queued >= 0 ? `→${link.status.queued + 1}` : "";
+  const right = `${chain}BANK ${BANK_NAMES[state.bank]}  SEQ ${state.curSeq + 1}${queued}   ${state.project.bpm.toFixed(0)} BPM   ${state.playing ? "▶" : "■"} ${pos}`;
   const rx = Math.max(20, rect.columns - right.length - 2);
   text(frame, rx, 0, right, { fg: state.playing ? C.play : C.muted, bold: true });
 }
@@ -2519,7 +2556,10 @@ function engineLine(): string {
 
 /** Key and mouse handling, then the engine catches up with whatever changed. */
 function onKey(state: State, key: Key): boolean {
+  const pad = globalPad(state, state.cursor);
+  const before = { ...state.project.pads[pad] };
   const handled = handleKey(state, key);
+  automateChanges(state, pad, before);
   syncEngine(state);
   return handled;
 }
@@ -2540,6 +2580,7 @@ async function main(): Promise<void> {
     state.status = message;
     appRef?.redraw();
   };
+  link.onClick = playClick;
   const loaded = loadState(state);
   await link.start();
   syncEngine(state);
@@ -2622,10 +2663,25 @@ async function smoke(): Promise<void> {
   app.press("."); // step cursor
   app.press("-"); // seq 1 -> wraps to 8
   app.press("=");
-  app.press("ctrl+r"); // record (starts play)
-  const seqScreen = app.screen().join("\n");
   const stepEvent = state.project.sequences[0].events.some((e) => e.pad === 12 && e.tick === 0);
+  // The engine's sequencer: arm, play, hit a pad one beat in, and the hit comes back as an event.
+  app.press("ctrl+r"); // SEQ RECORD arms
+  host.render(256);
+  const armed = host.status.armed && !host.status.playing;
+  app.press("space"); // PLAY starts recording
+  host.render(22050); // one beat at 120 BPM
+  mirrorTransport(state);
+  const playhead = state.playing && state.step === 4 && host.status.recording;
+  app.press("z"); // pad 1
+  host.render(256);
+  app.settle();
+  const recorded = curSequence(state).events.some((e) => e.pad === 0 && Math.abs(e.tick - 960) <= 12 && e.vel === 100);
+  const seqScreen = app.screen().join("\n");
   app.press("space"); // stop
+  host.render(256);
+  mirrorTransport(state);
+  const transport = armed && playhead && recorded && !state.playing && !host.status.playing;
+  if (!transport) console.log("transport:", { armed, playhead, recorded, step: state.step });
   app.press("f5"); // SONG
   app.press("enter"); // add sequence
   const songScreen = app.screen().join("\n");
@@ -2766,6 +2822,7 @@ async function smoke(): Promise<void> {
     modes: joined.includes("SAMPLE") && joined.includes("SEQ") && joined.includes("CHOP"),
     waveform: chopScreen.includes("slices"),
     seq: seqScreen.includes("steps") && stepEvent,
+    transport,
     song: songScreen.includes("parts"),
     record: recScreen.includes("record"),
     system: recScreen.includes("system"),

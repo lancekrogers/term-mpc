@@ -176,6 +176,62 @@ test("with no sink, pads fall back to afplay and Note On kills it on release", a
   link.padDown(p, 7, 100);
   for (let i = 0; i < 40 && pids().length < 2; i++) await new Promise((r) => setTimeout(r, 50));
   assert.equal(pids().length, 2, "the empty pad 8 sounded through 16 Levels");
+
+  // The engine's sequencer still keeps time; its hits come back to be played through afplay.
+  p.sixteenLevels.on = false;
+  p.sequences[0].events = [{ tick: 0, pad: 1, vel: 100, dur: 240 }];
+  link.sync(p);
+  link.play();
+  for (let i = 0; i < 40 && pids().length < 3; i++) await new Promise((r) => setTimeout(r, 50));
+  assert.equal(pids().length, 3, "the sequenced hit sounded through afplay");
+  link.stop();
+  await link.close();
+});
+
+test("sequences and transport settings are mirrored to the engine's sequencer", async () => {
+  const link = await started();
+  const p = kitProject();
+  p.sequences[0].events = [{ tick: 0, pad: 0, vel: 127, dur: 240 }];
+  link.sync(p);
+  link.play();
+  assert.ok(peakAfter(link, 1024) > 0.05, "the first event plays");
+  link.stop(true); // a double STOP also silences the ringing kick
+  peakAfter(link, 4096);
+  assert.equal(link.host!.status.playing, false);
+
+  p.bpm = 90;
+  p.sequences[0].events = [{ tick: 960, pad: 1, vel: 127, dur: 240 }];
+  link.sync(p);
+  link.host!.render(256);
+  assert.equal(link.host!.status.bpm, 90);
+  link.play();
+  assert.equal(peakAfter(link, 1024), 0, "the edited sequence no longer has a hit at the top");
+  assert.ok(peakAfter(link, 30000) > 0.05, "beat 2 at 90 BPM (29400 frames) sounds");
+  await link.close();
+});
+
+test("recorded hits come back into the project and are not sent back to the engine", async () => {
+  const link = await started();
+  const p = kitProject();
+  link.sync(p);
+  const sent: string[] = [];
+  const send = link.host!.send.bind(link.host!);
+  link.host!.send = (cmd) => (sent.push(cmd.type), send(cmd));
+  link.record(true);
+  link.play();
+  assert.equal(link.transportSettled, false, "the status has not caught up with PLAY yet");
+  link.host!.render(22050);
+  assert.equal(link.transportSettled, true);
+  assert.equal(link.host!.status.recording, true);
+  link.padDown(p, 1, 90);
+  link.host!.render(256);
+  assert.deepEqual(p.sequences[0].events, [{ tick: 960, pad: 1, vel: 90, dur: 240 }]);
+  link.sync(p);
+  assert.ok(!sent.includes("setSequence"), "no echo of the engine's own edit");
+  // An edit made on the UI side is sent.
+  p.sequences[0].events.push({ tick: 1920, pad: 0, vel: 100, dur: 240 });
+  link.sync(p);
+  assert.equal(sent.filter((t) => t === "setSequence").length, 1);
   await link.close();
 });
 

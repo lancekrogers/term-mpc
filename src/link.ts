@@ -3,10 +3,24 @@
 // to one afplay per hit when no sink can start.
 import type { ChildProcess } from "node:child_process";
 import { isAbsolute, join } from "node:path";
-import { decodeFile, readWav } from "./audiofile.ts";
+import { decodeFile, readWav, type Audio } from "./audiofile.ts";
 import { playFile, triggerSample, type PadSound } from "./audio.ts";
+import type { EngineCommand, EngineEvent } from "./engine/engine.ts";
 import { EngineHost, type HostOptions, type HostStatus } from "./engine/host.ts";
-import { dbToGain, PADS_PER_BANK, velocityGain, type Pad, type Project } from "./model.ts";
+import { renderInWorker, type Progress, type RenderOptions, type RenderResult } from "./engine/render.ts";
+import { seqConfigOf } from "./engine/seq.ts";
+import { SR } from "./engine/dsp.ts";
+import {
+  dbToGain,
+  PADS_PER_BANK,
+  velocityGain,
+  type AutoEvent,
+  type AutoParam,
+  type Division,
+  type NoteEvent,
+  type Pad,
+  type Project,
+} from "./model.ts";
 import { loadWav, type Sample } from "./wav.ts";
 
 export interface LinkOptions extends HostOptions {
@@ -15,9 +29,49 @@ export interface LinkOptions extends HostOptions {
   onChange?: () => void;
 }
 
-/** What the engine needs to hear about, besides pads. */
+/** What the engine needs to hear about, besides pads and sequences. */
 function kitKey(p: Project): string {
-  return JSON.stringify([p.bpm, p.mainVolume, p.kitVolumeDb, p.fullLevel, p.sixteenLevels, p.knobFx.on, p.knobFx.bypass]);
+  return JSON.stringify([p.mainVolume, p.kitVolumeDb, p.fullLevel, p.sixteenLevels, p.knobFx.on, p.knobFx.bypass]);
+}
+
+function insertByTick<T extends { tick: number }>(list: T[], item: T): void {
+  let at = list.length;
+  while (at > 0 && list[at - 1].tick > item.tick) at--;
+  list.splice(at, 0, item);
+}
+
+/**
+ * Applies what the engine recorded (notes, automation, erases) to the
+ * project. Returns the indices of the sequences that changed.
+ */
+export function applyEngineEvents(project: Project, events: EngineEvent[]): Set<number> {
+  const changed = new Set<number>();
+  for (const ev of events) {
+    if (ev.type === "note") {
+      const e = ev as Extract<EngineEvent, { type: "note" }>;
+      const seq = project.sequences[e.seq];
+      if (!seq) continue;
+      const note: NoteEvent = { tick: e.tick, pad: e.pad, vel: e.vel, dur: e.dur };
+      if (e.slice !== undefined) note.slice = e.slice;
+      insertByTick(seq.events, note);
+      changed.add(e.seq);
+    } else if (ev.type === "auto") {
+      const e = ev as Extract<EngineEvent, { type: "auto" }>;
+      const seq = project.sequences[e.seq];
+      if (!seq) continue;
+      const auto: AutoEvent = { tick: e.tick, pad: e.pad, param: e.param as AutoParam, value: e.value };
+      insertByTick(seq.automation, auto);
+      changed.add(e.seq);
+    } else if (ev.type === "erase") {
+      const e = ev as Extract<EngineEvent, { type: "erase" }>;
+      const seq = project.sequences[e.seq];
+      if (!seq) continue;
+      const ticks = new Set(e.ticks);
+      seq.events = seq.events.filter((n) => n.pad !== e.pad || !ticks.has(n.tick));
+      changed.add(e.seq);
+    }
+  }
+  return changed;
 }
 
 export class EngineLink {
@@ -27,13 +81,22 @@ export class EngineLink {
   private loaded = new Set<string>();
   private loading = new Set<string>();
   private padKeys: string[] = [];
+  private seqKeys: string[] = [];
   private kit = "";
+  private transportKey = "";
   private knobPads = "";
+  private recOffset = -1;
+  /** The project the last sync saw; drained engine events are applied to it. */
+  private project: Project | null = null;
+  /** Decoded audio by library id, for offline renders. */
+  readonly buffers = new Map<string, Audio>();
   private held = new Map<number, ChildProcess>();
   private root: string;
   private onChange: () => void;
   /** Told when a sample file cannot be decoded. */
   onError: (message: string) => void = () => {};
+  /** A metronome click the engine could not play itself (afplay fallback). */
+  onClick: (accent: boolean) => void = () => {};
   lastError: string | null = null;
 
   constructor(opts: LinkOptions) {
@@ -43,6 +106,39 @@ export class EngineLink {
 
   async start(opts: HostOptions = {}): Promise<void> {
     this.host = await EngineHost.start(opts);
+    this.host.onEvents((events) => this.applyEvents(events));
+    let transport = "";
+    this.host.onStatus((status) => {
+      const key = `${status.playing}${status.recording}${status.armed}${status.countIn}${status.sequence}${status.queued}${status.songPos}`;
+      if (key !== transport) {
+        transport = key;
+        this.onChange();
+      }
+      const frames = Math.round((status.latencyMs / 1000) * SR);
+      const heard = status.sink === "native" || status.sink === "ffmpeg";
+      if (heard && frames !== this.recOffset) {
+        this.recOffset = frames;
+        this.host?.send({ type: "seqConfig", recOffset: frames });
+      }
+    });
+  }
+
+  /** Recorded notes, automation and erases from the engine go into the synced project. */
+  applyEvents(events: EngineEvent[]): void {
+    const project = this.project;
+    if (!project) return;
+    if (this.fallback) {
+      for (const ev of events) {
+        if (ev.type === "hit") {
+          const e = ev as Extract<EngineEvent, { type: "hit" }>;
+          this.afplayHit(project, e.pad, e.vel, e.slice);
+        } else if (ev.type === "click") this.onClick((ev as { accent: boolean }).accent);
+      }
+    }
+    const changed = applyEngineEvents(project, events);
+    // The engine already has these edits: record them as sent so they are not echoed back.
+    for (const index of changed) this.seqKeys[index] = JSON.stringify(project.sequences[index]);
+    if (changed.size > 0) this.onChange();
   }
 
   /** True when every hit goes through afplay instead of the engine. */
@@ -81,21 +177,37 @@ export class EngineLink {
     for (const id of this.loaded) this.host?.send({ type: "freeSample", id });
     this.loaded.clear();
     this.display.clear();
+    this.buffers.clear();
     this.padKeys = [];
   }
 
   /** Brings the engine up to date with the project. Cheap when nothing changed. */
   sync(project: Project): void {
+    this.project = project;
     this.loadSamples(project);
     const host = this.host;
     if (!host) return;
     const kit = kitKey(project);
+    const transport = JSON.stringify([seqConfigOf(project), this.fallback]);
     if (this.padKeys.length === 0) {
       host.send({ type: "setProject", project });
+      host.send({ type: "seqConfig", echoHits: this.fallback });
       this.padKeys = project.pads.map((p) => JSON.stringify(p));
+      this.seqKeys = project.sequences.map((s) => JSON.stringify(s));
       this.kit = kit;
+      this.transportKey = transport;
       this.knobPads = JSON.stringify(project.knobFx.pads);
       return;
+    }
+    project.sequences.forEach((seq, i) => {
+      const key = JSON.stringify(seq);
+      if (key === this.seqKeys[i]) return;
+      this.seqKeys[i] = key;
+      host.send({ type: "setSequence", index: i, sequence: seq });
+    });
+    if (transport !== this.transportKey) {
+      this.transportKey = transport;
+      host.send({ type: "seqConfig", ...seqConfigOf(project), echoHits: this.fallback });
     }
     project.pads.forEach((pad, i) => {
       const key = JSON.stringify(pad);
@@ -106,7 +218,6 @@ export class EngineLink {
     const kitChanged = kit !== this.kit;
     if (kitChanged) {
       this.kit = kit;
-      host.send({ type: "bpm", bpm: project.bpm });
       host.send({ type: "mainVolume", value: project.mainVolume });
       host.send({ type: "kitVolume", db: project.kitVolumeDb });
       host.send({ type: "fullLevel", on: project.fullLevel });
@@ -121,7 +232,7 @@ export class EngineLink {
   }
 
   private loadSamples(project: Project): void {
-    if (!this.host || this.fallback) return;
+    if (!this.host) return;
     const used = new Set(project.pads.map((p) => p.sample).filter((id): id is string => !!id));
     for (const id of used) {
       if (this.loaded.has(id) || this.loading.has(id)) continue;
@@ -138,6 +249,7 @@ export class EngineLink {
     const direct = readWav(path);
     if (direct) {
       host.send({ type: "loadSample", id, l: direct.l, r: direct.r });
+      this.buffers.set(id, direct);
       this.loaded.add(id);
       return;
     }
@@ -145,6 +257,7 @@ export class EngineLink {
     decodeFile(path)
       .then((audio) => {
         host.send({ type: "loadSample", id, l: audio.l, r: audio.r });
+        this.buffers.set(id, audio);
         this.loaded.add(id);
       })
       .catch((err: Error) => {
@@ -158,10 +271,12 @@ export class EngineLink {
   }
 
   padDown(project: Project, pad: number, vel: number, slice?: number): void {
-    if (!this.fallback) {
-      this.host?.send({ type: "padDown", pad, vel, ...(slice === undefined ? {} : { slice }) });
-      return;
-    }
+    // The engine records and repeats hits even when its output is silent.
+    this.host?.send({ type: "padDown", pad, vel, ...(slice === undefined ? {} : { slice }) });
+    if (this.fallback) this.afplayHit(project, pad, vel, slice);
+  }
+
+  private afplayHit(project: Project, pad: number, vel: number, slice?: number): void {
     const own = project.pads[pad];
     const six = project.sixteenLevels;
     const p = six.on ? project.pads[six.pad] : own;
@@ -185,10 +300,8 @@ export class EngineLink {
   }
 
   padUp(pad: number): void {
-    if (!this.fallback) {
-      this.host?.send({ type: "padUp", pad });
-      return;
-    }
+    this.host?.send({ type: "padUp", pad });
+    if (!this.fallback) return;
     this.held.get(pad)?.kill("SIGKILL");
     this.held.delete(pad);
   }
@@ -201,6 +314,64 @@ export class EngineLink {
     }
     if (!this.loaded.has(id) && !this.loading.has(id)) this.loadFile(id, path);
     this.host?.send({ type: "preview", id, gainDb });
+  }
+
+  // ---- transport (the engine's sequencer; the status reports where it is) ----
+
+  private cmdId = 0;
+  private sendTransport(cmd: EngineCommand): void {
+    if (!this.host) return;
+    this.host.send({ ...cmd, id: ++this.cmdId });
+  }
+  /** False until the engine's status reflects the last transport command sent. */
+  get transportSettled(): boolean {
+    return (this.status?.cmdId ?? 0) >= this.cmdId;
+  }
+
+  /** PLAY from the top, or CONTINUE from the playhead. */
+  play(cont = false): void {
+    this.sendTransport({ type: "play", continue: cont });
+  }
+  /** Song playback from entry `from` (0 = the top). */
+  playSong(from = 0): void {
+    this.sendTransport({ type: "playSong", from });
+  }
+  /** STOP; `all` (a double STOP) also silences every voice. */
+  stop(all = false): void {
+    this.sendTransport({ type: "stop" });
+    if (all) this.stopAll();
+  }
+  /** SEQ RECORD: arms while stopped, punches in/out while playing; no argument toggles. */
+  record(on?: boolean): void {
+    this.sendTransport({ type: "record", ...(on === undefined ? {} : { on }) });
+  }
+  /** Picks a sequence; while playing it is queued for the end of the current one. */
+  selectSequence(index: number): void {
+    this.sendTransport({ type: "selectSequence", index });
+  }
+  /** Moves the playhead by `delta` ticks (or to `tick`), wrapping in the sequence. */
+  locate(delta: number, tick?: number): void {
+    this.sendTransport({ type: "locate", ...(tick === undefined ? { delta } : { tick }) });
+  }
+  noteRepeat(on: boolean, division?: Division): void {
+    this.sendTransport({ type: "noteRepeat", on, ...(division ? { division } : {}) });
+  }
+  /** Hold ERASE + pad while playing: the pad's events are erased as the playhead passes. */
+  eraseHold(pad: number, on: boolean): void {
+    this.host?.send({ type: "eraseHold", pad, on });
+  }
+  /** A knob or fader moved a pad parameter; recorded as automation while recording. */
+  automate(pad: number, param: AutoParam, value: number): void {
+    this.host?.send({ type: "automate", pad, param, value });
+  }
+  /** SHIFT+SEQ RECORD: the last loop's pad hits become events. */
+  recall(): void {
+    this.sendTransport({ type: "seqRecall" });
+  }
+
+  /** Renders a sequence or the song in a worker with the loaded samples. */
+  render(project: Project, opts: RenderOptions, onProgress?: Progress): Promise<RenderResult> {
+    return renderInWorker(project, this.buffers, opts, onProgress);
   }
 
   stopAll(): void {
