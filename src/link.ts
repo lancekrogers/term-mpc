@@ -6,7 +6,7 @@ import { isAbsolute, join } from "node:path";
 import { decodeFile, readWav } from "./audiofile.ts";
 import { playFile, triggerSample, type PadSound } from "./audio.ts";
 import { EngineHost, type HostOptions, type HostStatus } from "./engine/host.ts";
-import { dbToGain, type Pad, type Project } from "./model.ts";
+import { dbToGain, PADS_PER_BANK, velocityGain, type Pad, type Project } from "./model.ts";
 import { loadWav, type Sample } from "./wav.ts";
 
 export interface LinkOptions extends HostOptions {
@@ -32,6 +32,8 @@ export class EngineLink {
   private held = new Map<number, ChildProcess>();
   private root: string;
   private onChange: () => void;
+  /** Told when a sample file cannot be decoded. */
+  onError: (message: string) => void = () => {};
   lastError: string | null = null;
 
   constructor(opts: LinkOptions) {
@@ -147,6 +149,7 @@ export class EngineLink {
       })
       .catch((err: Error) => {
         this.lastError = err.message;
+        this.onError(`could not read ${path}: ${err.message}`);
       })
       .finally(() => {
         this.loading.delete(id);
@@ -159,11 +162,21 @@ export class EngineLink {
       this.host?.send({ type: "padDown", pad, vel, ...(slice === undefined ? {} : { slice }) });
       return;
     }
-    const p = project.pads[pad];
+    const own = project.pads[pad];
+    const six = project.sixteenLevels;
+    const p = six.on ? project.pads[six.pad] : own;
     const sample = this.sample(project, p?.sample ?? null);
-    if (!p || !sample || p.mute) return;
+    if (!own || !p || !sample || own.mute || p.mute) return;
     const snd = padSound(p, slice);
-    snd.level *= project.mainVolume * project.mainVolume * dbToGain(project.kitVolumeDb);
+    let velocity = project.fullLevel ? 127 : vel;
+    if (six.on) {
+      // The same ramps as the engine, within afplay's tune and low-pass range.
+      const n = (pad % PADS_PER_BANK) + 1;
+      if (six.type === "velocity") velocity = Math.round((127 * n) / 16);
+      else if (six.type === "tune") snd.tune = Math.min(1, Math.max(0, snd.tune + (n - 4) / 24));
+      else snd.filter = (n <= 8 ? (p.cutoff * n) / 8 : p.cutoff + ((127 - p.cutoff) * (n - 8)) / 8) / 127;
+    }
+    snd.level *= velocityGain(velocity, p.velSens) * project.mainVolume * project.mainVolume * dbToGain(project.kitVolumeDb);
     const child = triggerSample(sample, snd, () => this.onChange());
     if (p.noteOn) {
       this.held.get(pad)?.kill("SIGKILL");

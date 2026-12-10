@@ -2536,6 +2536,10 @@ async function main(): Promise<void> {
     appRef?.redraw();
   });
   backend = audioBackend();
+  link.onError = (message) => {
+    state.status = message;
+    appRef?.redraw();
+  };
   const loaded = loadState(state);
   await link.start();
   syncEngine(state);

@@ -169,6 +169,13 @@ test("with no sink, pads fall back to afplay and Note On kills it on release", a
   link.padUp(0);
   await new Promise((r) => setTimeout(r, 200));
   assert.throws(() => process.kill(pid, 0), "the held afplay is gone after release");
+
+  // 16 Levels: an empty pad plays the source pad's sample.
+  p.pads[0].noteOn = false;
+  p.sixteenLevels = { on: true, type: "tune", pad: 0 };
+  link.padDown(p, 7, 100);
+  for (let i = 0; i < 40 && pids().length < 2; i++) await new Promise((r) => setTimeout(r, 50));
+  assert.equal(pids().length, 2, "the empty pad 8 sounded through 16 Levels");
   await link.close();
 });
 
