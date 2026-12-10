@@ -181,6 +181,7 @@ export function updateStream(state: State, leaving = false): void {
       if (error) state.status = `input ${src.label}: ${error}`;
       rt.appRef?.redraw();
     },
+    src.source,
   );
   ui.stream = stream;
 }
