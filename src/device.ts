@@ -326,9 +326,10 @@ export function drawDevice(frame: Frame, rect: Rect, model: DeviceModel): { lcd:
       });
     });
   }
+  // Pad 1 (index 0) is bottom-left, pad 16 top-right.
   for (let i = 0; i < 16; i++) {
-    const pr: Rect = { x: gridX + (i % 4) * (padW + padGap), y: rowY(Math.floor(i / 4)), columns: padW, rows: padH };
-    if (pr.y + pr.rows > eraseY) break;
+    const pr: Rect = { x: gridX + (i % 4) * (padW + padGap), y: rowY(3 - Math.floor(i / 4)), columns: padW, rows: padH };
+    if (pr.y + pr.rows > eraseY) continue;
     padCell(
       frame,
       pr,

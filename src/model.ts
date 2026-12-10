@@ -641,7 +641,12 @@ export function readProject(path: string): LoadedProject {
     return { project: newProject(), extra: {}, loaded: false, migrated: false };
   }
   const { project, migrated } = parseProject(raw);
-  const extra = isObj(raw) && isObj(raw.app) ? raw.app : {};
+  let extra: Raw = {};
+  if (isObj(raw) && isObj(raw.app)) extra = raw.app;
+  else if (migrated && isObj(raw)) {
+    // Version 2 kept the app's own settings at the top level.
+    for (const key of ["introSeen", "inputIndex", "inputName"]) if (key in raw) extra[key] = raw[key];
+  }
   return { project, extra, loaded: true, migrated };
 }
 

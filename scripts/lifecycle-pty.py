@@ -1,12 +1,22 @@
 #!/usr/bin/env python3
 """End-to-end lifecycle check: the real term-mpc app in a PTY never leaves children.
 
-Runs the actual app (tui + src/proc.ts together) with a fake afplay that
-records its PID and sleeps, so no audio hardware is needed:
+Runs the actual app (tui, the engine worker and src/proc.ts together) with
+stand-ins that record their PIDs, so no audio hardware is touched:
 
-  A: SIGTERM  - engine and tui both handle it; the engine must defer the exit
-                code to tui (terminal restored) and reap every child (143).
-  B: esc quit - children reaped, exit 0.
+  - a fake output sink (TERM_MPC_SINK_BIN) that prints the helper's ready
+    line and then reads stdin until EOF, and
+  - a fake afplay for the fallback used when no sink starts.
+
+  A: SIGTERM   - exit 143, terminal restored, the sink reaped.
+  B: ctrl+c    - exit 0, the sink reaped, a version 2 state.json saved back
+                 as version 3 (with the app settings kept).
+  C: no sink   - the sink binary is missing, so pads fall back to afplay;
+                 ctrl+c reaps the afplay children.
+
+Every run uses its own state file, record and projects directory under a
+temporary directory (or TERM_MPC_PTY_DIR); the project's state.json is never
+read or written.
 
 A background reader keeps draining the master PTY, the way a real terminal
 does: tui's synchronous stdout writes block the JS thread otherwise, so
@@ -16,6 +26,7 @@ Usage: python3 scripts/lifecycle-pty.py   (or: npm run test:pty)
 """
 import errno
 import fcntl
+import json
 import os
 import pty
 import select
@@ -30,7 +41,28 @@ import threading
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-STATE = os.path.join(ROOT, "state.json")
+
+FAKE_SINK = """#!/bin/sh
+printf "%s\\n" "$$" >> "$TERM_MPC_TEST_PIDS"
+echo "ready 256"
+exec cat > /dev/null
+"""
+FAKE_AFPLAY = """#!/bin/sh
+printf "%s\\n" "$$" >> "$TERM_MPC_TEST_PIDS"
+exec sleep 600
+"""
+
+# What the version 2 app saved: the kick on every pad.
+V2_STATE = {
+    "version": 2,
+    "bpm": 100,
+    "introSeen": True,
+    "inputIndex": 3,
+    "inputName": "pty test input",
+    "kit": {"pads": [0] * 16},
+    "patterns": [[[False] * 16 for _ in range(16)] for _ in range(8)],
+    "library": ["samples/kick.wav"],
+}
 
 
 def pids(path):
@@ -42,9 +74,12 @@ def pids(path):
 def alive(pid):
     try:
         os.kill(pid, 0)
-        return True
     except OSError:
         return False
+    # A zombie still answers kill(0); it is dead for our purposes only once reaped,
+    # and it is never our child, so ask ps.
+    out = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+    return bool(out) and not out.startswith("Z")
 
 
 class Reader(threading.Thread):
@@ -74,16 +109,28 @@ class Reader(threading.Thread):
             self.log.extend(data)
 
 
-def spawn_app(fake, pids_file):
+def write_exec(path, body):
+    with open(path, "w") as f:
+        f.write(body)
+    os.chmod(path, 0o755)
+
+
+def spawn_app(case_dir, pids_file, sink_bin, afplay):
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 100, 100, 0))
     env = dict(
         os.environ,
         TERM="xterm-256color",
-        TERM_MPC_AFPLAY=fake,
+        TERM_MPC_STATE=os.path.join(case_dir, "state.json"),
+        TERM_MPC_RECORD_DIR=os.path.join(case_dir, "rec"),
+        TERM_MPC_PROJECTS_DIR=os.path.join(case_dir, "projects"),
+        TERM_MPC_SINK="native",
+        TERM_MPC_SINK_BIN=sink_bin,
+        TERM_MPC_AFPLAY=afplay,
         TERM_MPC_TEST_PIDS=pids_file,
         TERM_MPC_STUCK_MS="60000",
     )
+    env.pop("TERM_MPC_SMOKE", None)
     proc = subprocess.Popen(
         [os.environ.get("NODE", "node"), "--experimental-strip-types", "src/app.ts"],
         stdin=slave,
@@ -115,76 +162,89 @@ def reap(path):
             pass
 
 
+def run_case(name, tmp, sink_bin, afplay, seed, act, failures, want_code):
+    case_dir = os.path.join(tmp, name)
+    os.makedirs(case_dir)
+    state_path = os.path.join(case_dir, "state.json")
+    with open(state_path, "w") as f:
+        json.dump(seed, f)
+    pids_file = os.path.join(case_dir, "pids")
+    open(pids_file, "w").close()
+    proc, master, slave, reader = spawn_app(case_dir, pids_file, sink_bin, afplay)
+    try:
+        wait_for(lambda: b"term-mpc" in reader.log or b"MPC SAMPLE" in reader.log, 15, f"{name}: UI up")
+        act(proc, master, pids_file)
+        code = proc.wait(timeout=8)
+        time.sleep(0.3)
+        live = [p for p in pids(pids_file) if alive(p)]
+        restored = b"\x1b[?1049l" in reader.log
+        print(f"   exit={code} children_seen={len(pids(pids_file))} live_children={len(live)} terminal_restored={restored}")
+        if code != want_code:
+            failures.append(f"{name}: exit {code}, want {want_code}")
+        if live:
+            failures.append(f"{name}: left live children: {live}")
+        if not restored:
+            failures.append(f"{name}: terminal not restored")
+        return state_path
+    finally:
+        reap(pids_file)
+        if proc.poll() is None:
+            proc.kill()
+        os.close(master)
+        os.close(slave)
+
+
 def main():
-    tmp = tempfile.mkdtemp(prefix="term-mpc-pty-")
-    fake = os.path.join(tmp, "afplay")
-    with open(fake, "w") as f:
-        f.write('#!/bin/sh\nprintf "%s\\n" "$$" >> "$TERM_MPC_TEST_PIDS"\nexec sleep 600\n')
-    os.chmod(fake, 0o755)
-    state_backup = os.path.join(tmp, "state.json.bak")
-    if os.path.exists(STATE):
-        shutil.copy(STATE, state_backup)
+    base = os.environ.get("TERM_MPC_PTY_DIR")
+    if base:
+        os.makedirs(base, exist_ok=True)
+    tmp = tempfile.mkdtemp(prefix="term-mpc-pty-", dir=base)
+    sink = os.path.join(tmp, "fake-sink")
+    afplay = os.path.join(tmp, "afplay")
+    write_exec(sink, FAKE_SINK)
+    write_exec(afplay, FAKE_AFPLAY)
 
     failures = []
     try:
-        # --- A: SIGTERM with tui also handling it ---------------------------
-        print("A: SIGTERM (tui + engine both handle it)")
-        pids_a = os.path.join(tmp, "pids-a")
-        open(pids_a, "w").close()
-        proc, master, slave, reader = spawn_app(fake, pids_a)
-        try:
-            wait_for(lambda: b"term-mpc" in reader.log, 10, "UI up")
-            os.write(master, b"1")  # trigger pad 1 -> fake afplay
-            wait_for(lambda: any(alive(p) for p in pids(pids_a)), 3, "voice spawned")
-            os.kill(proc.pid, signal.SIGTERM)
-            code = proc.wait(timeout=5)
-            time.sleep(0.3)
-            live = [p for p in pids(pids_a) if alive(p)]
-            restored = b"\x1b[?1049l" in reader.log
-            print(f"   exit={code} live_children={len(live)} terminal_restored={restored}")
-            if code != 143:
-                failures.append(f"SIGTERM exit {code}, want 143")
-            if live:
-                failures.append(f"SIGTERM left live children: {live}")
-            if not restored:
-                failures.append("SIGTERM: terminal not restored (engine exited before tui?)")
-        finally:
-            reap(pids_a)
-            if proc.poll() is None:
-                proc.kill()
-            os.close(master)
-            os.close(slave)
+        print("A: SIGTERM with the engine and its sink running")
 
-        # --- B: interactive esc quit ----------------------------------------
-        print("B: esc quit")
-        pids_b = os.path.join(tmp, "pids-b")
-        open(pids_b, "w").close()
-        proc, master, slave, reader = spawn_app(fake, pids_b)
-        try:
-            wait_for(lambda: b"term-mpc" in reader.log, 10, "UI up")
+        def act_a(proc, master, pids_file):
+            wait_for(lambda: any(alive(p) for p in pids(pids_file)), 10, "A: sink started")
             os.write(master, b"1")
-            wait_for(lambda: any(alive(p) for p in pids(pids_b)), 3, "voice spawned")
-            os.write(master, b"\x1b")  # esc = quit (saves)
-            code = proc.wait(timeout=5)
-            time.sleep(0.3)
-            live = [p for p in pids(pids_b) if alive(p)]
-            restored = b"\x1b[?1049l" in reader.log
-            print(f"   exit={code} live_children={len(live)} terminal_restored={restored}")
-            if code != 0:
-                failures.append(f"esc quit exit {code}, want 0")
-            if live:
-                failures.append(f"esc quit left live children: {live}")
-            if not restored:
-                failures.append("esc quit: terminal not restored")
-        finally:
-            reap(pids_b)
-            if proc.poll() is None:
-                proc.kill()
-            os.close(master)
-            os.close(slave)
+            time.sleep(0.2)
+            os.kill(proc.pid, signal.SIGTERM)
+
+        run_case("a", tmp, sink, afplay, V2_STATE, act_a, failures, 143)
+
+        print("B: ctrl+c quit, version 2 state saved as version 3")
+
+        def act_b(proc, master, pids_file):
+            wait_for(lambda: any(alive(p) for p in pids(pids_file)), 10, "B: sink started")
+            os.write(master, b"z")
+            time.sleep(0.2)
+            os.write(master, b"\x03")
+
+        state_b = run_case("b", tmp, sink, afplay, V2_STATE, act_b, failures, 0)
+        saved = json.load(open(state_b))
+        app = saved.get("app", {})
+        print(f"   saved version={saved.get('version')} pad1={saved['pads'][0].get('sample')} app={app}")
+        if saved.get("version") != 3:
+            failures.append(f"B: saved version {saved.get('version')}, want 3")
+        if saved["pads"][12].get("sample") != "kick":
+            failures.append("B: the v2 top-left kick is not on pad 13")
+        if app.get("inputIndex") != 3 or app.get("introSeen") is not True:
+            failures.append(f"B: app settings lost: {app}")
+
+        print("C: no sink, afplay fallback")
+
+        def act_c(proc, master, pids_file):
+            time.sleep(0.5)
+            os.write(master, b"1")
+            wait_for(lambda: any(alive(p) for p in pids(pids_file)), 5, "C: afplay voice spawned")
+            os.write(master, b"\x03")
+
+        run_case("c", tmp, os.path.join(tmp, "no-such-sink"), afplay, V2_STATE, act_c, failures, 0)
     finally:
-        if os.path.exists(state_backup):
-            shutil.copy(state_backup, STATE)
         shutil.rmtree(tmp, ignore_errors=True)
 
     if failures:
@@ -192,7 +252,7 @@ def main():
         for failure in failures:
             print("  -", failure)
         return 1
-    print("PASS: SIGTERM defers to tui (143 + restore + children reaped); esc quit reaped children")
+    print("PASS: SIGTERM 143 and ctrl+c 0 both reap the sink; v2 state saved as v3; afplay fallback reaped")
     return 0
 
 

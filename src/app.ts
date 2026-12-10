@@ -7,11 +7,12 @@
 //   F4 SEQ     - 16 tracks x steps sequencer, sequences are the building blocks
 //   F5 SONG    - a list of sequences; play the chain
 //
-// Pads are always visible and (except in RECORD mode) always playable.
-// Audio: afplay one-shots; START/FILTER segments pre-rendered via ffmpeg.
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import type { ChildProcess } from "node:child_process";
-import { isAbsolute, join, relative } from "node:path";
+// Pads are always visible and (except in RECORD mode) always playable. Pad 1
+// is bottom-left, as on the hardware; there are 8 banks (A-H) of 16.
+// Audio: the resident engine (src/engine) via link.ts; afplay only when no
+// output sink can start.
+import { mkdirSync, readdirSync, rmSync } from "node:fs";
+import { join, relative } from "node:path";
 import {
   center,
   createSpring,
@@ -29,8 +30,24 @@ import {
   type Spring,
   type StyleInput,
 } from "tui";
-import { audioBackend, cutoffOf, playFile, rateOf, setAudioErrorHandler, triggerSample, type PadSound } from "./audio.ts";
+import { audioBackend, setAudioErrorHandler } from "./audio.ts";
 import { drawDevice, type Control, type DeviceModel, type PadCell } from "./device.ts";
+import { EngineLink } from "./link.ts";
+import {
+  cloneProject,
+  cutoffHz,
+  dbToGain,
+  defaultPad,
+  libraryId,
+  newProject,
+  PADS_PER_BANK,
+  readProject,
+  saveProject,
+  type ChopType,
+  type NoteEvent,
+  type Pad,
+  type Project,
+} from "./model.ts";
 import { listAudioDevices, startRecording, type AudioDevice, type Recording } from "./sampler.ts";
 import { loadWav, type Sample } from "./wav.ts";
 
@@ -39,17 +56,20 @@ const PROJECT_ROOT = join(import.meta.dirname, "..");
 const RECORD_DIR = process.env.TERM_MPC_RECORD_DIR ?? join(PROJECT_ROOT, "recordings");
 const STATE_PATH = process.env.TERM_MPC_STATE ?? join(PROJECT_ROOT, "state.json");
 const SAMPLE_FILES = ["kick.wav", "snare.wav", "hihat.wav", "clap.wav"];
+const TICK_PATH = join(SAMPLE_DIR, "tick.wav");
 const SMOKE = process.env.TERM_MPC_SMOKE === "1";
 
 const ROWS = 4;
 const COLS = 4;
 const PADS = ROWS * COLS;
-const MAX_STEPS = 32;
 const SEQS = 8;
-const PATTERN_LENGTHS = [4, 8, 16, 32];
-const SWINGS = [0, 0.2, 0.4, 0.6];
+const BAR_CHOICES = [1, 2];
+const STEP_TICKS = 240;
 const REGION_COUNTS = [4, 8, 16];
-const PAD_KEYS = "1234qwerasdfzxcv"; // 4x4 grid, left-to-right, top-to-bottom
+const BANK_NAMES = "ABCDEFGH";
+/** Index = pad number - 1: z x c v are pads 1-4 (bottom row), 1 2 3 4 pads 13-16. */
+const PAD_KEYS = "zxcvasdfqwer1234";
+const KEY_VELOCITY = 100;
 
 const MODES = [
   { id: "sample", key: "f1", label: "SAMPLE" },
@@ -83,33 +103,10 @@ const C = {
   selected: 15,
 } as const;
 
-const samples: Sample[] = SAMPLE_FILES.map((f) => loadWav(join(SAMPLE_DIR, f))).filter(
-  (s): s is Sample => s !== null,
-);
-const metroSample = loadWav(join(SAMPLE_DIR, "tick.wav"));
+const link = new EngineLink({ root: PROJECT_ROOT, onChange: () => appRef?.redraw() });
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 const clampI = (v: number, hi: number) => Math.min(hi, Math.max(0, v));
-
-interface Kit {
-  /** Sample index per pad (global across sequences). */
-  pads: number[];
-  start: number[];
-  end: number[];
-  tune: number[];
-  filter: number[];
-  level: number[];
-  mute: boolean[];
-  /** Play this pad's segment backwards. */
-  reverse: boolean[];
-  /** Sound only while the pad key is held (Note On). */
-  noteOn: boolean[];
-}
-
-interface Snapshot {
-  kit: Kit;
-  patterns: boolean[][][];
-}
 
 interface HitRect extends Rect {
   pad?: number;
@@ -124,22 +121,18 @@ interface BrowseEntry {
 
 interface State {
   mode: Mode;
-  /** Selected pad (0..15). In CHOP mode this is also the selected slice. */
+  /** Selected pad in the current bank, 0 = pad 1 (bottom-left). In CHOP mode also the selected slice. */
   cursor: number;
-  kit: Kit;
-  /** [sequence][pad][step]. */
-  patterns: boolean[][][];
+  /** Current pad bank, 0..7 = A..H. */
+  bank: number;
+  project: Project;
   curSeq: number;
   stepCursor: number;
   // transport
-  bpm: number;
   taps: number[];
   playing: boolean;
   playChain: boolean;
   seqRecord: boolean;
-  metronome: boolean;
-  swing: number;
-  patternLen: number;
   playStart: number;
   nextStepAt: number;
   step: number;
@@ -155,7 +148,6 @@ interface State {
   samplingStart: number;
   samplingTimer: ReturnType<typeof setTimeout> | null;
   recPad: number;
-  recLength: "free" | "seq";
   inputIndex: number | null;
   inputName: string;
   devices: AudioDevice[];
@@ -164,7 +156,6 @@ interface State {
   deviceCursor: number;
   loadingDevices: boolean;
   // song
-  chain: number[];
   seqSel: number;
   songCursor: number;
   songPos: number;
@@ -173,8 +164,8 @@ interface State {
   knobSel: number;
   help: boolean;
   status: string;
-  undo: Snapshot[];
-  redo: Snapshot[];
+  undo: Project[];
+  redo: Project[];
   flash: Spring[];
   padHits: HitRect[];
   modeHits: HitRect[];
@@ -183,16 +174,10 @@ interface State {
   muteMode: boolean;
   /** Slider control id being dragged with the mouse. */
   dragId: string | null;
-  /** Main output volume, 0..1. */
-  master: number;
   /** True while an input self-test is running. */
   testing: boolean;
-  /** 16 Levels: copy the source pad across the grid with a ramp. */
-  sixteen: boolean;
-  sixteenType: "velocity" | "filter" | "tune";
-  sixteenSource: number;
-  /** Note On: pad -> the afplay child held for that pad (killed on release). */
-  noteHeld: Map<number, ChildProcess>;
+  /** Pads held down by a key or the mouse (global index -> key), released on let-go. */
+  held: Map<number, string>;
   // onboarding + diagnostics
   intro: boolean;
   introSeen: boolean;
@@ -203,37 +188,27 @@ interface State {
   browseCursor: number;
 }
 
+/** The built-in kit for a first run: the four drums across bank A. */
+function defaultProject(): Project {
+  const p = newProject("Untitled");
+  const taken = new Set<string>();
+  for (const file of SAMPLE_FILES) p.library.push({ id: libraryId(file, taken), path: relative(PROJECT_ROOT, join(SAMPLE_DIR, file)) });
+  for (let i = 0; i < PADS_PER_BANK; i++) p.pads[i].sample = p.library[i % p.library.length]?.id ?? null;
+  return p;
+}
+
 function makeState(): State {
-  const n = Math.max(1, samples.length);
-  const kit: Kit = {
-    pads: Array.from({ length: PADS }, (_, i) => i % n),
-    start: new Array<number>(PADS).fill(0),
-    end: new Array<number>(PADS).fill(1),
-    tune: new Array<number>(PADS).fill(0.5),
-    filter: new Array<number>(PADS).fill(1),
-    level: new Array<number>(PADS).fill(1),
-    mute: new Array<boolean>(PADS).fill(false),
-    reverse: new Array<boolean>(PADS).fill(false),
-    noteOn: new Array<boolean>(PADS).fill(false),
-  };
-  const patterns = Array.from({ length: SEQS }, () =>
-    Array.from({ length: PADS }, () => new Array<boolean>(MAX_STEPS).fill(false)),
-  );
   return {
     mode: "sample",
     cursor: 0,
-    kit,
-    patterns,
+    bank: 0,
+    project: defaultProject(),
     curSeq: 0,
     stepCursor: 0,
-    bpm: 120,
     taps: [],
     playing: false,
     playChain: false,
     seqRecord: false,
-    metronome: false,
-    swing: 0,
-    patternLen: 16,
     playStart: -1,
     nextStepAt: 0,
     step: -1,
@@ -246,7 +221,6 @@ function makeState(): State {
     samplingStart: 0,
     samplingTimer: null,
     recPad: 0,
-    recLength: "free",
     inputIndex: envInputIndex(),
     inputName: "",
     devices: [],
@@ -254,7 +228,6 @@ function makeState(): State {
     pickMode: "choose",
     deviceCursor: 0,
     loadingDevices: false,
-    chain: [],
     seqSel: 0,
     songCursor: 0,
     songPos: 0,
@@ -271,12 +244,8 @@ function makeState(): State {
     shift: false,
     muteMode: false,
     dragId: null,
-    master: 1,
     testing: false,
-    sixteen: false,
-    sixteenType: "velocity",
-    sixteenSource: 0,
-    noteHeld: new Map(),
+    held: new Map(),
     intro: false,
     introSeen: false,
     audioError: null,
@@ -295,12 +264,27 @@ function envInputIndex(): number | null {
 
 let appRef: { redraw: () => void; exit: (code?: number) => void } | null = null;
 let backend = { afplay: true, ffmpeg: true };
-const onAudioReady = () => appRef?.redraw();
 
-function sampleOf(state: State, pad: number): Sample | undefined {
+/** Global pad index (0..127) of a pad in the current bank. */
+function globalPad(state: State, local: number): number {
+  return state.bank * PADS_PER_BANK + local;
+}
+function padAt(state: State, local: number): Pad {
+  return state.project.pads[globalPad(state, local)];
+}
+/** "A1".."H16": bank letter and hardware pad number. */
+function padName(state: State, local: number): string {
+  return `${BANK_NAMES[state.bank]}${local + 1}`;
+}
+function sixteenOn(state: State): boolean {
+  return state.project.sixteenLevels.on;
+}
+
+function sampleOf(state: State, local: number): Sample | undefined {
   // In 16 Levels every pad shows (and plays) the one source sample.
-  const index = state.sixteen ? state.kit.pads[state.sixteenSource] : state.kit.pads[pad];
-  return samples[index];
+  const six = state.project.sixteenLevels;
+  const pad = six.on ? state.project.pads[six.pad] : padAt(state, local);
+  return link.sample(state.project, pad?.sample ?? null);
 }
 
 function colorOf(sample: Sample | undefined): number {
@@ -311,80 +295,70 @@ function colorOf(sample: Sample | undefined): number {
   return PALETTE[h % PALETTE.length];
 }
 
-function soundOf(state: State, pad: number): PadSound {
-  const k = state.kit;
-  if (state.sixteen) {
-    // 16 Levels: one sample across the grid, ramping per the chosen type
-    // (velocity: level rises across the pads; tune: pad 4 is the original pitch,
-    // pads below go down, pads above go up; filter: 1-8 from min up to the pad's
-    // current cutoff, 9-16 from there up to open).
-    const src = state.sixteenSource;
-    const rel = pad - 3;
-    const tune = rel < 0 ? clamp(0.5 - -rel * (0.5 / 3), 0, 1) : clamp(0.5 + rel * (0.5 / 12), 0, 1);
-    const pivot = k.filter[src];
-    const filter = pad < 8 ? pivot * ((pad + 1) / 8) : pivot + (1 - pivot) * ((pad - 7) / 8);
-    const level = k.level[src] * (0.1 + (0.9 * pad) / (PADS - 1));
-    return {
-      start: k.start[src],
-      end: k.end[src],
-      tune: state.sixteenType === "tune" ? tune : k.tune[src],
-      filter: state.sixteenType === "filter" ? filter : k.filter[src],
-      level: clamp(state.sixteenType === "velocity" ? level : k.level[src], 0.05, 4) * state.master,
-      reverse: k.reverse[src],
-    };
-  }
-  return {
-    start: k.start[pad],
-    end: k.end[pad],
-    tune: k.tune[pad],
-    filter: k.filter[pad],
-    level: clamp(k.level[pad], 0.05, 4) * state.master,
-    reverse: k.reverse[pad],
-  };
-}
-
 function pct(v: number): string {
   return `${Math.round(v * 100)}%`;
+}
+function dbText(db: number): string {
+  return db === -Infinity ? "-INF" : `${db > 0 ? "+" : ""}${db.toFixed(1)}dB`;
+}
+/** 0..1 slider position for -INF, -74..+6 dB. */
+function dbMeter(db: number): number {
+  return db === -Infinity ? 0 : clamp((db + 74) / 80, 0, 1);
+}
+function dbFromMeter(v: number): number {
+  return v <= 0.005 ? -Infinity : Math.round((-74 + v * 80) * 10) / 10;
+}
+function stepDb(db: number, dir: number): number {
+  if (db === -Infinity) return dir > 0 ? -74 : -Infinity;
+  const next = db + dir;
+  return next < -74 ? -Infinity : Math.min(6, next);
+}
+function semiText(pad: Pad): string {
+  return `${pad.semi > 0 ? "+" : ""}${pad.semi}st`;
+}
+function cutoffText(pad: Pad): string {
+  return pad.filterType === "off" ? "open" : `${Math.round(cutoffHz(pad.cutoff))}`;
+}
+
+// ---------------------------------------------------------------------------
+// Sequences: the frame-driven step sequencer reads and writes 960 PPQ events.
+// ---------------------------------------------------------------------------
+
+function curSequence(state: State) {
+  return state.project.sequences[state.curSeq];
+}
+/** Steps (16ths) in the current sequence. */
+function patternLen(state: State): number {
+  return curSequence(state).bars * 16;
+}
+function stepOn(state: State, seq: number, pad: number, step: number): boolean {
+  const lo = step * STEP_TICKS;
+  return state.project.sequences[seq].events.some((e) => e.pad === pad && e.tick >= lo && e.tick < lo + STEP_TICKS);
+}
+function addEvent(state: State, pad: number, step: number, vel: number): void {
+  const seq = curSequence(state);
+  const tick = step * STEP_TICKS;
+  if (seq.events.some((e) => e.pad === pad && e.tick === tick)) return;
+  const ev: NoteEvent = { tick, pad, vel, dur: STEP_TICKS };
+  const at = seq.events.findIndex((e) => e.tick > tick);
+  seq.events.splice(at < 0 ? seq.events.length : at, 0, ev);
+}
+function removeEvents(state: State, pad: number, step: number): void {
+  const seq = curSequence(state);
+  const lo = step * STEP_TICKS;
+  seq.events = seq.events.filter((e) => !(e.pad === pad && e.tick >= lo && e.tick < lo + STEP_TICKS));
+}
+function padUsed(state: State, pad: number): boolean {
+  const end = patternLen(state) * STEP_TICKS;
+  return curSequence(state).events.some((e) => e.pad === pad && e.tick < end);
 }
 
 // ---------------------------------------------------------------------------
 // History
 // ---------------------------------------------------------------------------
 
-function snapshot(state: State): Snapshot {
-  return {
-    kit: {
-      pads: [...state.kit.pads],
-      start: [...state.kit.start],
-      end: [...state.kit.end],
-      tune: [...state.kit.tune],
-      filter: [...state.kit.filter],
-      level: [...state.kit.level],
-      mute: [...state.kit.mute],
-      reverse: [...state.kit.reverse],
-      noteOn: [...state.kit.noteOn],
-    },
-    patterns: state.patterns.map((seq) => seq.map((pad) => [...pad])),
-  };
-}
-
-function restore(state: State, snap: Snapshot): void {
-  state.kit = {
-    pads: [...snap.kit.pads],
-    start: [...snap.kit.start],
-    end: [...snap.kit.end],
-    tune: [...snap.kit.tune],
-    filter: [...snap.kit.filter],
-    level: [...snap.kit.level],
-    mute: [...snap.kit.mute],
-    reverse: [...snap.kit.reverse],
-    noteOn: [...snap.kit.noteOn],
-  };
-  state.patterns = snap.patterns.map((seq) => seq.map((pad) => [...pad]));
-}
-
 function pushUndo(state: State): void {
-  state.undo.push(snapshot(state));
+  state.undo.push(cloneProject(state.project));
   if (state.undo.length > 64) state.undo.shift();
   state.redo = [];
 }
@@ -395,8 +369,8 @@ function doUndo(state: State): void {
     state.status = "nothing to undo";
     return;
   }
-  state.redo.push(snapshot(state));
-  restore(state, prev);
+  state.redo.push(cloneProject(state.project));
+  state.project = prev;
   state.status = "undo";
 }
 
@@ -406,8 +380,8 @@ function doRedo(state: State): void {
     state.status = "nothing to redo";
     return;
   }
-  state.undo.push(snapshot(state));
-  restore(state, next);
+  state.undo.push(cloneProject(state.project));
+  state.project = next;
   state.status = "redo";
 }
 
@@ -415,66 +389,66 @@ function doRedo(state: State): void {
 // Playback / transport
 // ---------------------------------------------------------------------------
 
-function fire(state: State, pad: number, select: boolean, silent = false, fromKey = false): void {
-  if (select) state.cursor = pad;
-  const sample = sampleOf(state, pad);
+/** Sends a hit to the engine and flashes the pad if it is in view. */
+function trigger(state: State, pad: number, vel: number, slice?: number): void {
+  link.padDown(state.project, pad, vel, slice);
+  const local = pad - state.bank * PADS_PER_BANK;
+  if (local >= 0 && local < PADS) {
+    state.flash[local].set(1);
+    state.flash[local].to(0);
+  }
+}
+
+/**
+ * Plays a pad of the current bank. `heldKey` is the key (or "mouse") holding
+ * it down, so Note On pads are released when it is let go.
+ */
+function fire(state: State, local: number, select: boolean, heldKey: string | null = null, vel = KEY_VELOCITY): void {
+  if (select) state.cursor = local;
+  const sample = sampleOf(state, local);
   if (!sample) return;
-  state.flash[pad].set(1);
-  state.flash[pad].to(0);
-  if (!SMOKE) {
-    const child = triggerSample(sample, soundOf(state, pad), onAudioReady);
-    // Note On: keep the child for a held key so we can cut it on release.
-    if (fromKey && state.kit.noteOn[pad] && !silent) {
-      const previous = state.noteHeld.get(pad);
-      if (previous) previous.kill("SIGKILL");
-      state.noteHeld.set(pad, child);
-    }
-  }
-  if (silent) return;
-  state.status = `▸ pad ${pad + 1}  ${sample.name}`;
-  if (state.seqRecord && state.playing && state.step >= 0) {
-    state.patterns[state.curSeq][pad][state.step] = true;
-  }
+  const pad = globalPad(state, local);
+  trigger(state, pad, vel);
+  if (heldKey) state.held.set(pad, heldKey);
+  state.status = `▸ pad ${padName(state, local)}  ${sample.name}`;
+  if (state.seqRecord && state.playing && state.step >= 0) addEvent(state, pad, state.step, vel);
+}
+
+function releaseHeld(state: State, pad: number): void {
+  if (!state.held.delete(pad)) return;
+  link.padUp(pad);
 }
 
 /** CHOP mode: pads trigger slices of the source sample. */
-function fireSlice(state: State, pad: number): void {
+function fireSlice(state: State, local: number, heldKey: string | null = null, vel = KEY_VELOCITY): void {
   const count = state.slices.length - 1;
   const source = state.chopSource;
-  if (count < 1 || pad >= count) {
-    fire(state, pad, true); // beyond the last slice: play the whole sample
+  if (count < 1 || local >= count) {
+    fire(state, local, true, heldKey, vel); // beyond the last slice: play the whole sample
     return;
   }
-  state.cursor = pad;
+  state.cursor = local;
   const sample = sampleOf(state, source);
   if (!sample) return;
-  state.flash[pad].set(1);
-  state.flash[pad].to(0);
-  const k = state.kit;
-  const base = k.start[source];
-  const window = Math.max(0.02, k.end[source] - base);
-  const snd: PadSound = {
-    start: base + state.slices[pad] * window,
-    end: base + state.slices[pad + 1] * window,
-    tune: k.tune[source],
-    filter: k.filter[source],
-    level: k.level[source],
-  };
-  if (!SMOKE) triggerSample(sample, snd, onAudioReady);
-  state.status = `▸ slice ${pad + 1}/${count}  (${sample.name})`;
+  state.flash[local].set(1);
+  state.flash[local].to(0);
+  const pad = globalPad(state, source);
+  link.padDown(state.project, pad, vel, local);
+  if (heldKey) state.held.set(pad, heldKey);
+  state.status = `▸ slice ${local + 1}/${count}  (${sample.name})`;
 }
 
 function playClick(accent: boolean): void {
-  if (SMOKE || !metroSample) return;
-  playFile(metroSample.path, metroSample.gain * (accent ? 1 : 0.55), metroSample.duration);
+  if (SMOKE) return;
+  link.preview("__metronome", TICK_PATH, accent ? 0 : -5);
 }
 
 function fireStep(state: State, step: number): void {
-  const pattern = state.patterns[state.curSeq];
-  for (let pad = 0; pad < PADS; pad++) {
-    if (pattern[pad][step] && !state.kit.mute[pad]) fire(state, pad, false, true);
+  const lo = step * STEP_TICKS;
+  for (const e of curSequence(state).events) {
+    if (e.tick >= lo && e.tick < lo + STEP_TICKS) trigger(state, e.pad, e.vel, e.slice);
   }
-  if (state.metronome && step % 4 === 0) playClick(step === 0);
+  if (state.project.metronome !== "off" && step % 4 === 0) playClick(step === 0);
 }
 
 function advanceTransport(state: State, frame: Frame): void {
@@ -485,19 +459,22 @@ function advanceTransport(state: State, frame: Frame): void {
     state.nextStepAt = frame.time;
     state.step = -1;
   }
-  const stepMs = 60000 / state.bpm / 4;
+  const stepMs = 60000 / state.project.bpm / 4;
+  const swing = (state.project.rtSwing - 50) / 50;
+  const song = state.project.song;
   let guard = 0;
   while (frame.time >= state.nextStepAt && guard++ < 8) {
     const prev = state.step;
-    const next = (prev + 1) % state.patternLen;
-    if (next === 0 && prev === state.patternLen - 1 && state.playChain && state.chain.length > 1) {
-      state.songPos = (state.songPos + 1) % state.chain.length;
-      state.curSeq = state.chain[state.songPos];
-      state.stepCursor = Math.min(state.stepCursor, state.patternLen - 1);
+    const len = patternLen(state);
+    const next = (prev + 1) % len;
+    if (next === 0 && prev === len - 1 && state.playChain && song.length > 1) {
+      state.songPos = (state.songPos + 1) % song.length;
+      state.curSeq = song[state.songPos];
+      state.stepCursor = Math.min(state.stepCursor, patternLen(state) - 1);
     }
     state.step = next;
     fireStep(state, next);
-    state.nextStepAt += stepMs * (next % 2 === 0 ? 1 + state.swing : 1 - state.swing);
+    state.nextStepAt += stepMs * (next % 2 === 0 ? 1 + swing : 1 - swing);
   }
   if (state.nextStepAt < frame.time - stepMs * 4) state.nextStepAt = frame.time;
 }
@@ -510,14 +487,15 @@ function togglePlay(state: State): void {
     state.status = "■ stop";
     return;
   }
+  const song = state.project.song;
   if (state.mode === "song") {
-    if (state.chain.length === 0) {
+    if (song.length === 0) {
       state.status = "song is empty — enter adds a sequence";
       return;
     }
     state.playChain = true;
-    state.songPos = clampI(state.songCursor, state.chain.length - 1);
-    state.curSeq = state.chain[state.songPos];
+    state.songPos = clampI(state.songCursor, song.length - 1);
+    state.curSeq = song[state.songPos];
   } else {
     state.playChain = false;
   }
@@ -544,17 +522,25 @@ function toggleSeqRecord(state: State): void {
   state.status = "● recording SEQ — play pads";
 }
 
-function moveCursor(state: State, dr: number, dc: number): void {
-  const r = (Math.floor(state.cursor / COLS) + dr + ROWS) % ROWS;
-  const c = ((state.cursor % COLS) + dc + COLS) % COLS;
+/** Arrow keys over the pads: up is toward pads 13-16 (the top row). */
+function moveCursor(state: State, up: number, right: number): void {
+  const r = (Math.floor(state.cursor / COLS) + up + ROWS) % ROWS;
+  const c = ((state.cursor % COLS) + right + COLS) % COLS;
   state.cursor = r * COLS + c;
   const sample = sampleOf(state, state.cursor);
-  state.status = `pad ${state.cursor + 1}  ${sample?.name ?? ""}`;
+  state.status = `pad ${padName(state, state.cursor)}  ${sample?.name ?? ""}`;
 }
 
 function switchSeq(state: State, seq: number): void {
   state.curSeq = clampI(seq, SEQS - 1);
+  state.stepCursor = Math.min(state.stepCursor, patternLen(state) - 1);
   state.status = `SEQ ${state.curSeq + 1}`;
+}
+
+/** PAD BANK: next bank, or the previous one with SHIFT. */
+function switchBank(state: State, dir: number): void {
+  state.bank = (state.bank + dir + BANK_NAMES.length) % BANK_NAMES.length;
+  state.status = `pad bank ${BANK_NAMES[state.bank]}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -563,7 +549,7 @@ function switchSeq(state: State, seq: number): void {
 
 function setMode(state: State, mode: Mode): void {
   if (state.mode === mode) return;
-  state.sixteen = false; // 16 Levels is a SAMPLE-mode pad behaviour
+  state.project.sixteenLevels.on = false; // 16 Levels is a SAMPLE-mode pad behaviour
   if (state.mode === "record" && state.sampling) finishSample(state);
   state.mode = mode;
   state.knobPage = 0;
@@ -587,7 +573,19 @@ function setMode(state: State, mode: Mode): void {
 // Chop
 // ---------------------------------------------------------------------------
 
+/** Mirrors the on-screen slices into the source pad so the engine plays them. */
+function storeChop(state: State): void {
+  const pad = padAt(state, state.chopSource);
+  const type: ChopType = state.chopType === "threshold" ? "threshold" : (`regions${state.regions}` as ChopType);
+  pad.chop = { on: true, type, threshold: Math.round(state.threshold * 100), points: state.slices.slice(0, -1) };
+}
+
 function computeSlices(state: State): void {
+  computeSliceBounds(state);
+  storeChop(state);
+}
+
+function computeSliceBounds(state: State): void {
   if (state.chopType === "regions") {
     state.slices = Array.from({ length: state.regions + 1 }, (_, i) => i / state.regions);
     return;
@@ -597,9 +595,9 @@ function computeSlices(state: State): void {
     state.slices = [0, 1];
     return;
   }
-  const k = state.kit;
-  const base = k.start[state.chopSource];
-  const window = Math.max(0.05, k.end[state.chopSource] - base);
+  const src = padAt(state, state.chopSource);
+  const base = src.start;
+  const window = Math.max(0.05, src.end - base);
   const peaks = sample.peaks;
   const max = peaks.reduce((m, v) => (v > m ? v : m), 0) || 1;
   const thr = clamp(state.threshold, 0.05, 0.95);
@@ -622,7 +620,11 @@ function computeSlices(state: State): void {
 // ---------------------------------------------------------------------------
 
 function seqSeconds(state: State): number {
-  return (state.patternLen * 60) / state.bpm / 4;
+  return (patternLen(state) * 60) / state.project.bpm / 4;
+}
+
+function globalName(pad: number): string {
+  return `${BANK_NAMES[Math.floor(pad / PADS_PER_BANK)]}${(pad % PADS_PER_BANK) + 1}`;
 }
 
 function openPicker(state: State, mode: "record" | "choose"): void {
@@ -702,7 +704,8 @@ function handlePickerKey(state: State, key: Key): boolean {
   return true;
 }
 
-function recordTap(state: State, pad: number): void {
+function recordTap(state: State, local: number): void {
+  const pad = globalPad(state, local);
   if (state.sampling) {
     if (state.recPad === pad) {
       finishSample(state);
@@ -730,11 +733,11 @@ function startSample(state: State, pad: number): void {
   }
   pushUndo(state);
   const path = join(RECORD_DIR, `rec-${Date.now()}.wav`);
-  const max = state.recLength === "seq" ? Math.min(30, Math.max(2, seqSeconds(state))) : 30;
+  const max = state.project.record.length === "seq" ? Math.min(30, Math.max(2, seqSeconds(state))) : 30;
   state.sampling = startRecording(path, state.inputIndex, max + 3);
   state.samplingStart = Date.now();
   state.recPad = pad;
-  state.status = `● recording pad ${pad + 1} — tap it again to stop`;
+  state.status = `● recording pad ${globalName(pad)} — tap it again to stop`;
   const rec = state.sampling;
   // Stop ourselves at the chosen length (ffmpeg's own cap is a safety net).
   state.samplingTimer = setTimeout(() => {
@@ -758,23 +761,24 @@ function finishSample(state: State, then?: () => void): void {
   state.status = "reading sample…";
   rec.stop().then((res) => {
     const s = res.ok ? loadWav(rec.path) : null;
+    const name = globalName(recPad);
     if (s) {
-      samples.push(s);
-      state.kit.pads[recPad] = samples.length - 1;
       const rel = relative(PROJECT_ROOT, rec.path);
+      assignFile(state, recPad, rel, s);
       const silent = Math.max(...s.peaks) < 0.01;
       if (silent) {
         state.status = isSystemName(state.inputName)
-          ? `pad ${recPad + 1}: SILENT. System audio must be routed through a loopback — in Audio MIDI Setup make a Multi-Output Device (BlackHole 16ch + your speakers) and select it, or run eqMac / Background Music. ctrl+t tests it.`
-          : `recorded pad ${recPad + 1} — silent, try another input (i) · ${rel}`;
+          ? `pad ${name}: SILENT. System audio must be routed through a loopback — in Audio MIDI Setup make a Multi-Output Device (BlackHole 16ch + your speakers) and select it, or run eqMac / Background Music. ctrl+t tests it.`
+          : `recorded pad ${name} — silent, try another input (i) · ${rel}`;
       } else if (s.duration < elapsed * 0.45) {
-        state.status = `pad ${recPad + 1}: only ${s.duration.toFixed(2)}s of ${elapsed.toFixed(1)}s captured — check the input (i)`;
+        state.status = `pad ${name}: only ${s.duration.toFixed(2)}s of ${elapsed.toFixed(1)}s captured — check the input (i)`;
       } else {
-        state.status = `recorded → pad ${recPad + 1} · ${s.duration.toFixed(2)}s @${s.sampleRate}Hz · ${rel}`;
+        state.status = `recorded → pad ${name} · ${s.duration.toFixed(2)}s @${s.sampleRate}Hz · ${rel}`;
       }
     } else {
       state.status = `record failed: ${res.error ?? "unknown"} (i to pick input)`;
     }
+    syncEngine(state);
     appRef?.redraw();
     then?.();
   });
@@ -785,119 +789,149 @@ function finishSample(state: State, then?: () => void): void {
 // ---------------------------------------------------------------------------
 
 function songInsert(state: State): void {
-  if (state.chain.length >= 16) {
+  const song = state.project.song;
+  if (song.length >= 16) {
     state.status = "song is full (16 parts)";
     return;
   }
-  state.chain.splice(state.songCursor, 0, state.curSeq);
+  song.splice(state.songCursor, 0, state.curSeq);
   state.songCursor++;
-  state.status = `song: ${state.chain.map((s) => s + 1).join(" → ")}`;
+  state.status = `song: ${song.map((s) => s + 1).join(" → ")}`;
 }
 
 function songRemove(state: State): void {
-  if (state.chain.length === 0) return;
-  state.chain.splice(state.songCursor, 1);
-  state.songCursor = clampI(state.songCursor, Math.max(0, state.chain.length - 1));
-  state.status = `song: ${state.chain.length} parts`;
+  const song = state.project.song;
+  if (song.length === 0) return;
+  song.splice(state.songCursor, 1);
+  state.songCursor = clampI(state.songCursor, Math.max(0, song.length - 1));
+  state.status = `song: ${song.length} parts`;
 }
 
 function seqHasNotes(state: State, seq: number): boolean {
-  return state.patterns[seq].some((pad) => pad.some(Boolean));
+  return state.project.sequences[seq].events.length > 0;
 }
 
 // ---------------------------------------------------------------------------
 // Editing
 // ---------------------------------------------------------------------------
 
+/** Brings the engine up to date with the project after an edit. */
+function syncEngine(state: State): void {
+  link.sync(state.project);
+}
+
+/** Puts a file on a pad, adding it to the project library if it is new. */
+function assignFile(state: State, pad: number, path: string, display?: Sample): void {
+  const lib = state.project.library;
+  let entry = lib.find((e) => e.path === path);
+  if (!entry) {
+    entry = { id: libraryId(path, new Set(lib.map((e) => e.id))), path };
+    lib.push(entry);
+  } else {
+    link.forget(entry.id);
+  }
+  if (display) link.display.set(entry.id, display);
+  state.project.pads[pad].sample = entry.id;
+}
+
 function toggleStep(state: State): void {
   pushUndo(state);
-  const pad = state.cursor;
-  const next = !state.patterns[state.curSeq][pad][state.stepCursor];
-  state.patterns[state.curSeq][pad][state.stepCursor] = next;
-  state.status = `SEQ ${state.curSeq + 1} pad ${pad + 1} step ${state.stepCursor + 1}: ${next ? "on" : "off"}`;
+  const pad = globalPad(state, state.cursor);
+  const next = !stepOn(state, state.curSeq, pad, state.stepCursor);
+  if (next) addEvent(state, pad, state.stepCursor, KEY_VELOCITY);
+  else removeEvents(state, pad, state.stepCursor);
+  state.status = `SEQ ${state.curSeq + 1} pad ${padName(state, state.cursor)} step ${state.stepCursor + 1}: ${next ? "on" : "off"}`;
 }
 
 function moveStep(state: State, delta: number): void {
-  state.stepCursor = (state.stepCursor + delta + state.patternLen) % state.patternLen;
-  state.status = `step ${state.stepCursor + 1}/${state.patternLen}`;
+  const len = patternLen(state);
+  state.stepCursor = (state.stepCursor + delta + len) % len;
+  state.status = `step ${state.stepCursor + 1}/${len}`;
 }
 
 function clearPadPattern(state: State): void {
   pushUndo(state);
-  state.patterns[state.curSeq][state.cursor].fill(false);
-  state.status = `SEQ ${state.curSeq + 1} pad ${state.cursor + 1} cleared`;
+  const pad = globalPad(state, state.cursor);
+  const seq = curSequence(state);
+  seq.events = seq.events.filter((e) => e.pad !== pad);
+  state.status = `SEQ ${state.curSeq + 1} pad ${padName(state, state.cursor)} cleared`;
 }
 
 function clearSequence(state: State): void {
   pushUndo(state);
-  for (let pad = 0; pad < PADS; pad++) state.patterns[state.curSeq][pad].fill(false);
+  curSequence(state).events = [];
   state.status = `SEQ ${state.curSeq + 1} cleared`;
 }
 
 function resetPad(state: State): void {
   pushUndo(state);
-  const p = state.cursor;
-  state.kit.start[p] = 0;
-  state.kit.end[p] = 1;
-  state.kit.tune[p] = 0.5;
-  state.kit.filter[p] = 1;
-  state.kit.level[p] = 1;
-  state.status = `pad ${p + 1} reset`;
+  const pad = padAt(state, state.cursor);
+  Object.assign(pad, { ...defaultPad(), sample: pad.sample, mute: pad.mute, noteOn: pad.noteOn, reverse: pad.reverse });
+  state.status = `pad ${padName(state, state.cursor)} reset`;
 }
 
 function toggleMute(state: State): void {
-  const p = state.cursor;
-  state.kit.mute[p] = !state.kit.mute[p];
-  state.status = `pad ${p + 1} ${state.kit.mute[p] ? "muted" : "unmuted"}`;
+  const pad = padAt(state, state.cursor);
+  pad.mute = !pad.mute;
+  state.status = `pad ${padName(state, state.cursor)} ${pad.mute ? "muted" : "unmuted"}`;
 }
 
 /** NOTE ON: the pad sounds only while its key is held. */
 function toggleNoteOn(state: State): void {
-  const p = state.cursor;
-  state.kit.noteOn[p] = !state.kit.noteOn[p];
-  state.status = state.kit.noteOn[p]
-    ? `pad ${p + 1} note on — hold the key to sound`
-    : `pad ${p + 1} note on off (one-shot)`;
+  const pad = padAt(state, state.cursor);
+  pad.noteOn = !pad.noteOn;
+  const name = padName(state, state.cursor);
+  state.status = pad.noteOn ? `pad ${name} note on — hold the key to sound` : `pad ${name} note on off (one-shot)`;
 }
 
 /** REVERSE: the pad plays its trimmed segment backwards. */
 function toggleReverse(state: State): void {
-  const p = state.cursor;
-  state.kit.reverse[p] = !state.kit.reverse[p];
-  state.status = `pad ${p + 1} reverse ${state.kit.reverse[p] ? "on" : "off"}`;
+  const pad = padAt(state, state.cursor);
+  pad.reverse = !pad.reverse;
+  state.status = `pad ${padName(state, state.cursor)} reverse ${pad.reverse ? "on" : "off"}`;
 }
 
 /** 16 LEVELS: copy the selected pad across the grid with a ramp (K1 picks it). */
 function toggleSixteen(state: State): void {
-  if (state.sixteen) {
-    state.sixteen = false;
+  const six = state.project.sixteenLevels;
+  if (six.on) {
+    six.on = false;
     state.status = "16 LEVELS off — back to the kit";
     return;
   }
-  state.sixteen = true;
-  state.sixteenSource = state.cursor;
+  six.on = true;
+  six.pad = globalPad(state, state.cursor);
   state.status = `16 LEVELS: ${sampleOf(state, state.cursor)?.name ?? "sample"} across pads (K1 = type)`;
 }
 
 function cyclePadSample(state: State): void {
-  if (samples.length < 2) return;
+  const lib = state.project.library;
+  if (lib.length < 2) return;
   pushUndo(state);
-  const p = state.cursor;
-  state.kit.pads[p] = (state.kit.pads[p] + 1) % samples.length;
-  state.status = `pad ${p + 1} → ${samples[state.kit.pads[p]].name}`;
+  const pad = padAt(state, state.cursor);
+  const at = lib.findIndex((e) => e.id === pad.sample);
+  pad.sample = lib[(at + 1) % lib.length].id;
+  state.status = `pad ${padName(state, state.cursor)} → ${sampleOf(state, state.cursor)?.name ?? pad.sample}`;
 }
 
 function cyclePatternLen(state: State): void {
-  const i = PATTERN_LENGTHS.indexOf(state.patternLen);
-  state.patternLen = PATTERN_LENGTHS[(i + 1) % PATTERN_LENGTHS.length];
-  state.stepCursor = Math.min(state.stepCursor, state.patternLen - 1);
-  state.status = `length ${state.patternLen} steps`;
+  const seq = curSequence(state);
+  const i = BAR_CHOICES.indexOf(seq.bars);
+  seq.bars = BAR_CHOICES[(i + 1) % BAR_CHOICES.length];
+  state.stepCursor = Math.min(state.stepCursor, patternLen(state) - 1);
+  state.status = `length ${patternLen(state)} steps`;
 }
 
 function cycleSwing(state: State): void {
-  const i = SWINGS.indexOf(state.swing);
-  state.swing = SWINGS[(i + 1) % SWINGS.length];
-  state.status = `swing ${Math.round(state.swing * 100)}%`;
+  const p = state.project;
+  p.rtSwing = p.rtSwing >= 70 ? 50 : p.rtSwing + 10;
+  state.status = `swing ${p.rtSwing}%`;
+}
+
+function setBpm(state: State, bpm: number): void {
+  const p = state.project;
+  p.bpm = clamp(Math.round(bpm), 40, 240);
+  curSequence(state).bpm = p.bpm;
 }
 
 function tapTempo(state: State): void {
@@ -914,8 +948,8 @@ function tapTempo(state: State): void {
     state.status = "tap tempo: too fast";
     return;
   }
-  state.bpm = clamp(Math.round(60000 / avg), 40, 240);
-  state.status = `tap tempo: ${state.bpm} BPM`;
+  setBpm(state, 60000 / avg);
+  state.status = `tap tempo: ${state.project.bpm} BPM`;
 }
 
 function adjustKnob(state: State, dir: number): void {
@@ -945,56 +979,58 @@ interface KnobPage {
 }
 
 function knobPages(state: State): KnobPage[] {
-  const k = state.kit;
-  const p = state.cursor;
-  if (state.sixteen) {
-    const src = state.sixteenSource;
-    const typeName = () => state.sixteenType.toUpperCase();
+  const p = padAt(state, state.cursor);
+  const proj = state.project;
+  const volumeKnob = (pad: Pad): KnobDef => ({
+    label: "LEVEL",
+    display: dbText(pad.volumeDb),
+    meter: dbMeter(pad.volumeDb),
+    apply: (d) => {
+      pad.volumeDb = stepDb(pad.volumeDb, d);
+      state.status = `level ${dbText(pad.volumeDb)}`;
+    },
+    set: (v) => {
+      pad.volumeDb = dbFromMeter(v);
+    },
+  });
+  const tuneKnob = (pad: Pad): KnobDef => ({
+    label: "TUNE",
+    display: semiText(pad),
+    meter: (pad.semi + 24) / 48,
+    apply: (d) => {
+      pad.semi = clamp(pad.semi + d, -24, 24);
+      state.status = `tune ${semiText(pad)}`;
+    },
+    set: (v) => {
+      pad.semi = Math.round(clamp(v, 0, 1) * 48 - 24);
+    },
+  });
+  if (sixteenOn(state)) {
+    const six = proj.sixteenLevels;
+    const src = proj.pads[six.pad];
     return [
       {
         title: "16 LEVELS",
         knobs: [
           {
             label: "TYPE",
-            display: typeName(),
-            meter: state.sixteenType === "velocity" ? 0 : state.sixteenType === "filter" ? 0.5 : 1,
+            display: six.type.toUpperCase(),
+            meter: six.type === "velocity" ? 0 : six.type === "filter" ? 0.5 : 1,
             apply: (d) => {
               const order = ["velocity", "filter", "tune"] as const;
-              state.sixteenType = order[clampI(order.indexOf(state.sixteenType) + (d > 0 ? 1 : -1), order.length - 1)];
-              state.status = `16 levels type: ${state.sixteenType}`;
+              six.type = order[clampI(order.indexOf(six.type) + (d > 0 ? 1 : -1), order.length - 1)];
+              state.status = `16 levels type: ${six.type}`;
             },
           },
-          {
-            label: "LEVEL",
-            display: pct(k.level[src]),
-            meter: k.level[src],
-            apply: (d) => {
-              k.level[src] = clamp(k.level[src] + d * 0.05, 0.05, 1);
-              state.status = `level ${pct(k.level[src])}`;
-            },
-            set: (v) => {
-              k.level[src] = clamp(v, 0.05, 1);
-            },
-          },
-          {
-            label: "TUNE",
-            display: `${rateOf(k.tune[src]).toFixed(2)}x`,
-            meter: k.tune[src],
-            apply: (d) => {
-              k.tune[src] = clamp(k.tune[src] + d * 0.05, 0, 1);
-              state.status = `tune ${rateOf(k.tune[src]).toFixed(2)}x`;
-            },
-            set: (v) => {
-              k.tune[src] = clamp(v, 0, 1);
-            },
-          },
+          volumeKnob(src),
+          tuneKnob(src),
         ],
       },
     ];
   }
   if (state.mode === "chop") {
     if (state.slices.length < 2) computeSlices(state);
-    const src = state.chopSource;
+    const src = padAt(state, state.chopSource);
     return [
       {
         title: "CHOP",
@@ -1011,10 +1047,7 @@ function knobPages(state: State): KnobPage[] {
           },
           {
             label: state.chopType === "regions" ? "AMOUNT" : "THRSH",
-            display:
-              state.chopType === "regions"
-                ? `${state.regions} slices`
-                : `${Math.round(state.threshold * 100)}%`,
+            display: state.chopType === "regions" ? `${state.regions} slices` : `${Math.round(state.threshold * 100)}%`,
             meter:
               state.chopType === "regions"
                 ? REGION_COUNTS.indexOf(state.regions) / Math.max(1, REGION_COUNTS.length - 1)
@@ -1030,18 +1063,7 @@ function knobPages(state: State): KnobPage[] {
               state.status = `chop: ${state.slices.length - 1} slices`;
             },
           },
-          {
-            label: "TUNE",
-            display: `${rateOf(k.tune[src]).toFixed(2)}x`,
-            meter: k.tune[src],
-            apply: (d) => {
-              k.tune[src] = clamp(k.tune[src] + d * 0.05, 0, 1);
-              state.status = `tune ${rateOf(k.tune[src]).toFixed(2)}x`;
-            },
-            set: (v) => {
-              k.tune[src] = clamp(v, 0, 1);
-            },
-          },
+          tuneKnob(src),
         ],
       },
     ];
@@ -1053,37 +1075,35 @@ function knobPages(state: State): KnobPage[] {
         knobs: [
           {
             label: "BPM",
-            display: state.bpm.toFixed(0),
-            meter: clamp((state.bpm - 40) / 200, 0, 1),
+            display: proj.bpm.toFixed(0),
+            meter: clamp((proj.bpm - 40) / 200, 0, 1),
             apply: (d) => {
-              state.bpm = clamp(state.bpm + d, 40, 240);
-              state.status = `BPM ${state.bpm}`;
+              setBpm(state, proj.bpm + d);
+              state.status = `BPM ${proj.bpm}`;
             },
-            set: (v) => {
-              state.bpm = clamp(Math.round(40 + v * 200), 40, 240);
-            },
+            set: (v) => setBpm(state, 40 + v * 200),
           },
           {
             label: "SWING",
-            display: `${Math.round(state.swing * 100)}%`,
-            meter: state.swing / 0.6,
+            display: `${proj.rtSwing}%`,
+            meter: (proj.rtSwing - 50) / 25,
             apply: (d) => {
-              state.swing = clamp(state.swing + d * 0.1, 0, 0.6);
-              state.status = `swing ${Math.round(state.swing * 100)}%`;
+              proj.rtSwing = clamp(proj.rtSwing + d * 5, 50, 75);
+              state.status = `swing ${proj.rtSwing}%`;
             },
             set: (v) => {
-              state.swing = clamp(v * 0.6, 0, 0.6);
+              proj.rtSwing = Math.round(50 + clamp(v, 0, 1) * 25);
             },
           },
           {
             label: "LENGTH",
-            display: `${state.patternLen} steps`,
-            meter: PATTERN_LENGTHS.indexOf(state.patternLen) / Math.max(1, PATTERN_LENGTHS.length - 1),
+            display: `${patternLen(state)} steps`,
+            meter: BAR_CHOICES.indexOf(curSequence(state).bars) / Math.max(1, BAR_CHOICES.length - 1),
             apply: (d) => {
-              const i = clampI(PATTERN_LENGTHS.indexOf(state.patternLen) + (d > 0 ? 1 : -1), PATTERN_LENGTHS.length - 1);
-              state.patternLen = PATTERN_LENGTHS[i];
-              state.stepCursor = Math.min(state.stepCursor, state.patternLen - 1);
-              state.status = `length ${state.patternLen} steps`;
+              const seq = curSequence(state);
+              seq.bars = BAR_CHOICES[clampI(BAR_CHOICES.indexOf(seq.bars) + (d > 0 ? 1 : -1), BAR_CHOICES.length - 1)];
+              state.stepCursor = Math.min(state.stepCursor, patternLen(state) - 1);
+              state.status = `length ${patternLen(state)} steps`;
             },
           },
         ],
@@ -1091,19 +1111,18 @@ function knobPages(state: State): KnobPage[] {
     ];
   }
   if (state.mode === "record") {
+    const rec = proj.record;
     return [
       {
         title: "RECORD",
         knobs: [
           {
             label: "LENGTH",
-            display: state.recLength === "free" ? "FREE" : "SEQ",
-            meter: state.recLength === "free" ? 0.5 : 1,
+            display: rec.length === "free" ? "FREE" : "SEQ",
+            meter: rec.length === "free" ? 0.5 : 1,
             apply: () => {
-              state.recLength = state.recLength === "free" ? "seq" : "free";
-              state.status = `length: ${
-                state.recLength === "seq" ? `SEQ (${seqSeconds(state).toFixed(1)}s)` : "FREE"
-              }`;
+              rec.length = rec.length === "free" ? "seq" : "free";
+              state.status = `length: ${rec.length === "seq" ? `SEQ (${seqSeconds(state).toFixed(1)}s)` : "FREE"}`;
             },
           },
         ],
@@ -1118,40 +1137,29 @@ function knobPages(state: State): KnobPage[] {
       knobs: [
         {
           label: "START",
-          display: pct(k.start[p]),
-          meter: k.start[p],
+          display: pct(p.start),
+          meter: p.start,
           apply: (d) => {
-            k.start[p] = clamp(k.start[p] + d * 0.02, 0, k.end[p] - 0.03);
-            state.status = `start ${pct(k.start[p])}`;
+            p.start = clamp(p.start + d * 0.02, 0, p.end - 0.03);
+            state.status = `start ${pct(p.start)}`;
           },
           set: (v) => {
-            k.start[p] = clamp(v, 0, k.end[p] - 0.03);
+            p.start = clamp(v, 0, p.end - 0.03);
           },
         },
         {
           label: "END",
-          display: pct(k.end[p]),
-          meter: k.end[p],
+          display: pct(p.end),
+          meter: p.end,
           apply: (d) => {
-            k.end[p] = clamp(k.end[p] + d * 0.02, k.start[p] + 0.03, 1);
-            state.status = `end ${pct(k.end[p])}`;
+            p.end = clamp(p.end + d * 0.02, p.start + 0.03, 1);
+            state.status = `end ${pct(p.end)}`;
           },
           set: (v) => {
-            k.end[p] = clamp(v, k.start[p] + 0.03, 1);
+            p.end = clamp(v, p.start + 0.03, 1);
           },
         },
-        {
-          label: "TUNE",
-          display: `${rateOf(k.tune[p]).toFixed(2)}x`,
-          meter: k.tune[p],
-          apply: (d) => {
-            k.tune[p] = clamp(k.tune[p] + d * 0.05, 0, 1);
-            state.status = `tune ${rateOf(k.tune[p]).toFixed(2)}x`;
-          },
-          set: (v) => {
-            k.tune[p] = clamp(v, 0, 1);
-          },
-        },
+        tuneKnob(p),
       ],
     },
     {
@@ -1159,39 +1167,26 @@ function knobPages(state: State): KnobPage[] {
       knobs: [
         {
           label: "FILTER",
-          display: cutoffOf(k.filter[p]) ? `${cutoffOf(k.filter[p])}` : "open",
-          meter: k.filter[p],
+          display: cutoffText(p),
+          meter: p.filterType === "off" ? 1 : p.cutoff / 127,
           apply: (d) => {
-            k.filter[p] = clamp(k.filter[p] + d * 0.05, 0, 1);
-            const hz = cutoffOf(k.filter[p]);
-            state.status = `filter ${hz ? hz + "Hz" : "open"}`;
+            const from = p.filterType === "off" ? 127 : p.cutoff;
+            setFilter(p, from + d * 4);
+            state.status = `filter ${p.filterType === "off" ? "open" : `${cutoffText(p)}Hz`}`;
           },
-          set: (v) => {
-            k.filter[p] = clamp(v, 0, 1);
-          },
+          set: (v) => setFilter(p, v * 127),
         },
-        {
-          label: "LEVEL",
-          display: pct(k.level[p]),
-          meter: k.level[p],
-          apply: (d) => {
-            k.level[p] = clamp(k.level[p] + d * 0.05, 0.05, 1);
-            state.status = `level ${pct(k.level[p])}`;
-          },
-          set: (v) => {
-            k.level[p] = clamp(v, 0.05, 1);
-          },
-        },
+        volumeKnob(p),
         {
           label: "SWING",
-          display: `${Math.round(state.swing * 100)}%`,
-          meter: state.swing / 0.6,
+          display: `${proj.rtSwing}%`,
+          meter: (proj.rtSwing - 50) / 25,
           apply: (d) => {
-            state.swing = clamp(state.swing + d * 0.1, 0, 0.6);
-            state.status = `swing ${Math.round(state.swing * 100)}%`;
+            proj.rtSwing = clamp(proj.rtSwing + d * 5, 50, 75);
+            state.status = `swing ${proj.rtSwing}%`;
           },
           set: (v) => {
-            state.swing = clamp(v * 0.6, 0, 0.6);
+            proj.rtSwing = Math.round(50 + clamp(v, 0, 1) * 25);
           },
         },
       ],
@@ -1199,145 +1194,47 @@ function knobPages(state: State): KnobPage[] {
   ];
 }
 
+/** The FX page's single low-pass knob: fully open turns the filter off. */
+function setFilter(pad: Pad, cutoff: number): void {
+  const c = Math.round(clamp(cutoff, 0, 127));
+  if (c >= 127) {
+    pad.cutoff = 127;
+    if (pad.filterType === "lpf2") pad.filterType = "off";
+    return;
+  }
+  pad.cutoff = c;
+  if (pad.filterType === "off") pad.filterType = "lpf2";
+}
+
 // ---------------------------------------------------------------------------
 // Save / load
 // ---------------------------------------------------------------------------
 
-function sanitizeRow(raw: unknown, value: number, clampTo?: [number, number]): number[] | null {
-  if (!Array.isArray(raw) || raw.length !== PADS) return null;
-  return raw.map((v) =>
-    typeof v === "number" && Number.isFinite(v)
-      ? clampTo
-        ? clamp(v, clampTo[0], clampTo[1])
-        : v
-      : value,
-  );
-}
-
-function sanitizeBoolRow(raw: unknown): boolean[] | null {
-  if (!Array.isArray(raw) || raw.length !== PADS) return null;
-  return raw.map(Boolean);
-}
-
-function sanitizePatterns(raw: unknown): boolean[][][] | null {
-  if (!Array.isArray(raw)) return null;
-  const out: boolean[][][] = Array.from({ length: SEQS }, () =>
-    Array.from({ length: PADS }, () => new Array<boolean>(MAX_STEPS).fill(false)),
-  );
-  for (let s = 0; s < Math.min(raw.length, SEQS); s++) {
-    const seq = raw[s];
-    if (!Array.isArray(seq) || seq.length !== PADS) continue;
-    for (let p = 0; p < PADS; p++) {
-      const pad = seq[p];
-      if (!Array.isArray(pad)) continue;
-      for (let i = 0; i < Math.min(pad.length, MAX_STEPS); i++) out[s][p][i] = Boolean(pad[i]);
-    }
-  }
-  return out;
-}
-
-function rebuildLibrary(raw: unknown): void {
-  if (!Array.isArray(raw)) return;
-  const loaded: Sample[] = [];
-  for (const p of raw) {
-    if (typeof p !== "string") continue;
-    const full = isAbsolute(p) ? p : join(PROJECT_ROOT, p);
-    loaded.push(loadWav(full) ?? samples[0] ?? metroSample ?? ({} as Sample));
-  }
-  if (loaded.length) samples.splice(0, samples.length, ...loaded);
-}
-
 function saveState(state: State): void {
   if (SMOKE) return;
   try {
-    writeFileSync(
-      STATE_PATH,
-      JSON.stringify({
-        version: 2,
-        bpm: state.bpm,
-        swing: state.swing,
-        metronome: state.metronome,
-        patternLen: state.patternLen,
-        curSeq: state.curSeq,
-        chain: state.chain,
-        recLength: state.recLength,
-        chopType: state.chopType,
-        regions: state.regions,
-        threshold: state.threshold,
-        inputIndex: state.inputIndex,
-        inputName: state.inputName,
-        introSeen: state.introSeen,
-        kit: state.kit,
-        patterns: state.patterns,
-        library: samples.map((s) => (s.path ? relative(PROJECT_ROOT, s.path) : s.name)),
-      }),
-    );
+    saveProject(STATE_PATH, state.project, {
+      introSeen: state.introSeen,
+      inputIndex: state.inputIndex,
+      inputName: state.inputName,
+    });
   } catch {
     /* ignore */
   }
 }
 
+/** Loads state.json (any version) into the state. Returns whether a file was read. */
 function loadState(state: State): boolean {
-  if (!existsSync(STATE_PATH)) return false;
-  try {
-    const raw = JSON.parse(readFileSync(STATE_PATH, "utf8")) as Record<string, unknown>;
-    rebuildLibrary(raw.library);
-    if (typeof raw.bpm === "number") state.bpm = clamp(Math.round(raw.bpm), 40, 240);
-    if (typeof raw.swing === "number" && SWINGS.includes(raw.swing)) state.swing = raw.swing;
-    if (typeof raw.metronome === "boolean") state.metronome = raw.metronome;
-    if (typeof raw.patternLen === "number" && PATTERN_LENGTHS.includes(raw.patternLen)) {
-      state.patternLen = raw.patternLen;
-    }
-    if (typeof raw.curSeq === "number") state.curSeq = clampI(raw.curSeq, SEQS - 1);
-    if (Array.isArray(raw.chain)) {
-      const chain = raw.chain.filter((b): b is number => typeof b === "number" && b >= 0 && b < SEQS);
-      if (chain.length) state.chain = chain;
-    }
-    if (raw.recLength === "free" || raw.recLength === "seq") state.recLength = raw.recLength;
-    if (raw.chopType === "regions" || raw.chopType === "threshold") state.chopType = raw.chopType;
-    if (typeof raw.regions === "number" && REGION_COUNTS.includes(raw.regions)) state.regions = raw.regions;
-    if (typeof raw.threshold === "number") state.threshold = clamp(raw.threshold, 0.05, 0.95);
-    if (typeof raw.inputIndex === "number") state.inputIndex = raw.inputIndex;
-    if (typeof raw.inputName === "string") state.inputName = raw.inputName;
-    if (raw.introSeen === true) state.introSeen = true;
-
-    if (raw.kit && typeof raw.kit === "object") {
-      const kit = raw.kit as Record<string, unknown>;
-      const n = Math.max(1, samples.length);
-      const pads = sanitizeRow(kit.pads, 0)?.map((v) => ((v % n) + n) % n);
-      if (pads) state.kit.pads = pads;
-      const start = sanitizeRow(kit.start, 0, [0, 0.97]);
-      if (start) state.kit.start = start;
-      const end = sanitizeRow(kit.end, 1, [0.03, 1]);
-      if (end) state.kit.end = end;
-      const tune = sanitizeRow(kit.tune, 0.5, [0, 1]);
-      if (tune) state.kit.tune = tune;
-      const filter = sanitizeRow(kit.filter, 1, [0, 1]);
-      if (filter) state.kit.filter = filter;
-      const level = sanitizeRow(kit.level, 1, [0.05, 1]);
-      if (level) state.kit.level = level;
-      const mute = sanitizeBoolRow(kit.mute);
-      if (mute) state.kit.mute = mute;
-      const reverse = sanitizeBoolRow(kit.reverse);
-      if (reverse) state.kit.reverse = reverse;
-      const noteOn = sanitizeBoolRow(kit.noteOn);
-      if (noteOn) state.kit.noteOn = noteOn;
-    } else if (raw.version === 1 && Array.isArray(raw.pads) && Array.isArray(raw.pads[0])) {
-      // v1 used per-bank kits; take bank A's kit and all banks' patterns.
-      const n = Math.max(1, samples.length);
-      const pads = sanitizeRow(raw.pads[0], 0)?.map((v) => ((v % n) + n) % n);
-      if (pads) state.kit.pads = pads;
-      const mute = Array.isArray(raw.mute) && Array.isArray(raw.mute[0]) ? sanitizeBoolRow(raw.mute[0]) : null;
-      if (mute) state.kit.mute = mute;
-      const level = Array.isArray(raw.vel) && Array.isArray(raw.vel[0]) ? sanitizeRow(raw.vel[0], 1, [0.05, 1]) : null;
-      if (level) state.kit.level = level;
-    }
-    const patterns = sanitizePatterns(raw.patterns ?? raw.seq);
-    if (patterns) state.patterns = patterns;
-    return true;
-  } catch {
-    return false;
-  }
+  const { project, extra, loaded } = readProject(STATE_PATH);
+  if (!loaded) return false;
+  state.project = project;
+  link.display.clear();
+  if (typeof extra.inputIndex === "number") state.inputIndex = extra.inputIndex;
+  if (typeof extra.inputName === "string") state.inputName = extra.inputName;
+  if (extra.introSeen === true) state.introSeen = true;
+  state.curSeq = clampI(state.curSeq, SEQS - 1);
+  state.stepCursor = Math.min(state.stepCursor, patternLen(state) - 1);
+  return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -1351,15 +1248,16 @@ function isSliderId(id: string): boolean {
 /** Sets a slider from the pointer position: x for horizontal, y for the fader. */
 function applySlider(state: State, id: string, mx: number, my: number, rect: Rect): void {
   if (id === "fader") {
-    const frac = 1 - (my - rect.y) / Math.max(1, rect.rows - 1);
-    state.kit.level[state.cursor] = clamp(frac, 0.05, 1);
-    state.status = `pad ${state.cursor + 1} level ${Math.round(state.kit.level[state.cursor] * 100)}%`;
+    const frac = clamp(1 - (my - rect.y) / Math.max(1, rect.rows - 1), 0, 1);
+    const pad = padAt(state, state.cursor);
+    pad.volumeDb = dbFromMeter(frac);
+    state.status = `pad ${padName(state, state.cursor)} level ${dbText(pad.volumeDb)}`;
     return;
   }
   const innerW = Math.max(1, rect.columns - 2);
   const frac = clamp((mx - (rect.x + 1)) / Math.max(1, innerW - 1), 0, 1);
   if (id === "mainvolume") {
-    state.master = frac;
+    state.project.mainVolume = frac;
     state.status = `master volume ${Math.round(frac * 100)}%`;
     return;
   }
@@ -1380,6 +1278,13 @@ function handleMouse(state: State, key: Key): boolean {
   if (!m) return true;
   if (m.action === "press" && m.button === "left") {
     const control = state.deviceHits.find((h) => insideRect(m.x, m.y, h.rect));
+    if (control?.id.startsWith("pad:")) {
+      // Clicking higher on a pad hits harder, like a velocity-sensitive pad.
+      const r = control.rect;
+      const vel = Math.round(127 - (100 * (m.y - r.y)) / Math.max(1, r.rows - 1));
+      tapPad(state, Number(control.id.slice(4)), "mouse", clamp(vel, 1, 127));
+      return true;
+    }
     if (control) {
       if (isSliderId(control.id)) {
         state.dragId = control.id;
@@ -1395,7 +1300,7 @@ function handleMouse(state: State, key: Key): boolean {
       return true;
     }
     const hit = state.padHits.find((h) => insideRect(m.x, m.y, h));
-    if (hit && hit.pad !== undefined) tapPad(state, hit.pad);
+    if (hit && hit.pad !== undefined) tapPad(state, hit.pad, "mouse");
     return true;
   }
   if (m.action === "drag" && state.dragId) {
@@ -1405,6 +1310,7 @@ function handleMouse(state: State, key: Key): boolean {
   }
   if (m.action === "release") {
     state.dragId = null;
+    for (const [pad, by] of [...state.held]) if (by === "mouse") releaseHeld(state, pad);
     return true;
   }
   return true;
@@ -1432,7 +1338,7 @@ function testInput(state: State): void {
   }
   const path = join(RECORD_DIR, `test-${Date.now()}.wav`);
   const tone = join(SAMPLE_DIR, "kick.wav");
-  for (let i = 0; i < 5; i++) setTimeout(() => playFile(tone, 1, 0.6), i * 320);
+  for (let i = 0; i < 5; i++) setTimeout(() => link.preview("__test", tone), i * 320);
   const rec = startRecording(path, state.inputIndex, 5);
   state.testing = true;
   const label = `[${state.inputIndex}] ${state.inputName || "input"}`;
@@ -1460,15 +1366,16 @@ function testInput(state: State): void {
   }, 2000);
 }
 
-function tapPad(state: State, pad: number, fromKey = false): void {
+/** A pad press in the current bank; `heldKey` holds it down for Note On. */
+function tapPad(state: State, local: number, heldKey: string | null = null, vel = KEY_VELOCITY): void {
   if (state.muteMode) {
-    state.cursor = pad;
+    state.cursor = local;
     toggleMute(state);
     return;
   }
-  if (state.mode === "record") recordTap(state, pad);
-  else if (state.mode === "chop") fireSlice(state, pad);
-  else fire(state, pad, true, false, fromKey);
+  if (state.mode === "record") recordTap(state, local);
+  else if (state.mode === "chop") fireSlice(state, local, heldKey, vel);
+  else fire(state, local, true, heldKey, vel);
 }
 
 function contextEnter(state: State): void {
@@ -1498,7 +1405,9 @@ function quitApp(state: State): void {
     state.sampling = null;
   }
   saveState(state);
-  appRef?.exit(0);
+  // Close the engine first so the sink gets EOF rather than SIGKILL.
+  link.stopAll();
+  void link.close().finally(() => appRef?.exit(0));
 }
 
 /** esc: leave the current screen/overlay rather than the app. */
@@ -1535,7 +1444,7 @@ function openBrowser(state: State): void {
   state.browseFiles = scanSamples();
   state.browseCursor = 0;
   state.status = state.browseFiles.length
-    ? `pick a .wav to load into pad ${state.cursor + 1}`
+    ? `pick a .wav to load into pad ${padName(state, state.cursor)}`
     : "no .wav files in samples/ or recordings/";
 }
 
@@ -1551,17 +1460,15 @@ function handleBrowseKey(state: State, key: Key): boolean {
 function loadBrowseFile(state: State): void {
   const entry = state.browseFiles[state.browseCursor];
   if (!entry) return;
-  const existing = samples.findIndex((s) => s.path === entry.path);
-  const sample = existing >= 0 ? samples[existing] : loadWav(entry.path);
+  const sample = loadWav(entry.path);
   state.browsing = false;
   if (!sample) {
     state.status = `could not read ${entry.label}`;
     return;
   }
   pushUndo(state);
-  if (existing < 0) samples.push(sample);
-  state.kit.pads[state.cursor] = existing >= 0 ? existing : samples.length - 1;
-  state.status = `loaded ${entry.label} → pad ${state.cursor + 1}`;
+  assignFile(state, globalPad(state, state.cursor), relative(PROJECT_ROOT, entry.path), sample);
+  state.status = `loaded ${entry.label} → pad ${padName(state, state.cursor)}`;
 }
 
 function handleKey(state: State, key: Key): boolean {
@@ -1606,11 +1513,12 @@ function handleKey(state: State, key: Key): boolean {
   if (matchesShortcut(key, "ctrl+z")) return (doUndo(state), true);
   if (matchesShortcut(key, "ctrl+y")) return (doRedo(state), true);
 
-  // Pads: 1234 / qwer / asdf / zxcv.
+  // Pads: z x c v (1-4) / a s d f / q w e r / 1 2 3 4 (13-16).
   if (key.name === "char" && !key.ctrl && !key.alt && !key.shift) {
-    const pad = PAD_KEYS.indexOf(key.text.toLowerCase());
+    const ch = key.text.toLowerCase();
+    const pad = PAD_KEYS.indexOf(ch);
     if (pad >= 0) {
-      tapPad(state, pad, true);
+      tapPad(state, pad, ch);
       return true;
     }
   }
@@ -1631,15 +1539,15 @@ function handleKey(state: State, key: Key): boolean {
   }
   if (key.name === "delete") {
     if (state.mode === "song") {
-      state.chain = [];
+      state.project.song = [];
       state.songCursor = 0;
       state.status = "song cleared";
     } else if (state.mode === "seq") clearSequence(state);
     return true;
   }
 
-  if (key.name === "up" && state.mode !== "song") return (moveCursor(state, -1, 0), true);
-  if (key.name === "down" && state.mode !== "song") return (moveCursor(state, 1, 0), true);
+  if (key.name === "up" && state.mode !== "song") return (moveCursor(state, 1, 0), true);
+  if (key.name === "down" && state.mode !== "song") return (moveCursor(state, -1, 0), true);
   if (key.name === "left") {
     if (state.mode === "song") state.seqSel = clampI(state.seqSel - 1, SEQS - 1);
     else moveCursor(state, 0, -1);
@@ -1677,14 +1585,14 @@ function handleKey(state: State, key: Key): boolean {
       return true;
     }
     if (ch === ",") {
-      if (state.mode === "song") state.songCursor = clampI(state.songCursor - 1, Math.max(0, state.chain.length - 1));
+      if (state.mode === "song") state.songCursor = clampI(state.songCursor - 1, Math.max(0, state.project.song.length - 1));
       else if (state.mode === "chop") state.cursor = clampI(state.cursor - 1, Math.max(0, state.slices.length - 2));
       else if (state.mode === "seq") return (moveStep(state, -1), true);
       else return false;
       return true;
     }
     if (ch === ".") {
-      if (state.mode === "song") state.songCursor = clampI(state.songCursor + 1, Math.max(0, state.chain.length - 1));
+      if (state.mode === "song") state.songCursor = clampI(state.songCursor + 1, Math.max(0, state.project.song.length - 1));
       else if (state.mode === "chop") state.cursor = clampI(state.cursor + 1, Math.max(0, state.slices.length - 2));
       else if (state.mode === "seq") return (moveStep(state, 1), true);
       else return false;
@@ -1693,6 +1601,7 @@ function handleKey(state: State, key: Key): boolean {
     if (ch === "-") return (switchSeq(state, state.curSeq - 1), true);
     if (ch === "=" || ch === "+") return (switchSeq(state, state.curSeq + 1), true);
     if (ch === "t") return (tapTempo(state), true);
+    if (ch === "k") return (deviceControl(state, "padbank"), true);
     if (ch === "n") return (cyclePadSample(state), true);
     if (ch === "o") return (openBrowser(state), true);
     if (ch === "b") return (toggleMute(state), true);
@@ -1701,12 +1610,17 @@ function handleKey(state: State, key: Key): boolean {
     if (ch === "6") return (toggleSixteen(state), true);
     if (ch === "i") return (openPicker(state, "choose"), true);
     if (ch === "g") return (cycleSwing(state), true);
-    if (ch === "m")
-      return (state.metronome = !state.metronome, (state.status = `metronome ${state.metronome ? "on" : "off"}`), true);
+    if (ch === "m") {
+      const p = state.project;
+      p.metronome = p.metronome === "off" ? "on" : "off";
+      state.status = `metronome ${p.metronome}`;
+      return true;
+    }
     if (ch === "l") {
       if (state.mode === "record") {
-        state.recLength = state.recLength === "free" ? "seq" : "free";
-        state.status = `length: ${state.recLength === "seq" ? `SEQ (${seqSeconds(state).toFixed(1)}s)` : "FREE"}`;
+        const rec = state.project.record;
+        rec.length = rec.length === "free" ? "seq" : "free";
+        state.status = `length: ${rec.length === "seq" ? `SEQ (${seqSeconds(state).toFixed(1)}s)` : "FREE"}`;
       } else if (state.mode === "chop") {
         const i = clampI(REGION_COUNTS.indexOf(state.regions) + 1, REGION_COUNTS.length - 1);
         state.regions = REGION_COUNTS[i === REGION_COUNTS.indexOf(state.regions) ? 0 : i];
@@ -1736,19 +1650,21 @@ function buildDeviceModel(state: State): DeviceModel {
   const pads: PadCell[] = [];
   for (let i = 0; i < PADS; i++) {
     const sample = sampleOf(state, chop ? state.chopSource : i);
-    const name = (sample?.name.replace(".wav", "") ?? "—").toUpperCase().slice(0, 8);
+    const name = (sample?.name.replace(/\.[a-z0-9]+$/i, "") ?? "—").toUpperCase().slice(0, 8);
+    const pad = padAt(state, i);
     pads.push({
       label: chop ? `${i + 1}${i < sliceCount ? " SLC" : ""}` : `${i + 1} ${name}`,
       color: colorOf(sample),
       flash: state.flash[i]?.value ?? 0,
-      level: state.kit.level[i],
-      reverse: state.kit.reverse[i],
-      noteOn: state.kit.noteOn[i],
-      muted: state.kit.mute[i] && !chop,
-      used: !chop && state.patterns[state.curSeq][i].slice(0, state.patternLen).some(Boolean),
+      level: Math.min(1, dbToGain(pad.volumeDb)),
+      reverse: pad.reverse,
+      noteOn: pad.noteOn,
+      muted: pad.mute && !chop,
+      used: !chop && padUsed(state, globalPad(state, i)),
       slice: chop && i < sliceCount,
     });
   }
+  const cur = padAt(state, state.cursor);
   const pages = knobPages(state);
   const page = pages[Math.min(state.knobPage, Math.max(0, pages.length - 1))];
   const knobs = (page?.knobs ?? [])
@@ -1763,11 +1679,11 @@ function buildDeviceModel(state: State): DeviceModel {
     pads,
     cursor: state.cursor,
     knobs,
-    masterVolume: state.master,
+    masterVolume: state.project.mainVolume,
     dragging: state.dragId,
-    sixteen: state.sixteen,
-    noteOn: state.kit.noteOn[state.cursor],
-    reverse: state.kit.reverse[state.cursor],
+    sixteen: sixteenOn(state),
+    noteOn: cur.noteOn,
+    reverse: cur.reverse,
     knobTitle: page?.title ?? "KNOBS",
     knobPage: state.knobPage,
     knobPages: pages.length,
@@ -1776,14 +1692,14 @@ function buildDeviceModel(state: State): DeviceModel {
       recording: state.seqRecord,
       sampling: !!state.sampling,
       song: state.playChain,
-      bpm: state.bpm,
+      bpm: state.project.bpm,
       pos,
       seq: state.curSeq + 1,
     },
-    fader: state.kit.level[state.cursor],
+    fader: dbMeter(cur.volumeDb),
     shift: state.shift,
     muteMode: state.muteMode,
-    status: state.status,
+    status: link.fallback ? `[afplay] ${state.status}` : state.status,
     hint: MODE_HINTS[state.mode],
     audioError: state.audioError,
   };
@@ -1838,8 +1754,7 @@ function deviceControl(state: State, id: string): void {
       state.status = `shift ${state.shift ? "on (secondary functions)" : "off"}`;
       break;
     case "padbank":
-      state.bank = (state.bank + 1) % 8;
-      state.status = `pad bank ${"ABCDEFGH"[state.bank]} (kit is global for now)`;
+      switchBank(state, state.shift ? -1 : 1);
       break;
     case "b1":
     case "b2":
@@ -1916,18 +1831,9 @@ const MODE_HINTS: Record<Mode, string> = {
 
 function view(state: State, frame: Frame): void {
   const rect = frame.rect;
-  if (samples.length === 0) {
-    text(frame, 1, 1, "term-mpc: no samples found in ./samples", { fg: C.accent, bold: true });
-    return;
-  }
-  // Note On: cut a held pad as soon as its key is released.
-  if (state.noteHeld.size > 0) {
-    for (const [pad, child] of state.noteHeld) {
-      if (!frame.held(PAD_KEYS[pad])) {
-        child.kill("SIGKILL");
-        state.noteHeld.delete(pad);
-      }
-    }
+  // Note On: release a held pad as soon as its key is let go.
+  for (const [pad, by] of [...state.held]) {
+    if (by !== "mouse" && !frame.held(by)) releaseHeld(state, pad);
   }
   if (rect.columns < 60 || rect.rows < 21) {
     text(frame, 1, 1, `term-mpc needs at least 60x21 (now ${rect.columns}x${rect.rows})`, { fg: C.muted });
@@ -1979,8 +1885,9 @@ function drawHeader(state: State, frame: Frame, rect: Rect): void {
     state.playing && state.step >= 0
       ? `${Math.floor(state.step / 4) + 1}.${(state.step % 4) + 1}`
       : "--.--";
-  const chain = state.playChain && state.chain.length > 0 ? `SONG ${state.songPos + 1}/${state.chain.length} · ` : "";
-  const right = `${chain}SEQ ${state.curSeq + 1}   ${state.bpm.toFixed(0)} BPM   ${state.playing ? "▶" : "■"} ${pos}`;
+  const song = state.project.song;
+  const chain = state.playChain && song.length > 0 ? `SONG ${state.songPos + 1}/${song.length} · ` : "";
+  const right = `${chain}BANK ${BANK_NAMES[state.bank]}  SEQ ${state.curSeq + 1}   ${state.project.bpm.toFixed(0)} BPM   ${state.playing ? "▶" : "■"} ${pos}`;
   const rx = Math.max(20, rect.columns - right.length - 2);
   text(frame, rx, 0, right, { fg: state.playing ? C.play : C.muted, bold: true });
 }
@@ -2005,7 +1912,8 @@ function drawModeBar(state: State, frame: Frame, rect: Rect): void {
   if (state.audioError) indicators.push(["! AUDIO", C.rec]);
   if (state.sampling) indicators.push(["● SMP", C.rec]);
   if (state.seqRecord) indicators.push(["● REC", C.rec]);
-  if (state.metronome) indicators.push(["MET", C.muted]);
+  if (state.project.metronome !== "off") indicators.push(["MET", C.muted]);
+  if (link.fallback) indicators.push(["AFPLAY", C.rec]);
   if (state.inputIndex !== null) indicators.push([`IN${state.inputIndex}`, C.faint]);
 
   // Always-visible essentials on the right, then status indicators left of them.
@@ -2051,17 +1959,19 @@ function boxFor(state: State, frame: Frame, rect: Rect, title: string): Rect {
 
 function drawSampleScreen(state: State, frame: Frame, rect: Rect, chop: boolean): void {
   const inside = boxFor(state, frame, rect, chop ? `CHOP · SEQ ${state.curSeq + 1}` : "SAMPLE");
-  const pad = chop ? state.chopSource : state.cursor;
-  const sample = sampleOf(state, pad);
+  const local = chop ? state.chopSource : state.cursor;
+  const six = state.project.sixteenLevels;
+  const pad = six.on ? state.project.pads[six.pad] : padAt(state, local);
+  const sample = sampleOf(state, local);
   const info: Rect = { x: inside.x + 1, y: inside.y, columns: inside.columns - 2, rows: 1 };
   if (sample) {
     const bits = chop
-      ? `${sample.name.toUpperCase()}  source pad ${pad + 1}  →  ${state.slices.length - 1} slices  (${state.chopType})`
+      ? `${sample.name.toUpperCase()}  source pad ${padName(state, local)}  →  ${state.slices.length - 1} slices  (${state.chopType})`
       : [
-          `${sample.name.toUpperCase()}  pad ${pad + 1}  ${sample.duration.toFixed(2)}s  ${(sample.sampleRate / 1000).toFixed(1)}kHz`,
-          state.sixteen ? `16L:${state.sixteenType}` : "",
-          state.kit.reverse[pad] ? "REV" : "",
-          state.kit.noteOn[pad] ? "NOTE ON" : "",
+          `${sample.name.toUpperCase()}  pad ${padName(state, local)}  ${sample.duration.toFixed(2)}s  ${(sample.sampleRate / 1000).toFixed(1)}kHz`,
+          six.on ? `16L:${six.type}` : "",
+          pad.reverse ? "REV" : "",
+          pad.noteOn ? "NOTE ON" : "",
         ]
             .filter(Boolean)
             .join("  ");
@@ -2079,8 +1989,8 @@ function drawSampleScreen(state: State, frame: Frame, rect: Rect, chop: boolean)
     : [rest, null as unknown as Rect];
 
   drawWaveform(frame, waveRect, sample, {
-    start: state.kit.start[pad],
-    end: state.kit.end[pad],
+    start: pad.start,
+    end: pad.end,
     slices: chop ? state.slices : undefined,
     sliceSel: chop ? state.cursor : undefined,
     color: colorOf(sample),
@@ -2208,7 +2118,7 @@ function drawRecordScreen(state: State, frame: Frame, rect: Rect): void {
       : "not chosen (i)";
   text(frame, inside.x, y++, "SOURCE  ", { fg: C.muted }, inside);
   text(frame, inside.x + 9, y - 1, source, { fg: state.inputIndex !== null ? (sys ? C.play : C.text) : C.rec }, inside);
-  const length = state.recLength === "seq" ? `SEQ (${seqSeconds(state).toFixed(1)}s)` : "FREE";
+  const length = state.project.record.length === "seq" ? `SEQ (${seqSeconds(state).toFixed(1)}s)` : "FREE";
   text(frame, inside.x, y, "LENGTH  ", { fg: C.muted }, inside);
   text(frame, inside.x + 9, y, length, { fg: C.text }, inside);
   y++;
@@ -2218,9 +2128,9 @@ function drawRecordScreen(state: State, frame: Frame, rect: Rect): void {
 
   if (state.sampling) {
     const el = (Date.now() - state.samplingStart) / 1000;
-    text(frame, inside.x, y++, `● RECORDING into pad ${state.recPad + 1}  —  ${el.toFixed(1)}s`, { fg: C.rec, bold: true }, inside);
+    text(frame, inside.x, y++, `● RECORDING into pad ${globalName(state.recPad)}  —  ${el.toFixed(1)}s`, { fg: C.rec, bold: true }, inside);
     if (y < inside.y + inside.rows)
-      text(frame, inside.x, y++, `tap pad ${state.recPad + 1} again (or enter) to stop`, { fg: C.muted }, inside);
+      text(frame, inside.x, y++, `tap pad ${globalName(state.recPad)} again (or enter) to stop`, { fg: C.muted }, inside);
   } else if (state.inputIndex === null) {
     text(frame, inside.x, y++, "press i to choose an input device", { fg: C.accent, bold: true }, inside);
     if (y < inside.y + inside.rows) text(frame, inside.x, y++, "then tap a pad to record into it", { fg: C.muted }, inside);
@@ -2234,11 +2144,12 @@ function drawRecordScreen(state: State, frame: Frame, rect: Rect): void {
 }
 
 function drawSeqScreen(state: State, frame: Frame, rect: Rect): void {
-  const inside = boxFor(state, frame, rect, `SEQ ${state.curSeq + 1}`);
+  const inside = boxFor(state, frame, rect, `SEQ ${state.curSeq + 1} · BANK ${BANK_NAMES[state.bank]}`);
   if (inside.rows < 3 || inside.columns < 20) return;
+  const len = patternLen(state);
 
   const info =
-    `${state.patternLen} steps · ${state.playing ? "▶ play" : "■ stop"}${state.seqRecord ? " · ● REC" : ""}` +
+    `${len} steps · ${state.playing ? "▶ play" : "■ stop"}${state.seqRecord ? " · ● REC" : ""}` +
     `   enter:toggle step  , .:move  -/=:seq  ctrl+r:record  b:mute`;
   text(frame, inside.x, inside.y, info, { fg: state.seqRecord ? C.rec : C.muted }, inside);
 
@@ -2247,9 +2158,9 @@ function drawSeqScreen(state: State, frame: Frame, rect: Rect): void {
   const tracksY = inside.y + 2;
   const trackRows = inside.rows - 2;
   const avail = inside.columns - labelW;
-  const cellW = Math.max(1, Math.floor(avail / state.patternLen));
+  const cellW = Math.max(1, Math.floor(avail / len));
 
-  for (let i = 0; i < state.patternLen; i += 4) {
+  for (let i = 0; i < len; i += 4) {
     text(frame, inside.x + labelW + i * cellW, rulerY, String(i / 4 + 1), { fg: C.faint }, inside);
   }
   if (state.playing && state.step >= 0) {
@@ -2264,7 +2175,7 @@ function drawSeqScreen(state: State, frame: Frame, rect: Rect): void {
     if (pad >= PADS) break;
     const y = tracksY + t;
     const sel = pad === state.cursor;
-    const muted = state.kit.mute[pad];
+    const muted = padAt(state, pad).mute;
     const name = (sampleOf(state, pad)?.name ?? "—").replace(".wav", "").toUpperCase().slice(0, 6);
     const label = `${String(pad + 1).padStart(2, " ")} ${name}`;
     text(
@@ -2275,11 +2186,11 @@ function drawSeqScreen(state: State, frame: Frame, rect: Rect): void {
       { fg: sel ? C.selected : muted ? C.faint : colorOf(sampleOf(state, pad)), bold: sel || muted },
       inside,
     );
-    const pattern = state.patterns[state.curSeq][pad];
-    for (let i = 0; i < state.patternLen; i++) {
+    const gpad = globalPad(state, pad);
+    for (let i = 0; i < len; i++) {
       const x = inside.x + labelW + i * cellW;
       if (x >= inside.x + inside.columns) break;
-      const on = pattern[i];
+      const on = stepOn(state, state.curSeq, gpad, i);
       const isPlay = state.playing && i === state.step;
       const isCursor = sel && i === state.stepCursor;
       let style: StyleInput = on ? { fg: colorOf(sampleOf(state, pad)), bold: true } : { fg: C.faint };
@@ -2305,7 +2216,7 @@ function drawSongScreen(state: State, frame: Frame, rect: Rect): void {
     if (by + boxH >= left.y + left.rows) break;
     const on = state.seqSel === i;
     const has = seqHasNotes(state, i);
-    const inChain = state.chain.filter((c) => c === i).length;
+    const inChain = state.project.song.filter((c) => c === i).length;
     const b: Rect = { x: bx, y: by, columns: boxW, rows: boxH };
     const inner = drawBox(frame.cells, b, {
       border: on ? "heavy" : "rounded",
@@ -2324,16 +2235,17 @@ function drawSongScreen(state: State, frame: Frame, rect: Rect): void {
     text(frame, left.x, gridY + 2 * (boxH + 1) + 1, "arrows: pick   enter: add   space: play song", { fg: C.faint }, left);
   }
 
-  text(frame, right.x, right.y, `SONG — ${state.chain.length} parts`, { fg: C.muted }, right);
+  const song = state.project.song;
+  text(frame, right.x, right.y, `SONG — ${song.length} parts`, { fg: C.muted }, right);
   const lineY = right.y + 2;
   let x = right.x;
-  if (state.chain.length === 0) {
+  if (song.length === 0) {
     text(frame, right.x, right.y + 1, "empty — enter adds SEQ " + (state.curSeq + 1), { fg: C.faint }, right);
   } else {
-    for (let i = 0; i < state.chain.length; i++) {
+    for (let i = 0; i < song.length; i++) {
       const on = i === state.songCursor;
       const live = state.playing && state.playChain && i === state.songPos;
-      const label = `[${state.chain[i] + 1}]`;
+      const label = `[${song[i] + 1}]`;
       if (x + label.length > right.x + right.columns) break;
       text(
         frame,
@@ -2360,19 +2272,18 @@ function drawPads(state: State, frame: Frame, rect: Rect): void {
 
   for (let r = 0; r < ROWS; r++) {
     for (let c = 0; c < COLS; c++) {
-      const pad = r * COLS + c;
+      const pad = (ROWS - 1 - r) * COLS + c; // pad 1 bottom-left
       const box: Rect = { x: rect.x + c * (padW + gap), y: rect.y + r * padH, columns: padW, rows: padH };
       const sample = sampleOf(state, chop ? state.chopSource : pad);
       const color = colorOf(sample);
       const selected = pad === state.cursor;
-      const muted = state.kit.mute[pad] && !chop;
+      const kitPad = padAt(state, pad);
+      const gpad = globalPad(state, pad);
+      const muted = kitPad.mute && !chop;
       const sliceHere = chop && pad < sliceCount;
       const v = Math.min(1, Math.max(0, state.flash[pad].update(frame)));
       const live =
-        state.playing &&
-        !muted &&
-        state.patterns[state.curSeq][pad][Math.max(0, state.step)] &&
-        !(chop && sliceHere);
+        state.playing && !muted && stepOn(state, state.curSeq, gpad, Math.max(0, state.step)) && !(chop && sliceHere);
 
       const inner = drawBox(frame.cells, box, {
         border: selected ? "heavy" : "rounded",
@@ -2391,12 +2302,12 @@ function drawPads(state: State, frame: Frame, rect: Rect): void {
       text(frame, inner.x + 4, inner.y, name, { fg: nameFg, bold: selected || hot || sliceHere });
 
       if (inner.columns > 6 && !chop) {
-        const used = state.patterns[state.curSeq][pad].slice(0, state.patternLen).some(Boolean);
+        const used = padUsed(state, gpad);
         const markColor = muted ? C.rec : used ? color : C.faint;
         text(frame, inner.x + inner.columns - 2, inner.y, muted ? "M" : used ? "▪" : " ", { fg: markColor, bold: muted });
       }
 
-      const level = state.kit.level[pad];
+      const level = Math.min(1, dbToGain(kitPad.volumeDb));
       if (level < 0.995 && box.columns > 4) {
         const barY = box.y + box.rows - 1;
         const filled = Math.max(1, Math.round(level * (box.columns - 2)));
@@ -2413,7 +2324,7 @@ function drawLegend(state: State, frame: Frame, rect: Rect): void {
   let status = state.status;
   if (state.sampling) {
     const el = ((Date.now() - state.samplingStart) / 1000).toFixed(1);
-    status = `● recording pad ${state.recPad + 1} · ${el}s · tap it again to stop`;
+    status = `● recording pad ${globalName(state.recPad)} · ${el}s · tap it again to stop`;
   }
   text(frame, 1, rect.y, status || "ready", { fg: state.seqRecord || state.sampling ? C.rec : C.text }, rect);
   const hint = MODE_HINTS[state.mode];
@@ -2426,7 +2337,8 @@ function drawHelp(state: State, frame: Frame): void {
     ["F1..F5", "switch mode: SAMPLE / CHOP / RECORD / SEQ / SONG"],
     ["esc", "back (leave the current screen)"],
     ["ctrl+c", "quit (saves everything)"],
-    ["pads", "1-4 / qwer / asdf / zxcv, or click — play that pad"],
+    ["pads", "zxcv = pads 1-4, asdf 5-8, qwer 9-12, 1234 13-16, or click (higher = harder)"],
+    ["k", "next pad bank A-H (SHIFT then k: previous)"],
     ["space", "play / stop the beat"],
     ["ctrl+r", "record your pad taps into the sequence"],
     ["F3 or ctrl+e", "record audio from the mic into a pad"],
@@ -2456,7 +2368,7 @@ function drawHelp(state: State, frame: Frame): void {
     ["WHERE THINGS ARE", ""],
     [`sounds live in   ${relative(PROJECT_ROOT, SAMPLE_DIR)}/ and ${relative(PROJECT_ROOT, RECORD_DIR)}/`],
     [`your project is   ${relative(PROJECT_ROOT, STATE_PATH)}`],
-    [`audio backend     ${backend.afplay ? "afplay ok" : "afplay MISSING"} · ${backend.ffmpeg ? "ffmpeg ok" : "ffmpeg missing"}`],
+    [`audio output      ${engineLine()}`],
   ];
   if (state.audioError) rows.push([`last audio error   ${state.audioError.slice(0, 60)}`]);
 
@@ -2491,7 +2403,7 @@ function drawIntro(state: State, frame: Frame): void {
     "term-mpc is a sampler — like an Akai MPC, in your terminal.",
     "",
     "  1.  Tap the pads to hear sounds.",
-    "      keys: 1 2 3 4 / q w e r / a s d f / z x c v   (or click)",
+    "      pads 1-16: z x c v / a s d f / q w e r / 1 2 3 4   (or click)",
     "  2.  space plays the beat. ctrl+r records what you tap.",
     "  3.  F3 records your mic into a pad. F2 slices a sample.",
     "      F5 arranges a song. F4 is the step sequencer.",
@@ -2520,7 +2432,7 @@ function drawBrowser(state: State, frame: Frame): void {
   const inner = drawBox(frame.cells, box, {
     border: "double",
     style: frame.styles.style({ fg: C.accent }),
-    title: ` LOAD SAMPLE into pad ${state.cursor + 1} `,
+    title: ` LOAD SAMPLE into pad ${padName(state, state.cursor)} `,
     titleStyle: frame.styles.style({ fg: C.accent, bold: true }),
   });
   if (state.browseFiles.length === 0) {
@@ -2594,9 +2506,28 @@ function drawPicker(state: State, frame: Frame): void {
 // Entry points
 // ---------------------------------------------------------------------------
 
-function main(): void {
+/** Help-screen description of where the sound goes. */
+function engineLine(): string {
+  const st = link.status;
+  if (!link.host) return "engine not started";
+  if (link.fallback) {
+    const why = link.host.sinkError ? ` (${link.host.sinkError.slice(0, 40)})` : "";
+    return `no output sink${why} — afplay one-shots, no live tone controls`;
+  }
+  const latency = st ? ` · ~${st.latencyMs.toFixed(0)} ms latency` : "";
+  return `${link.host.sinkKind} sink · engine ${link.host.mode}${latency}`;
+}
+
+/** Key and mouse handling, then the engine catches up with whatever changed. */
+function onKey(state: State, key: Key): boolean {
+  const handled = handleKey(state, key);
+  syncEngine(state);
+  return handled;
+}
+
+async function main(): Promise<void> {
   if (SMOKE) {
-    smoke();
+    await smoke();
     return;
   }
   const state = makeState();
@@ -2607,18 +2538,24 @@ function main(): void {
   });
   backend = audioBackend();
   const loaded = loadState(state);
-  if (!backend.afplay) {
-    state.audioError = "afplay not found";
-    state.status = "NO SOUND: afplay not found (macOS). Press ? for help.";
+  await link.start();
+  syncEngine(state);
+  if (link.fallback) {
+    if (!backend.afplay) {
+      state.audioError = "no audio output (no sink, afplay not found)";
+      state.status = "NO SOUND: no output sink and afplay not found. Press ? for help.";
+    } else {
+      state.status = "no audio output sink — playing through afplay (trim/tune/level only). ? for help";
+    }
   } else if (!backend.ffmpeg) {
-    state.status = "note: ffmpeg not found — recording/chop/trim need it";
+    state.status = "note: ffmpeg not found — recording and non-WAV files need it";
   } else if (loaded) {
     state.status = "loaded state.json — F4 SEQ, F5 SONG · ? help";
   }
   state.intro = !state.introSeen;
   appRef = runApp({
     view: (frame) => view(state, frame),
-    keys: (key) => handleKey(state, key),
+    keys: (key) => onKey(state, key),
     mouse: true,
     heldKeys: true, // lets Note On know when a pad key is let go
   });
@@ -2635,18 +2572,21 @@ function main(): void {
   }
 }
 
-function smoke(): void {
+async function smoke(): Promise<void> {
   const state = makeState();
+  await link.start({ mode: "inline", sink: "null", manual: true });
+  syncEngine(state);
   if (process.env.TERM_MPC_INTRO === "1") state.intro = true;
   const cols = Number(process.env.TERM_MPC_COLS) || 100;
   const rows = Number(process.env.TERM_MPC_ROWS) || 40; // tall enough for the chassis (and its sliders)
   const app = createTestApp({
     view: (frame) => view(state, frame),
-    keys: (key) => handleKey(state, key),
+    keys: (key) => onKey(state, key),
     mouse: true,
     columns: cols,
     rows,
   });
+  const host = link.host!;
   if (process.env.TERM_MPC_INTRO === "1") {
     if (process.env.TERM_MPC_DUMP_HELP) console.log(app.screen().join("\n") + "\n");
     app.press("x"); // dismiss the intro
@@ -2657,7 +2597,18 @@ function smoke(): void {
     if (process.env.TERM_MPC_DUMP_HELP) console.log(app.screen().join("\n") + "\n");
     app.press("escape"); // close the browser
   }
-  app.press("1"); // trigger pad
+  // Hardware numbering: z is pad 1, drawn bottom-left; 1 is pad 13, top-left.
+  app.press("z");
+  const zCursor = state.cursor;
+  app.press("1"); // pad 13 (the kick in the default kit)
+  const oneCursor = state.cursor;
+  const padRect = (i: number) => state.deviceHits.find((h) => h.id === `pad:${i}`)?.rect;
+  const p1 = padRect(0);
+  const p13 = padRect(12);
+  const numbering = zCursor === 0 && oneCursor === 12 && !!p1 && !!p13 && p1.y > p13.y && p1.x === p13.x;
+  // Engine round trip: the hit is a sounding voice with signal once rendered.
+  host.render(512);
+  const engineStatus = host.status.voices > 0 && host.status.peakL > 0 && host.status.sink === "null";
   app.press("f2"); // CHOP
   app.press("l"); // regions
   const chopScreen = app.screen().join("\n");
@@ -2669,6 +2620,7 @@ function smoke(): void {
   app.press("=");
   app.press("ctrl+r"); // record (starts play)
   const seqScreen = app.screen().join("\n");
+  const stepEvent = state.project.sequences[0].events.some((e) => e.pad === 12 && e.tick === 0);
   app.press("space"); // stop
   app.press("f5"); // SONG
   app.press("enter"); // add sequence
@@ -2695,6 +2647,8 @@ function smoke(): void {
   let dragFlag = false;
   const knobRect = state.deviceHits.find((h) => h.id === "knob0")?.rect;
   if (knobRect) {
+    const cur = padAt(state, state.cursor);
+    const before = cur.start;
     const cy = knobRect.y + 1;
     const x1 = knobRect.x + 1;
     const x2 = knobRect.x + knobRect.columns - 2;
@@ -2702,8 +2656,8 @@ function smoke(): void {
     app.input(`\x1b[<32;${x2 + 1};${cy + 1} M`); // drag to the end
     app.input(`\x1b[<0;${x2 + 1};${cy + 1} m`); // release
     app.settle();
-    dragFlag = state.kit.start[state.cursor] > 0.05;
-    state.kit.start[state.cursor] = 0; // leave the kit clean for the rest of the run
+    dragFlag = cur.start > before + 0.05;
+    cur.start = 0; // leave the kit clean for the rest of the run
   }
   app.press("tab");
   app.press("]");
@@ -2715,20 +2669,56 @@ function smoke(): void {
   const loc = app.find("KICK") ?? app.find("SNARE");
   if (loc) app.click(loc.x + 2, loc.y);
   app.press("h"); // note on for the selected pad
-  const noteOnFlag = state.kit.noteOn[state.cursor];
+  const noteOnFlag = padAt(state, state.cursor).noteOn;
   app.press("u"); // reverse
-  const reverseFlag = state.kit.reverse[state.cursor];
+  const reverseFlag = padAt(state, state.cursor).reverse;
   const screen = app.screen();
   console.log(screen.join("\n"));
   const joined = screen.join("\n");
   app.press("6"); // 16 Levels: one source sample ramped across the pads
-  const sixteenFlag = state.sixteen;
+  const sixteenFlag = state.project.sixteenLevels.on;
   if (process.env.TERM_MPC_SIXTEEN === "1") console.log(app.screen().join("\n") + "\n");
+  app.press("6");
+  // PAD BANK: k steps A -> B; bank B starts empty; SHIFT+bank goes back.
+  app.press("k");
+  const bankB = state.bank === 1 && app.screen().join("\n").includes("BANK B");
+  app.press("z");
+  const bPad = globalPad(state, state.cursor);
+  host.render(512);
+  const emptyBank = bPad === 16 && padAt(state, 0).sample === null;
+  for (let i = 0; i < 7; i++) app.press("k");
+  const bankWrap = state.bank === 0;
+  // Less-travelled edits: none may throw, and undo/redo round-trips the project.
+  app.press("1");
+  app.press("f4");
+  for (let k = 0; k < 3; k++) app.press("tab"), app.press("["); // BPM, swing, length
+  const edited = state.project.bpm === 119 && curSequence(state).bars === 1;
+  app.press("enter"); // a step to clear
+  app.press("delete"); // clear the sequence
+  const cleared = curSequence(state).events.length === 0;
+  app.press("ctrl+z");
+  const undone = curSequence(state).events.length > 0;
+  app.press("ctrl+y");
+  app.press("f1");
+  app.press("n"); // next library sound
+  app.press("backspace"); // reset pad
+  app.press("m");
+  app.press("t");
+  app.press("t");
+  app.press("f3");
+  app.press("l");
+  app.press("f1");
+  app.press("6");
+  app.press("tab");
+  app.press("]");
+  app.press("6");
+  host.render(512);
+  const extras = edited && cleared && undone && state.project.metronome === "on" && state.project.record.length === "seq";
   const found = {
     title: joined.includes("term-mpc"),
     modes: joined.includes("SAMPLE") && joined.includes("SEQ") && joined.includes("CHOP"),
     waveform: chopScreen.includes("slices"),
-    seq: seqScreen.includes("steps"),
+    seq: seqScreen.includes("steps") && stepEvent,
     song: songScreen.includes("parts"),
     record: recScreen.includes("record"),
     system: recScreen.includes("system"),
@@ -2738,9 +2728,14 @@ function smoke(): void {
     drag: dragFlag,
     help: help.includes("HELP"),
     pads: joined.includes("KICK"),
+    numbering,
+    engine: engineStatus,
+    banks: bankB && emptyBank && bankWrap,
+    extras,
   };
+  await link.close();
   console.log("SMOKE:", JSON.stringify(found));
   if (!Object.values(found).every(Boolean)) process.exitCode = 1;
 }
 
-main();
+void main();

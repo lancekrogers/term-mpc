@@ -168,8 +168,9 @@ test("out-of-range and malformed fields are clamped or defaulted, never thrown",
 test("a version 2 state.json migrates: rows flipped into bank A, grids to events", () => {
   const path = join(dir, "v2.json");
   writeFileSync(path, JSON.stringify(v2Fixture()));
-  const { project: p, migrated, loaded } = readProject(path);
+  const { project: p, migrated, loaded, extra } = readProject(path);
   assert.ok(loaded && migrated);
+  assert.deepEqual(extra, { introSeen: true, inputIndex: 2, inputName: "BlackHole 16ch" }, "app settings carry over");
   const kick = p.sequences[0].events.filter((e) => e.pad === 12);
   assert.deepEqual(
     kick.map((e) => e.tick),
