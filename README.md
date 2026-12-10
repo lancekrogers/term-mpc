@@ -1,5 +1,13 @@
 # term-mpc
 
+<p>
+  <a href="package.json"><img src="https://img.shields.io/badge/Node-24%2B-5FA04E?logo=nodedotjs&amp;logoColor=white" alt="Node 24+"></a>
+  <a href="src"><img src="https://img.shields.io/badge/TypeScript-no%20build%20step-3178C6?logo=typescript&amp;logoColor=white" alt="TypeScript, no build step"></a>
+  <a href="#running"><img src="https://img.shields.io/badge/platform-macOS-555" alt="Platform: macOS"></a>
+  <a href="PARITY.md"><img src="https://img.shields.io/badge/guide%20parity-200%20of%20233%20exact-2ea44f" alt="Guide parity: 200 of 233 behaviours exact"></a>
+  <a href="https://github.com/Obedience-Corp/festival"><img src="https://img.shields.io/badge/built%20with-Festival-7c3aed.svg" alt="Built with Festival"></a>
+</p>
+
 A terminal take on the **Akai MPC Sample**: sixteen pads in eight banks, 128
 sequences, chopping, sampling, a song list, Pad FX, Flex Beat, Knob FX and the
 compressor, laid out like the hardware, with the screen above the pads. Sound
