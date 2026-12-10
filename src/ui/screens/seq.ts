@@ -1,6 +1,44 @@
 import { text, type Frame, type Rect, type StyleInput } from "tui";
 import { boxFor } from "./sample.ts";
-import { BANK_NAMES, C, PADS, type State, clampI, colorOf, globalPad, padAt, patternLen, sampleOf, stepOn } from "../state.ts";
+import { BANK_NAMES, C, PADS, type State, clamp, clampI, colorOf, curSequence, globalPad, padAt, patternLen, sampleOf, stepOn } from "../state.ts";
+import { moveStep, setBpm, setLength, stepBars, switchSeq, toggleStep } from "../edit.ts";
+import { swingKnob } from "./knobs.ts";
+import type { Screen } from "./types.ts";
+
+export const seqScreen: Screen = {
+  id: "seq",
+  title: "SEQ",
+  draw: (state, frame, rect) => drawSeqScreen(state, frame, rect),
+  knobs: (state) => {
+    const proj = state.project;
+    const bars = curSequence(state).bars;
+    return [
+      {
+        label: "BPM",
+        display: proj.bpm.toFixed(0),
+        meter: clamp((proj.bpm - 40) / 200, 0, 1),
+        apply: (d) => {
+          setBpm(state, proj.bpm + d);
+          state.status = `BPM ${proj.bpm}`;
+        },
+        set: (v) => setBpm(state, 40 + v * 200),
+      },
+      swingKnob(state),
+      {
+        label: "LENGTH",
+        display: `${bars} bar${bars === 1 ? "" : "s"}`,
+        meter: Math.log2(bars) / 7,
+        apply: (d) => setLength(state, stepBars(bars, d)),
+      },
+    ];
+  },
+  encoder: { label: "step", turn: (state, dir) => moveStep(state, dir) },
+  push: { label: "step on/off", press: (state) => toggleStep(state) },
+  minusPlus: { label: "sequence", press: (state, dir) => switchSeq(state, state.curSeq + dir) },
+  enter: (state) => {
+    state.status = `SEQ ${state.curSeq + 1}`;
+  },
+};
 
 export function drawSeqScreen(state: State, frame: Frame, rect: Rect): void {
   const inside = boxFor(state, frame, rect, `SEQ ${state.curSeq + 1} · BANK ${BANK_NAMES[state.bank]}`);
@@ -9,7 +47,7 @@ export function drawSeqScreen(state: State, frame: Frame, rect: Rect): void {
 
   const info =
     `${len} steps · ${state.playing ? "▶ play" : "■ stop"}${state.seqRecord ? " · ● REC" : ""}` +
-    `   enter:toggle step  , .:move  -/=:seq  ctrl+r:record  b:mute`;
+    `   ⏎ step on/off  ←→ move  -/+ sequence`;
   text(frame, inside.x, inside.y, info, { fg: state.seqRecord ? C.rec : C.muted }, inside);
 
   const labelW = 11;

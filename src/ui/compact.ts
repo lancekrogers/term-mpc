@@ -1,0 +1,129 @@
+// The compact console for terminals under 88x36: a header, a row of panel
+// buttons, the screen, the pads and the two bottom lines. Every function is
+// still on the keyboard through the same binding table.
+import { drawBox, paint, text, type Frame, type Rect } from "tui";
+import { dbToGain } from "../model.ts";
+import { BY_ID, primaryKey } from "./bindings.ts";
+import { link } from "./ctx.ts";
+import { legendLine } from "./legend.ts";
+import { armed } from "./modifiers.ts";
+import { globalName } from "./screens/record.ts";
+import { BANK_NAMES, C, COLS, ROWS, type State, colorOf, globalPad, padAt, padUsed, sampleOf, stepOn } from "./state.ts";
+
+/** Panel buttons shown in the compact button row, most used first. */
+const BAR = ["sample", "seq", "chop", "loop", "mute", "16levels", "samplerecord", "seqrecord", "noterepeat", "erase", "shift", "padbank", "padfx", "knobfx"];
+
+export function drawCompact(state: State, frame: Frame, lit: Set<string>, drawMain: (rect: Rect) => void): void {
+  const rect = frame.rect;
+  state.hits = [];
+  const padsRows = ROWS * 3;
+  const legendY = rect.rows - 1;
+  const statusY = rect.rows - 2;
+  const padsY = statusY - padsRows;
+  drawHeader(state, frame, { x: 0, y: 0, columns: rect.columns, rows: 1 });
+  drawButtonBar(state, frame, { x: 0, y: 1, columns: rect.columns, rows: 1 }, lit);
+  drawMain({ x: 0, y: 2, columns: rect.columns, rows: padsY - 2 });
+  drawPads(state, frame, { x: 0, y: padsY, columns: rect.columns, rows: padsRows });
+  paint(frame, { x: 0, y: statusY, columns: rect.columns, rows: 2 }, { bg: C.panel });
+  let status = state.status;
+  if (state.sampling) {
+    const el = ((Date.now() - state.samplingStart) / 1000).toFixed(1);
+    status = `● recording pad ${globalName(state.recPad)} · ${el}s · tap it again to stop`;
+  }
+  const row = (y: number): Rect => ({ x: 0, y, columns: rect.columns, rows: 1 });
+  text(frame, 1, statusY, `${link.fallback ? "[afplay] " : ""}${status || "ready"}`, { fg: state.seqRecord || state.sampling ? C.rec : C.text }, row(statusY));
+  text(frame, 1, legendY, legendLine(state), { fg: C.muted }, row(legendY));
+}
+
+function drawHeader(state: State, frame: Frame, rect: Rect): void {
+  paint(frame, rect, { bg: C.panel });
+  text(frame, 1, 0, "term-mpc", { fg: C.accent, bold: true });
+  const pos = state.playing && state.step >= 0 ? `${Math.floor(state.step / 4) + 1}.${(state.step % 4) + 1}` : "--.--";
+  const song = state.project.song;
+  const chain = state.playChain && song.length > 0 ? `SONG ${state.songPos + 1}/${song.length} · ` : "";
+  const queued = link.status && link.status.queued >= 0 ? `→${link.status.queued + 1}` : "";
+  const flags = [
+    state.audioError ? "! AUDIO" : "",
+    state.sampling ? "● SMP" : "",
+    state.seqRecord ? "● REC" : "",
+    link.fallback ? "AFPLAY" : "",
+    armed(state, "shift") ? "SHIFT" : "",
+  ].filter(Boolean);
+  const right = `${flags.join(" ")}${flags.length ? "  " : ""}${chain}BANK ${BANK_NAMES[state.bank]}  SEQ ${state.curSeq + 1}${queued}  ${state.project.bpm.toFixed(0)} BPM  ${state.playing ? "▶" : "■"} ${pos}`;
+  const rx = Math.max(10, rect.columns - right.length - 1);
+  text(frame, rx, 0, right, { fg: state.playing ? C.play : C.muted, bold: true }, rect);
+}
+
+function drawButtonBar(state: State, frame: Frame, rect: Rect, lit: Set<string>): void {
+  paint(frame, rect, { bg: "#0b0c0f" });
+  const shift = armed(state, "shift");
+  let x = 1;
+  for (const id of BAR) {
+    const b = BY_ID.get(id);
+    if (!b) continue;
+    const label = shift && b.shiftLabel ? b.shiftLabel : b.label;
+    const cell = ` ${primaryKey(b)} ${label} `;
+    if (x + cell.length > rect.columns) break;
+    const on = lit.has(id);
+    paint(frame, { x, y: rect.y, columns: cell.length, rows: 1 }, { bg: on ? C.accent : "#1b1d23" });
+    text(frame, x, rect.y, cell, { fg: on ? "#000000" : shift && b.shiftLabel ? C.rec : C.muted, bold: on });
+    state.hits.push({ id, rect: { x, y: rect.y, columns: cell.length, rows: 1 } });
+    x += cell.length + 1;
+  }
+}
+
+function drawPads(state: State, frame: Frame, rect: Rect): void {
+  const gap = 1;
+  const padW = Math.floor((rect.columns - (COLS - 1) * gap) / COLS);
+  const padH = 3;
+  const chop = state.mode === "chop";
+  const sliceCount = state.slices.length - 1;
+
+  for (let r = 0; r < ROWS; r++) {
+    for (let c = 0; c < COLS; c++) {
+      const pad = (ROWS - 1 - r) * COLS + c; // pad 1 bottom-left
+      const box: Rect = { x: rect.x + c * (padW + gap), y: rect.y + r * padH, columns: padW, rows: padH };
+      const sample = sampleOf(state, chop ? state.chopSource : pad);
+      const color = colorOf(sample);
+      const selected = pad === state.cursor;
+      const kitPad = padAt(state, pad);
+      const gpad = globalPad(state, pad);
+      const muted = kitPad.mute && !chop;
+      const sliceHere = chop && pad < sliceCount;
+      const v = Math.min(1, Math.max(0, state.flash[pad].value));
+      const live =
+        state.playing && !muted && stepOn(state, state.curSeq, gpad, Math.max(0, state.step)) && !(chop && sliceHere);
+
+      const inner = drawBox(frame.cells, box, {
+        border: selected ? "heavy" : "rounded",
+        style: frame.styles.style({ fg: live ? color : selected ? C.selected : sliceHere ? C.slice : C.line }),
+      });
+
+      paint(frame, inner, { bg: v > 0.02 ? (sliceHere ? C.slice : color) : C.panel });
+      const hot = v > 0.5;
+      const nameFg = hot ? "#000000" : muted ? C.faint : selected ? C.selected : sliceHere ? C.slice : color;
+      text(frame, inner.x + 1, inner.y, String(pad + 1).padStart(2, " "), { fg: nameFg, bold: true });
+      const name = chop
+        ? sliceHere
+          ? "SLICE"
+          : "—"
+        : (sample?.name.replace(".wav", "") ?? "—").toUpperCase();
+      text(frame, inner.x + 4, inner.y, name, { fg: nameFg, bold: selected || hot || sliceHere });
+
+      if (inner.columns > 6 && !chop) {
+        const used = padUsed(state, gpad);
+        const markColor = muted ? C.rec : used ? color : C.faint;
+        text(frame, inner.x + inner.columns - 2, inner.y, muted ? "M" : used ? "▪" : " ", { fg: markColor, bold: muted });
+      }
+
+      const level = Math.min(1, dbToGain(kitPad.volumeDb));
+      if (level < 0.995 && box.columns > 4) {
+        const barY = box.y + box.rows - 1;
+        const filled = Math.max(1, Math.round(level * (box.columns - 2)));
+        for (let i = 0; i < filled; i++) text(frame, box.x + 1 + i, barY, "━", { fg: color });
+      }
+
+      state.hits.push({ id: `pad${pad + 1}`, rect: box });
+    }
+  }
+}

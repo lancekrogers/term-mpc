@@ -22,88 +22,60 @@ Colour follows **your terminal's palette** (ANSI colours, default background) �
 no baked-in theme — and a fill is used only for a hit or the one active control,
 so nothing glares.
 
-Controls the hardware has but term-mpc hasn't implemented yet are drawn dim:
-PAD FX / FLEX BEAT / FX SELECT, NOTE ON, REVERSE, 16 LEVELS, NOTE REPEAT.
+The screen is drawn as the hardware panel (in a terminal of at least 88x36):
+mode buttons on the left, SHIFT / PAD BANK / ERASE / transport on the right,
+B1-B3 above the screen, K1-K3 below it, the fader, MAIN VOLUME with the bank
+letter, L/R meters and the 16 pads. Every button shows its key and, in red,
+its SHIFT function. Smaller terminals get a compact console with the same keys.
+Controls whose screens have not been built yet open a placeholder that says so.
 
-It is **mode-based** (like the device's mode buttons), so you never have to
-memorize a wall of shortcuts: the bottom of the screen always shows what the
-current mode's keys do.
+The bottom line always shows what K1-K3, B1-B3, the encoder and -/+ do on the
+current screen; `?` lists every key, page by page.
 
-```
- term-mpc                                              SEQ 1   120 BPM   ▶ 1.1
-  F1 SAMPLE  F2 CHOP  F3 RECORD  F4 SEQ  F5 SONG              ● REC   IN3
-╭  SEQ 1  ────────────────────────────────────────────────────────────╮
-│ 16 steps · ▶ play · ● REC   enter:toggle step  , .:move  -/=:seq    │
-│            ▼        2        3        4                              │
-│  1 KICK    █··· ···· ···· ···· ···· ···· ···· ····                    │
-│  2 SNARE   ···· █··· ···· ···· ···· ···· ···· ····                    │
-│  3 HIHAT   ··█· ··█· ··█· ··█· ··█· ··█· ··█· ··█·                    │
-│  …                                                                  │
-├──────────────────────────────────────────────────────────────────────┤
-│  1 KICK │ 2 SNARE │ 3 HIHAT │ 4 CLAP │ …                             │
-├──────────────────────────────────────────────────────────────────────┤
-│ status                              context-sensitive legend →       │
-╰──────────────────────────────────────────────────────────────────────╯
-```
+## Keys
 
-## Modes
-
-Switch with **F1–F5**, or click the mode bar.
-
-| Mode | Key | What it does |
+| Control | Key | SHIFT |
 | --- | --- | --- |
-| **SAMPLE** | `F1` | Pads play. The screen shows the selected pad's **waveform with START/END markers**; the knobs trim it (and playback honors it). |
-| **CHOP** | `F2` | Slices the selected pad's sample (Regions 4/8/16 or Threshold) and the **16 pads become the slices**. `F1` returns to your kit. |
-| **RECORD** | `F3` | **Tap a pad to record audio into it**, tap again to stop. Choose the input with `i`. |
-| **SEQ** | `F4` | 16 tracks × steps with a moving playhead; sequences are the building blocks. `-`/`=` switch sequences. |
-| **SONG** | `F5` | A list of sequences: pick one, `enter` inserts it, `space` plays the chain. |
+| Pads 1-16 (pad 1 bottom-left) | `z x c v` / `a s d f` / `q w e r` / `1 2 3 4` | the pad's printed SHIFT function (`Z`… or `tab` then the pad) |
+| SHIFT | `tab` (sticky) | |
+| SAMPLE · SEQ · PAD FX · KNOB FX | `F1` `F2` `F3` `F4` | INPUT CONFIG · STEP EDIT · FLEX BEAT · FX SELECT |
+| CHOP · LOOP · MUTE · 16 LEVELS | `5`/`F5` `g`/`F6` `m`/`F7` `6`/`F8` | NOTE ON · REVERSE · UNMUTE ALL · TYPE |
+| SAMPLE RECORD · SEQ RECORD | `F9` / `ctrl+e` · `F10` / `ctrl+r` | RECALL |
+| PLAY · STOP · play/stop | `p` · `.` (twice: all off) · `space` | CONTINUE |
+| ERASE · NOTE REPEAT | `backspace` · `n` | COPY · TRIPLET |
+| PAD BANK · SAMPLE SELECT · TAP TEMPO | `b` · `;` · `t` | PREV BANK · SAVE SAMPLE · METRO |
+| B1 B2 B3 | `7` `8` `9` | |
+| K1 K2 K3 | `y`/`h` `u`/`j` `i`/`k` | upper case |
+| fader · encoder · MAIN VOLUME | `o`/`l` · `←`/`→` + `enter` · `]`/`[` | |
+| - / + | `-` `=` (or `↓` `↑`) | UNDO / REDO (also `ctrl+z` / `ctrl+y`) |
 
-Pads are always visible and — except in RECORD mode — always playable.
+SHIFT, ERASE and the other modifiers act while held where the terminal reports
+key release (kitty keyboard protocol) and always work as one-shot toggles: press
+ERASE, then a pad. `esc` goes back, `ctrl+s` saves, `ctrl+c` quits (the project
+also saves on exit).
 
-## Getting around
-
-The mode bar's right edge always shows **`? help`** and **`ctrl+c quit`**, and
-the line just above the pads explains what the keys do **in the current mode**.
-
-- **`space`** play / stop · **`esc`** **back** (leaves the current screen) · **`?`** help
-- **pads**: `1 2 3 4` / `q w e r` / `a s d f` / `z x c v`, or click them
-- **`o`** load a `.wav` from `samples/` or `recordings/` into the selected pad
-  (the browser shows each file's folder)
-- **`ctrl+c`** (or `ctrl+q`) **quit** — your project saves automatically
-
-On first run you get a **GETTING STARTED** screen; `?` brings up the full list,
-including where sounds live (`samples/`, `recordings/`) and the project file.
+Mouse: click a pad higher for a harder hit; drag on it for pressure; drag a knob
+or slider; the wheel turns whatever is under the pointer.
 
 ## Making a beat
 
-1. `F4` (SEQ), `space` to play. Tap pads while playing to hear the kit.
-2. `ctrl+r` to record: play pads and the hits land on the current step. (`enter`
-   toggles a step by hand; `,`/`.` move the step cursor.)
-3. `F2` (CHOP) on a break/watch the pads become slices; record those into the
-   sequence too.
+1. `F2` (SEQ), `space` to play. Tap pads while playing to hear the kit.
+2. `F10` to record: play pads and the hits land in the sequence. (`enter`
+   toggles a step by hand; `←`/`→` move the step cursor.)
+3. `5` (CHOP) on a break: the pads become slices; record those too.
 4. `-`/`=` switch sequences; build a verse/chorus across SEQ 1 / SEQ 2.
-5. `F5` (SONG): `enter` adds the current sequence to the song, `space` plays it.
-
-## Knobs (K1–K3)
-
-Knobs are page-dependent, like the hardware's function pages:
-
-- **SAMPLE · TRIM** — `START`, `END`, `TUNE` (all audible)
-- **SAMPLE · FX** — `FILTER`, `LEVEL`, `SWING` (press `p` for page 2)
-- **CHOP** — `TYPE` (regions/threshold), `AMOUNT`/`THRESH`, `TUNE`
-- **SEQ** — `BPM`, `SWING`, `LENGTH`
-
-`tab` selects a knob, `[` / `]` adjust it.
+5. SHIFT+pad 12 (`R`) opens SONG: pads pick a sequence, `enter` inserts it,
+   `space` plays the chain, B1 exports it as audio or one long sequence.
 
 ## Sampling
 
-`F3` (RECORD) records audio into pads via `ffmpeg`'s avfoundation backend.
+SAMPLE RECORD (`F9`) records audio into pads via `ffmpeg`'s avfoundation backend.
 **Tap a pad to start recording into it, tap it again to stop.**
 
 - Recordings are saved to `recordings/` (shown on the RECORD screen); override
   the folder with `TERM_MPC_RECORD_DIR`. Recording into a pad replaces that
   pad's sample (the file is kept, and the pad points at it in `state.json`).
-- Press `i` (or tap a pad when no input is chosen) to open the **input picker**;
+- Press SHIFT+SAMPLE (`tab` then `F1`), or tap a pad when no input is chosen, to open the **input picker**;
   the choice is saved in `state.json`. `TERM_MPC_INPUT=':3'` preselects a
   device by index.
 - **`ctrl+t` tests the input**: it plays a sound and listens on the chosen
@@ -117,7 +89,7 @@ Knobs are page-dependent, like the hardware's function pages:
   speakers) and select it, or run **eqMac / Background Music**. Then pick that
   device and `ctrl+t` should hear it.
 - **LENGTH** is `FREE` (up to 30 s) or `SEQ` (the current sequence's length) —
-  `l` toggles it. Recording auto-stops at that length, or tap the pad again.
+  K1 sets it. Recording auto-stops at that length, or tap the pad again.
 - macOS asks for microphone permission the first time.
 
 Capture streams the device's **native** rate straight to the app, which writes a

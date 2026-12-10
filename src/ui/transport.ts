@@ -1,5 +1,5 @@
 import { type Frame } from "tui";
-import { PADS_PER_BANK } from "../model.ts";
+import { PADS_PER_BANK, type Division } from "../model.ts";
 import { TICK_PATH, link } from "./ctx.ts";
 import { pushUndo } from "./edit.ts";
 import { DOUBLE_STOP_MS, KEY_VELOCITY, PADS, STEP_TICKS, type State, clampI, globalPad, padName, patternLen, sampleOf } from "./state.ts";
@@ -10,6 +10,7 @@ import { DOUBLE_STOP_MS, KEY_VELOCITY, PADS, STEP_TICKS, type State, clampI, glo
 
 /** Sends a hit to the engine and flashes the pad if it is in view. */
 export function trigger(state: State, pad: number, vel: number, slice?: number): void {
+  state.lastVel = vel;
   link.padDown(state.project, pad, vel, slice);
   const local = pad - state.bank * PADS_PER_BANK;
   if (local >= 0 && local < PADS) {
@@ -34,6 +35,10 @@ export function fire(state: State, local: number, select: boolean, heldKey: stri
 
 export function releaseHeld(state: State, pad: number): void {
   if (!state.held.delete(pad)) return;
+  if (state.erasing.delete(pad)) {
+    link.eraseHold(pad, false);
+    return;
+  }
   link.padUp(pad);
 }
 
@@ -51,6 +56,7 @@ export function fireSlice(state: State, local: number, heldKey: string | null = 
   state.flash[local].set(1);
   state.flash[local].to(0);
   const pad = globalPad(state, source);
+  state.lastVel = vel;
   link.padDown(state.project, pad, vel, local);
   if (heldKey) state.held.set(pad, heldKey);
   state.status = `▸ slice ${local + 1}/${count}  (${sample.name})`;
@@ -84,30 +90,34 @@ export function mirrorTransport(state: State): void {
   }
 }
 
-/** PLAY / STOP. With SHIFT: CONTINUE from the playhead, or the song from the highlighted entry. */
-export function togglePlay(state: State): void {
+/** PLAY from the start; CONTINUE from the playhead; in SONG, the song from the top or the highlighted entry. */
+export function play(state: State, cont: boolean): void {
   if (state.playing) {
-    stopTransport(state);
+    state.status = "playing — STOP (.) stops";
     return;
   }
-  const shifted = state.shift;
-  state.shift = false;
   if (state.mode === "song") {
     const song = state.project.song;
     if (song.length === 0) {
-      state.status = "song is empty — enter adds a sequence";
+      state.status = "song is empty — B3 inserts a sequence";
       return;
     }
-    state.songPos = shifted ? clampI(state.songCursor, song.length - 1) : 0;
+    state.songPos = cont ? clampI(state.songCursor, song.length - 1) : 0;
     state.curSeq = song[state.songPos];
     state.playChain = true;
     link.playSong(state.songPos);
   } else {
     state.playChain = false;
-    link.play(shifted);
+    link.play(cont);
   }
   state.playing = true;
-  state.status = state.playChain ? "▶ song" : `▶ SEQ ${state.curSeq + 1}${shifted ? " (continue)" : ""}`;
+  state.status = state.playChain ? "▶ song" : `▶ SEQ ${state.curSeq + 1}${cont ? " (continue)" : ""}`;
+}
+
+/** The space bar: PLAY, or STOP while playing. */
+export function playStop(state: State): void {
+  if (state.playing) stopTransport(state);
+  else play(state, false);
 }
 
 /** STOP; pressed twice quickly it also stops all audio. */
@@ -122,15 +132,8 @@ export function stopTransport(state: State): void {
   state.status = double ? "■ stop — all audio off" : "■ stop";
 }
 
-/** SEQ RECORD arms (PLAY then records) or punches in/out while playing; SHIFT recalls the last loop. */
+/** SEQ RECORD arms (PLAY then records) or punches in/out while playing. */
 export function toggleSeqRecord(state: State): void {
-  if (state.shift) {
-    state.shift = false;
-    pushUndo(state);
-    link.recall();
-    state.status = "recall: last loop's hits added";
-    return;
-  }
   if (state.seqRecord) {
     link.record(false);
     state.seqRecord = false;
@@ -143,9 +146,44 @@ export function toggleSeqRecord(state: State): void {
   state.status = state.playing ? "● recording" : "● armed — space starts recording";
 }
 
-/** NOTE REPEAT: held pads repeat at 1/16 (the full division choice arrives with the new screens). */
-export function toggleNoteRepeat(state: State): void {
-  state.noteRepeat = !state.noteRepeat;
-  link.noteRepeat(state.noteRepeat, "1/16");
-  state.status = `note repeat ${state.noteRepeat ? "on (1/16) — hold a pad" : "off"}`;
+/** SHIFT+SEQ RECORD: the pad hits of the last loop become events. */
+export function seqRecall(state: State): void {
+  pushUndo(state);
+  link.recall();
+  state.status = "recall: last loop's hits added";
+}
+
+const STRAIGHT: Division[] = ["1/4", "1/8", "1/16", "1/32"];
+
+/** The divisions B1-B3 offer while NOTE REPEAT is on: three straight ones, or their triplets. */
+export function repeatDivisions(state: State, triplet: boolean): Division[] {
+  const window = STRAIGHT.slice(state.nrWindow, state.nrWindow + 3);
+  return triplet ? window.map((d) => `${d}T` as Division) : window;
+}
+
+export function setNoteRepeat(state: State, on: boolean): void {
+  state.noteRepeat = on;
+  link.noteRepeat(on, state.nrDivision);
+  state.status = `note repeat ${on ? `on (${state.nrDivision}) — hold a pad · B1-B3 division` : "off"}`;
+}
+
+export function setRepeatDivision(state: State, division: Division): void {
+  state.nrDivision = division;
+  if (state.noteRepeat) link.noteRepeat(true, division);
+  state.status = `note repeat ${division}`;
+}
+
+/** -/+ while NOTE REPEAT is on: slides the B1-B3 window between 1/4..1/16 and 1/8..1/32. */
+export function shiftRepeatWindow(state: State, dir: number): void {
+  state.nrWindow = clampI(state.nrWindow + dir, STRAIGHT.length - 3);
+  state.status = `B1-B3: ${repeatDivisions(state, false).join(" ")}`;
+}
+
+/** The L/R meters follow the engine's status; redraws while there is signal. */
+export function watchMeters(state: State, redraw: () => void): void {
+  link.host?.onStatus((st) => {
+    const was = state.meters.l + state.meters.r + state.meters.input;
+    state.meters = { l: st.peakL, r: st.peakR, input: st.inputPeak };
+    if (was > 0.0005 || st.peakL + st.peakR + st.inputPeak > 0.0005) redraw();
+  });
 }

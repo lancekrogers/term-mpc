@@ -1,32 +1,39 @@
-import { createSpring, text, type Rect, type Spring } from "tui";
-import { type Control } from "../device.ts";
-import { cutoffHz, libraryId, newProject, PADS_PER_BANK, History, ticksPerBar, type NoteEvent, type Pad, type Project } from "../model.ts";
+import { createSpring, type Rect, type Spring } from "tui";
+import { cutoffHz, libraryId, newProject, PADS_PER_BANK, History, ticksPerBar, type Division, type NoteEvent, type Pad, type Project } from "../model.ts";
 import { type AudioDevice, type Recording } from "../sampler.ts";
 import { type Sample } from "../wav.ts";
 import { join, relative } from "node:path";
 import { PROJECT_ROOT, SAMPLE_DIR, SAMPLE_FILES, link } from "./ctx.ts";
+import { newMods, type ModHost } from "./modifiers.ts";
 
 export const ROWS = 4;
 export const COLS = 4;
 export const PADS = ROWS * COLS;
+/** Sequences shown on the interim SONG screen's grid at a time. */
 export const SEQS = 8;
 /** A second STOP within this long stops all audio. */
 export const DOUBLE_STOP_MS = 400;
 export const STEP_TICKS = 240;
 export const REGION_COUNTS = [4, 8, 16];
 export const BANK_NAMES = "ABCDEFGH";
-/** Index = pad number - 1: z x c v are pads 1-4 (bottom row), 1 2 3 4 pads 13-16. */
-export const PAD_KEYS = "zxcvasdfqwer1234";
 export const KEY_VELOCITY = 100;
 
-export const MODES = [
-  { id: "sample", key: "f1", label: "SAMPLE" },
-  { id: "chop", key: "f2", label: "CHOP" },
-  { id: "record", key: "f3", label: "RECORD" },
-  { id: "seq", key: "f4", label: "SEQ" },
-  { id: "song", key: "f5", label: "SONG" },
-] as const;
-export type Mode = (typeof MODES)[number]["id"];
+export type ScreenId =
+  | "sample"
+  | "chop"
+  | "record"
+  | "seq"
+  | "song"
+  | "padfx"
+  | "flexbeat"
+  | "knobfx"
+  | "fxselect"
+  | "compressor"
+  | "timecorrect"
+  | "stepedit"
+  | "fader"
+  | "midiconfig"
+  | "project";
 
 export const SAMPLE_COLORS: Record<string, number> = {
   "kick.wav": 9,
@@ -52,9 +59,11 @@ export const C = {
 } as const;
 export const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 export const clampI = (v: number, hi: number) => Math.min(hi, Math.max(0, v));
-export interface HitRect extends Rect {
-  pad?: number;
-  mode?: Mode;
+
+/** A clickable control drawn this frame; ids are binding-table ids. */
+export interface Control {
+  id: string;
+  rect: Rect;
 }
 
 export interface BrowseEntry {
@@ -63,8 +72,8 @@ export interface BrowseEntry {
   where: string;
 }
 
-export interface State {
-  mode: Mode;
+export interface State extends ModHost {
+  mode: ScreenId;
   /** Selected pad in the current bank, 0 = pad 1 (bottom-left). In CHOP mode also the selected slice. */
   cursor: number;
   /** Current pad bank, 0..7 = A..H. */
@@ -84,6 +93,9 @@ export interface State {
   statusFrame: number;
   lastStop: number;
   noteRepeat: boolean;
+  nrDivision: Division;
+  /** Which three straight divisions B1-B3 offer: 0 = 1/4..1/16, 1 = 1/8..1/32. */
+  nrWindow: number;
   // chop
   chopSource: number;
   chopType: "regions" | "threshold";
@@ -107,24 +119,37 @@ export interface State {
   seqSel: number;
   songCursor: number;
   songPos: number;
+  /** B1 on the SONG screen: B2 exports audio, B3 a sequence, B1 cancels. */
+  songExport: boolean;
   // ui
   knobPage: number;
+  /** Last knob turned (highlighted). */
   knobSel: number;
   help: boolean;
+  helpPage: number;
   status: string;
   history: History;
   flash: Spring[];
-  padHits: HitRect[];
-  modeHits: HitRect[];
-  deviceHits: Control[];
-  shift: boolean;
-  muteMode: boolean;
-  /** Slider control id being dragged with the mouse. */
+  /** Controls drawn this frame (chassis or compact), for the mouse. */
+  hits: Control[];
+  /** SHIFT+ERASE: the copy source and the pads tapped as destinations. */
+  copy: { kind: "pad" | "seq"; from: number; to: number[] } | null;
+  /** Control id being dragged with the mouse. */
   dragId: string | null;
+  /** Pad pressure from a vertical drag (0..1), for the effects screens. */
+  pressure: { pad: number; value: number };
+  /** Velocity of the last pad hit. */
+  lastVel: number;
+  /** The last control dispatched, for the smoke test and the status line. */
+  lastControl: { id: string; action: string; shifted: boolean } | null;
+  /** Output peaks from the engine (0..1), and the input peak while sampling. */
+  meters: { l: number; r: number; input: number };
   /** True while an input self-test is running. */
   testing: boolean;
   /** Pads held down by a key or the mouse (global index -> key), released on let-go. */
   held: Map<number, string>;
+  /** Pads whose events a held ERASE is wiping while they are held. */
+  erasing: Set<number>;
   // onboarding + diagnostics
   intro: boolean;
   introSeen: boolean;
@@ -144,7 +169,7 @@ export function defaultProject(): Project {
   return p;
 }
 
-export function makeState(): State {
+export function makeState(clock: () => number = () => performance.now()): State {
   return {
     mode: "sample",
     cursor: 0,
@@ -160,6 +185,8 @@ export function makeState(): State {
     statusFrame: -1,
     lastStop: 0,
     noteRepeat: false,
+    nrDivision: "1/16",
+    nrWindow: 1,
     chopSource: 0,
     chopType: "regions",
     regions: 8,
@@ -179,26 +206,33 @@ export function makeState(): State {
     seqSel: 0,
     songCursor: 0,
     songPos: 0,
+    songExport: false,
     knobPage: 0,
     knobSel: 0,
     help: false,
-    status: "F1-F5 switch modes · space play · ? help",
+    helpPage: 0,
+    status: "space play · tab SHIFT · ? help",
     history: new History(),
     flash: Array.from({ length: PADS }, () => createSpring(0, { stiffness: 320, damping: 26 })),
-    padHits: [],
-    modeHits: [],
-    deviceHits: [],
-    shift: false,
-    muteMode: false,
+    hits: [],
+    copy: null,
     dragId: null,
+    pressure: { pad: -1, value: 0 },
+    lastVel: 0,
+    lastControl: null,
+    meters: { l: 0, r: 0, input: 0 },
     testing: false,
     held: new Map(),
+    erasing: new Set(),
     intro: false,
     introSeen: false,
     audioError: null,
     browsing: false,
     browseFiles: [],
     browseCursor: 0,
+    mods: newMods(),
+    releases: false,
+    clock,
   };
 }
 

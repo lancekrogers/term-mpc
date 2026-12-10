@@ -8,6 +8,38 @@ import { PROJECT_ROOT, RECORD_DIR, SAMPLE_DIR, SMOKE, link, rt } from "../ctx.ts
 import { assignFile, pushUndo, syncEngine } from "../edit.ts";
 import { boxFor } from "./sample.ts";
 import { BANK_NAMES, C, type State, globalPad, patternLen } from "../state.ts";
+import type { Screen } from "./types.ts";
+
+export const recordScreen: Screen = {
+  id: "record",
+  title: "SAMPLE RECORD",
+  draw: (state, frame, rect) => drawRecordScreen(state, frame, rect),
+  knobs: (state) => {
+    const rec = state.project.record;
+    return [
+      {
+        label: "LENGTH",
+        display: rec.length === "free" ? "FREE" : "SEQ",
+        meter: rec.length === "free" ? 0.5 : 1,
+        apply: () => {
+          rec.length = rec.length === "free" ? "seq" : "free";
+          state.status = `length: ${rec.length === "seq" ? `SEQ (${seqSeconds(state).toFixed(1)}s)` : "FREE"}`;
+        },
+      },
+    ];
+  },
+  push: { label: "record pad", press: (state) => recordTap(state, state.cursor) },
+  pad: (state, local) => {
+    recordTap(state, local);
+    return true;
+  },
+  enter: (state) => {
+    state.status = "tap a pad to record into it";
+  },
+  leave: (state) => {
+    if (state.sampling) finishSample(state);
+  },
+};
 
 // ---------------------------------------------------------------------------
 // Record (sample record mode)
@@ -53,12 +85,12 @@ export function chooseDevice(state: State): void {
   if (device.index === -1) {
     const target = pickSystemDevice(state.devices.filter((d) => d.index >= 0));
     if (!target) {
-      state.status = "no system-audio device found — install BlackHole (free) or run eqMac, then press i";
+      state.status = "no system-audio device found — install BlackHole (free) or run eqMac, then SHIFT+SAMPLE (INPUT CONFIG)";
       return;
     }
     state.inputIndex = target.index;
     state.inputName = target.name;
-    state.status = `system audio ← ${target.name}  (i picks another)`;
+    state.status = `system audio ← ${target.name}  (SHIFT+SAMPLE picks another)`;
     return;
   }
   state.inputIndex = device.index;
@@ -163,9 +195,9 @@ export function finishSample(state: State, then?: () => void): void {
       if (silent) {
         state.status = isSystemName(state.inputName)
           ? `pad ${name}: SILENT. System audio must be routed through a loopback — in Audio MIDI Setup make a Multi-Output Device (BlackHole 16ch + your speakers) and select it, or run eqMac / Background Music. ctrl+t tests it.`
-          : `recorded pad ${name} — silent, try another input (i) · ${rel}`;
+          : `recorded pad ${name} — silent, try another input (SHIFT+SAMPLE) · ${rel}`;
       } else if (s.duration < elapsed * 0.45) {
-        state.status = `pad ${name}: only ${s.duration.toFixed(2)}s of ${elapsed.toFixed(1)}s captured — check the input (i)`;
+        state.status = `pad ${name}: only ${s.duration.toFixed(2)}s of ${elapsed.toFixed(1)}s captured — check the input (SHIFT+SAMPLE)`;
       } else {
         state.status = `recorded → pad ${name} · ${s.duration.toFixed(2)}s @${s.sampleRate}Hz · ${rel}`;
       }
@@ -185,7 +217,7 @@ export function testInput(state: State): void {
     return;
   }
   if (state.inputIndex === null) {
-    state.status = "choose an input first (i), then ctrl+t to test it";
+    state.status = "choose an input first (SHIFT+SAMPLE), then ctrl+t to test it";
     return;
   }
   if (SMOKE) {
@@ -220,7 +252,7 @@ export function testInput(state: State): void {
       } else if (sys) {
         state.status = `input test: ${label} is SILENT. System audio must be routed through a loopback: in Audio MIDI Setup make a Multi-Output Device (BlackHole 16ch + your speakers) and select it, or run eqMac / Background Music.`;
       } else {
-        state.status = `input test: ${label} is SILENT — try another input (i)`;
+        state.status = `input test: ${label} is SILENT — try another input (SHIFT+SAMPLE)`;
       }
       rt.appRef?.redraw();
     });
@@ -232,8 +264,8 @@ export function drawRecordScreen(state: State, frame: Frame, rect: Rect): void {
   const sys = isSystemName(state.inputName);
   const source =
     state.inputIndex !== null
-      ? `[${state.inputIndex}] ${state.inputName || "input"}${sys ? "  🖥 system" : ""}`
-      : "not chosen (i)";
+      ? `${sys ? "system ← " : ""}[${state.inputIndex}] ${state.inputName || "input"}`
+      : "not chosen (SHIFT+SAMPLE)";
   text(frame, inside.x, y++, "SOURCE  ", { fg: C.muted }, inside);
   text(frame, inside.x + 9, y - 1, source, { fg: state.inputIndex !== null ? (sys ? C.play : C.text) : C.rec }, inside);
   const length = state.project.record.length === "seq" ? `SEQ (${seqSeconds(state).toFixed(1)}s)` : "FREE";
@@ -250,13 +282,13 @@ export function drawRecordScreen(state: State, frame: Frame, rect: Rect): void {
     if (y < inside.y + inside.rows)
       text(frame, inside.x, y++, `tap pad ${globalName(state.recPad)} again (or enter) to stop`, { fg: C.muted }, inside);
   } else if (state.inputIndex === null) {
-    text(frame, inside.x, y++, "press i to choose an input device", { fg: C.accent, bold: true }, inside);
+    text(frame, inside.x, y++, "SHIFT+SAMPLE (INPUT CONFIG) chooses the input", { fg: C.accent, bold: true }, inside);
     if (y < inside.y + inside.rows) text(frame, inside.x, y++, "then tap a pad to record into it", { fg: C.muted }, inside);
   } else {
     text(frame, inside.x, y++, "tap any pad to record into it", { fg: C.accent, bold: true }, inside);
     if (y < inside.y + inside.rows)
       text(frame, inside.x, y++, "(pads capture audio here instead of playing)", { fg: C.faint }, inside);
     if (y < inside.y + inside.rows)
-      text(frame, inside.x, y++, "i = input device / system audio (first row)   F1 = back", { fg: C.muted }, inside);
+      text(frame, inside.x, y++, "INPUT CONFIG: device / system audio · ^T tests it", { fg: C.muted }, inside);
   }
 }

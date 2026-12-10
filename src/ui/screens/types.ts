@@ -1,0 +1,50 @@
+// What a screen gives the chassis. The panel's K1-K3, B1-B3, ENCODER, -/+
+// and pads reach the current screen through these; the legend and the B
+// button captions are read from the same definitions.
+import type { Frame, Rect } from "tui";
+import type { ScreenId, State } from "../state.ts";
+
+export interface KnobDef {
+  label: string;
+  display: string;
+  /** 0..1 for the slider position. */
+  meter: number;
+  apply: (dir: number) => void;
+  /** Set from a 0..1 slider drag, when the value is continuous. */
+  set?: (v: number) => void;
+}
+
+export interface ButtonDef {
+  label: string;
+  press: () => void;
+  /** Lit (the page or function in effect). */
+  active?: boolean;
+}
+
+export interface PadPress {
+  vel: number;
+  /** Key (or "mouse") holding the pad down, for Note On release. */
+  heldKey: string | null;
+}
+
+export interface Screen {
+  id: ScreenId;
+  title: string;
+  draw: (state: State, frame: Frame, rect: Rect) => void;
+  /** K1-K3 on the current page (missing entries are unused knobs). */
+  knobs?: (state: State) => (KnobDef | null)[];
+  /** SHIFT+K1-K3; a missing entry falls back to the plain knob. */
+  shiftKnobs?: (state: State) => (KnobDef | null)[];
+  /** B1-B3. */
+  buttons?: (state: State) => (ButtonDef | null)[];
+  /** SHIFT+B1-B3. */
+  shiftButtons?: (state: State) => (ButtonDef | null)[];
+  encoder?: { label: string; turn: (state: State, dir: number, shift: boolean) => void };
+  push?: { label: string; press: (state: State) => void };
+  /** -/+ (SHIFT gives UNDO/REDO before this is asked). */
+  minusPlus?: { label: string; press: (state: State, dir: number) => void };
+  /** A pad press with no modifier armed. Return false to let the pad play. */
+  pad?: (state: State, local: number, hit: PadPress) => boolean;
+  enter?: (state: State) => void;
+  leave?: (state: State) => void;
+}
