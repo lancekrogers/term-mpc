@@ -2,11 +2,10 @@
 // Resample. Each writes a new 24-bit WAV in the recordings folder (a source
 // file is never replaced), points the pad at it and loads it into the engine.
 import { text } from "tui";
-import { relative } from "node:path";
 import { type Audio } from "../../audiofile.ts";
 import { defaultPad, type Pad } from "../../model.ts";
 import { assignSample, extractSlice, nextFreePad, normalizeSample, peakLevel, saveSample, trimSample } from "../../sampleedit.ts";
-import { PROJECT_ROOT, RECORD_DIR, link, rt } from "../ctx.ts";
+import { RECORD_DIR, libraryPath, link, rt, shownPath } from "../ctx.ts";
 import { pushUndo, syncEngine } from "../edit.ts";
 import { C, type ScreenId, type State, clamp, globalPad, padAt } from "../state.ts";
 import { globalName } from "./record.ts";
@@ -24,13 +23,12 @@ export function freshPatch(points: number[] = [0]): Partial<Pad> {
 
 /** Writes `audio` as `<name>.wav`, puts it on `pad` with `patch`, and loads it into the engine. Returns the path as stored. */
 export function storeAudio(state: State, pad: number, audio: Audio, name: string, patch: Partial<Pad>): string {
-  const path = saveSample(RECORD_DIR, name, audio);
-  const rel = relative(PROJECT_ROOT, path);
-  const { project, id } = assignSample(state.project, pad, rel, patch);
+  const path = libraryPath(saveSample(RECORD_DIR, name, audio));
+  const { project, id } = assignSample(state.project, pad, path, patch);
   state.project = project;
   link.loadAudio(id, audio);
   syncEngine(state);
-  return rel;
+  return shownPath(path);
 }
 
 function audioOf(p: Pad): Audio | undefined {
@@ -133,7 +131,7 @@ export function openSaveSample(state: State): void {
   openNameEntry(state, {
     title: "SAVE SAMPLE",
     initial: baseName(state, p).slice(0, 32),
-    hint: `pad ${globalName(pad)} → ${relative(PROJECT_ROOT, RECORD_DIR) || "."}/<name>.wav`,
+    hint: `pad ${globalName(pad)} → ${shownPath(RECORD_DIR)}/<name>.wav`,
     onDone: (s, name) => {
       const audio = audioOf(s.project.pads[pad]);
       if (!audio) {
@@ -154,6 +152,8 @@ export function resamplePick(state: State, local: number): void {
   const pad = globalPad(state, local);
   const seq = state.curSeq;
   ui.rendering = pad;
+  // The pad pressed is the one the new sample lands on: select it, as a take does.
+  state.cursor = local;
   state.status = `RESAMPLE: rendering SEQ ${seq + 1} → pad ${globalName(pad)}…`;
   link
     .render(state.project, { sequence: seq })

@@ -198,7 +198,17 @@ function cachedPeaks(audio: Audio, from: number, to: number, cols: number): Retu
 export function drawWaveform(frame: Frame, rect: Rect, o: WaveOpts): void {
   if (rect.columns < 4 || rect.rows < 1) return;
   if (!o.sample && !o.audio) {
-    text(frame, rect.x, rect.y + Math.floor(rect.rows / 2), "no sample on this pad — SAMPLE SELECT (;) loads one, SAMPLE REC (F9) records", { fg: C.muted }, rect);
+    // Word-wrapped: the waveform area is narrow beside the parameter list.
+    const parts = ["no sample on this pad", "SAMPLE SELECT (;) loads one", "SAMPLE REC (F9) records"];
+    const lines: string[] = [];
+    for (const w of parts) {
+      const last = lines[lines.length - 1];
+      if (last !== undefined && last.length + 3 + w.length <= rect.columns) lines[lines.length - 1] = `${last} · ${w}`;
+      else lines.push(w);
+    }
+    const shown = lines.slice(0, rect.rows);
+    const y0 = rect.y + Math.max(0, Math.floor((rect.rows - shown.length) / 2));
+    shown.forEach((line, i) => text(frame, rect.x, y0 + i, line, { fg: C.muted }, rect));
     return;
   }
   const labels = rect.rows >= 5;

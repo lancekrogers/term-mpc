@@ -4,6 +4,7 @@ import { drawCompact } from "./compact.ts";
 import { buttonFor, knobFor } from "./controls.ts";
 import { link, rt } from "./ctx.ts";
 import { faderView } from "./edit.ts";
+import { drawGuidePanel } from "./guide.ts";
 import { drawHelp, legendLine } from "./legend.ts";
 import { armed, tickMods } from "./modifiers.ts";
 import { drawIntro, drawPicker } from "./overlays.ts";
@@ -117,6 +118,7 @@ export function view(state: State, frame: Frame): void {
     state.hits = drawn.controls;
     paint(frame, drawn.lcd, { bg: "#05070b" });
     if (drawn.lcd.rows >= 4) screen.draw(state, frame, drawn.lcd);
+    if (state.guide.open) drawGuidePanel(state, frame, drawn.side);
   } else {
     drawCompact(state, frame, litControls(state), (main) => {
       if (main.rows >= 4) screen.draw(state, frame, main);

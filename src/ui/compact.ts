@@ -4,6 +4,7 @@
 import { drawBox, paint, text, type Frame, type Rect } from "tui";
 import { BY_ID, primaryKey } from "./bindings.ts";
 import { link, rt } from "./ctx.ts";
+import { drawGuideStrip } from "./guide.ts";
 import { legendLine } from "./legend.ts";
 import { armed } from "./modifiers.ts";
 import { globalName } from "./screens/record.ts";
@@ -37,8 +38,11 @@ export function drawCompact(state: State, frame: Frame, lit: Set<string>, drawMa
   const statusY = rect.rows - 2;
   const padsY = statusY - padsRows;
   drawHeader(state, frame, { x: 0, y: 0, columns: rect.columns, rows: 1 });
-  drawButtonBar(state, frame, { x: 0, y: 1, columns: rect.columns, rows: 1 }, lit);
-  drawMain({ x: 0, y: 2, columns: rect.columns, rows: padsY - 2 });
+  // The first-song guide takes the button row (the same keys work without it) and one row of the screen.
+  const top = state.guide.open ? 3 : 2;
+  if (state.guide.open) drawGuideStrip(state, frame, { x: 0, y: 1, columns: rect.columns, rows: 2 });
+  else drawButtonBar(state, frame, { x: 0, y: 1, columns: rect.columns, rows: 1 }, lit);
+  drawMain({ x: 0, y: top, columns: rect.columns, rows: padsY - top });
   drawPads(state, frame, { x: 0, y: padsY, columns: rect.columns, rows: padsRows });
   paint(frame, { x: 0, y: statusY, columns: rect.columns, rows: 2 }, { bg: C.panel });
   let status = state.status;

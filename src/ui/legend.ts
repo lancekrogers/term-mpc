@@ -1,9 +1,9 @@
 // The bottom line and the help screen, both read from the binding table.
 import { center, drawBox, paint, text, type Frame } from "tui";
-import { join, relative } from "node:path";
+import { join } from "node:path";
 import { BINDINGS, BY_ID, keyLabel, type Binding, type Group } from "./bindings.ts";
 import { buttonFor, knobFor } from "./controls.ts";
-import { PROJECT_ROOT, RECORD_DIR, SAMPLE_DIR } from "./ctx.ts";
+import { PROJECT_ROOT, RECORD_DIR, SAMPLE_DIR, shownPath } from "./ctx.ts";
 import { LAYOUT, currentName, overrideFile } from "./session.ts";
 import { armed } from "./modifiers.ts";
 import { engineLine } from "./overlays.ts";
@@ -87,7 +87,7 @@ export function helpRows(): (HelpRow | { title: string })[] {
 }
 
 /** A path relative to the app when it is inside it. */
-const where = (path: string) => (relative(PROJECT_ROOT, path).startsWith("..") ? path : relative(PROJECT_ROOT, path) || ".");
+const where = (path: string) => (path === PROJECT_ROOT ? "." : shownPath(path));
 
 function footer(): string[] {
   return [

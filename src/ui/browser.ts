@@ -10,7 +10,7 @@ import { basename, extname, join, relative } from "node:path";
 import { decodeFile, isAudioFile } from "../audiofile.ts";
 import { saveSample } from "../sampleedit.ts";
 import { loadWav, type Sample } from "../wav.ts";
-import { PROJECT_ROOT, RECORD_DIR, SAMPLE_DIR, link, rt } from "./ctx.ts";
+import { PROJECT_ROOT, RECORD_DIR, SAMPLE_DIR, libraryPath, link, rt } from "./ctx.ts";
 import { assignFile, pushUndo, syncEngine } from "./edit.ts";
 import { boxFor } from "./screens/sample.ts";
 import { setScreen } from "./screens/index.ts";
@@ -270,12 +270,6 @@ function stopPreview(b: Browser): void {
   if (b.previewTimer) clearTimeout(b.previewTimer);
   b.previewTimer = null;
   link.forget(PREVIEW_ID);
-}
-
-/** How a file is written in the library: relative to the app root inside it, else absolute. */
-function libraryPath(path: string): string {
-  const rel = relative(PROJECT_ROOT, path);
-  return rel.startsWith("..") ? path : rel;
 }
 
 function assign(state: State, pad: number, local: number, path: string, label: string, display: Sample): void {

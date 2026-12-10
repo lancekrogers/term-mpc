@@ -4,8 +4,7 @@
 // new sequence.
 import { text, type Frame, type Rect } from "tui";
 import { songInsert as songInsertAt, songRemove as songRemoveAt, songToSequence } from "../../model.ts";
-import { relative } from "node:path";
-import { PROJECT_ROOT, RECORD_DIR, link, rt } from "../ctx.ts";
+import { RECORD_DIR, link, rt, shownPath } from "../ctx.ts";
 import { pushUndo } from "../edit.ts";
 import { C, type State, clampI, globalPad, seqHasNotes } from "../state.ts";
 import { boxFor } from "./sample.ts";
@@ -64,7 +63,7 @@ function askSongName(state: State): void {
   openNameEntry(state, {
     title: "EXPORT SONG",
     initial: "song",
-    hint: `→ ${relative(PROJECT_ROOT, RECORD_DIR) || "."}/<name>.wav`,
+    hint: `→ ${shownPath(RECORD_DIR)}/<name>.wav`,
     onDone: (s, name) => exportSongAudio(s, name),
   });
 }
@@ -92,13 +91,20 @@ export const songScreen: Screen = {
   },
 };
 
+/** "song: 2 parts, 4 bars". */
+function songLength(state: State): string {
+  const p = state.project;
+  const bars = p.song.reduce((n, s) => n + (p.sequences[s]?.bars ?? 0), 0);
+  return `song: ${p.song.length} part${p.song.length === 1 ? "" : "s"}, ${bars} bar${bars === 1 ? "" : "s"}`;
+}
+
 /** B3: the picked sequence goes in after the highlighted entry. */
 export function songInsert(state: State): void {
   pushUndo(state);
   const r = songInsertAt(state.project.song, state.songCursor, state.seqSel);
   state.project.song = r.song;
   state.songCursor = r.cursor;
-  state.status = `SEQ ${state.seqSel + 1} inserted as entry ${r.cursor + 1}`;
+  state.status = `SEQ ${state.seqSel + 1} inserted as entry ${r.cursor + 1} · ${songLength(state)}`;
 }
 
 /** B2: removes the highlighted entry. */
@@ -111,7 +117,7 @@ export function songRemove(state: State): void {
   const r = songRemoveAt(state.project.song, state.songCursor);
   state.project.song = r.song;
   state.songCursor = r.cursor;
-  state.status = `entry removed — ${r.song.length} left`;
+  state.status = `entry removed · ${songLength(state)}`;
 }
 
 /** B1, B2, name, B3: the song as an audio mixdown, a WAV in the recordings folder. */
@@ -129,7 +135,10 @@ export function exportSongAudio(state: State, name: string): void {
       state.status = `exporting ${name}… ${Math.round(state.seqUi.progress * 100)}%`;
       rt.appRef?.redraw();
     })
-    .then((path) => (state.status = `song exported to ${relative(PROJECT_ROOT, path)}`))
+    .then((path) => {
+      state.guide.exported = path;
+      state.status = `song exported to ${shownPath(path)}`;
+    })
     .catch((err: Error) => (state.status = `export failed: ${err.message}`))
     .finally(() => {
       state.seqUi.progress = null;

@@ -7,6 +7,7 @@ import { PROJECT_ROOT, SAMPLE_DIR, SAMPLE_FILES, link } from "./ctx.ts";
 import { newMods, type ModHost } from "./modifiers.ts";
 import { newSeqUi, type SeqUi } from "./sequi.ts";
 import { newFxUi, type FxUi } from "./fxstate.ts";
+import { newGuideUi, type GuideUi } from "./guidestate.ts";
 
 export const ROWS = 4;
 export const COLS = 4;
@@ -147,6 +148,10 @@ export interface State extends ModHost {
   seqUi: SeqUi;
   // effects screens and MIDI Config
   fx: FxUi;
+  /** A sequence-record take: event counts when it was armed, and the status that reports it. */
+  take: { before: number[]; endedAt: number | null; lead: string; shown: string } | null;
+  /** The first-song guide. */
+  guide: GuideUi;
 }
 
 /** The built-in kit for a first run: the four drums across bank A. */
@@ -210,6 +215,8 @@ export function makeState(clock: () => number = () => performance.now()): State 
     browsing: false,
     seqUi: newSeqUi(),
     fx: newFxUi(),
+    take: null,
+    guide: newGuideUi(),
     mods: newMods(),
     releases: false,
     clock,

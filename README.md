@@ -14,6 +14,13 @@ compressor, laid out like the hardware, with the screen above the pads. Sound
 comes from a resident audio engine that renders every voice, effect and the
 sequencer itself, so a hit costs no process start.
 
+**New here? Start with [your first song](docs/first-song.md).** It explains
+the two modes, SAMPLE for your sounds and SEQ for patterns. Then it walks a
+song step by step: load a kit, record a pattern, record a sample onto a pad,
+record a second pattern, chain them in Song, export a WAV and save.
+In the app, `ctrl+g` shows the same steps beside the pads and ticks them off as
+you go.
+
 `PARITY.md` goes through the user guide behaviour by behaviour: what matches,
 what is approximated and how, and what proves each one.
 
@@ -37,6 +44,21 @@ fails, it exits 1 and leaves `demos/` untouched. Everything it writes is under
 
 The video proves the engine rendered that audio in real time from those
 keystrokes. It does not prove CoreAudio output or latency.
+
+`npm run demo:song` (`just demo song`) records a second tape,
+`demos/song.tape`. It starts from an empty project and follows only the
+first-song guide: it loads a kit, records a sequence, resamples it onto a pad,
+records a second sequence with that sample, chains them in Song, exports a
+WAV, saves the project and relaunches the app. Then it checks
+the run:
+- the guide showed each step and ticked it
+- the saved project holds both sequences and the song
+- the WAV has sound and the song's length
+- the relaunch reopened the project.
+
+It writes only under `/tmp/term-mpc-demo-song` and plays no sound, and on
+success it refreshes `demos/first-song.gif`. `demos/song-skip.tape` leaves a
+step out, and those checks must fail on it.
 
 ## Requirements
 
@@ -184,6 +206,7 @@ And the app's own keys:
 | Control | Key | Does |
 | --- | --- | --- |
 | HELP | `?` | every key, page by page |
+| GUIDE | `ctrl+g` | show or hide the first-song guide |
 | BACK | `esc` | close / disarm / back to SAMPLE |
 | SAVE | `ctrl+s` | save the project now (it also auto-saves) |
 | RELOAD | `ctrl+o` | reload the project from disk |
@@ -473,7 +496,8 @@ terminal, so these are unverified until someone listens. Exact steps are in
 | `native/sink.c` | The CoreAudio output helper |
 | `samples/`, `content/` | Synthesized one-shots; read-only demo project and kits |
 | `scripts/lifecycle-pty.py` | The pty lifecycle test |
-| `demos/` | The demo tape, its launcher (`bin/term-mpc`), the recording and checking script, and the video and GIF |
+| `demos/` | The demo tapes and their launchers (`bin/`), the recording and checking scripts, and the videos and GIFs |
+| `docs/first-song.md` | The first-song tutorial and recipes for a loop, a chop, sampling and resampling |
 
 ## Reference Documents
 

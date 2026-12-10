@@ -14,6 +14,10 @@ help:
 record:
     npm run demo
 
+# Record a first song from an empty project by following the in-app guide, and check it
+song:
+    npm run demo:song
+
 # Open the last recording
 open:
     open demos/term-mpc.mp4

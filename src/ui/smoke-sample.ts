@@ -3,7 +3,7 @@
 // as a synthetic tone, never from a device.
 import { createTestApp } from "tui";
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { resolve } from "node:path";
 import type { EngineCommand } from "../engine/engine.ts";
 import { PROJECT_ROOT, link } from "./ctx.ts";
 import { syncEngine } from "./edit.ts";
@@ -52,7 +52,7 @@ export async function sampleSmoke(cols: number, rows: number): Promise<Record<st
     app.advance(20); // the record screen animates while a take runs
   };
   const bits = (rel: string) => {
-    const buf = readFileSync(join(PROJECT_ROOT, rel));
+    const buf = readFileSync(resolve(PROJECT_ROOT, rel));
     return buf.readUInt16LE(34);
   };
   const pathOf = (pad: number) => state.project.library.find((e) => e.id === state.project.pads[pad].sample)?.path ?? "";
@@ -240,7 +240,7 @@ export async function sampleSmoke(cols: number, rows: number): Promise<Record<st
   app.press("x"); // the same pad stops; stays in Sample Record
   host.render(256);
   app.settle();
-  const take = padAt(state, 1).sample !== before2 && padAt(state, 1).chop.points.length === 2 && state.mode === "record" && bits(pathOf(1)) === 24 && existsSync(join(PROJECT_ROOT, pathOf(1)));
+  const take = padAt(state, 1).sample !== before2 && padAt(state, 1).chop.points.length === 2 && state.mode === "record" && bits(pathOf(1)) === 24 && existsSync(resolve(PROJECT_ROOT, pathOf(1)));
   const takeOk = check("record take", recording && take, { recording, take, status: state.status });
 
   const before3 = padAt(state, 2).sample;
