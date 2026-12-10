@@ -602,7 +602,7 @@ describe("live input at the edges of a pass", () => {
     render(e, 22016);
     e.apply({ type: "padDown", pad: 2, vel: 127 });
     const held = render(e, 88200 + 44100 - 22016);
-    assert.ok(rms(held, held.length - 20000, held.length) > 0.1, "still sounding a beat after the loop point");
+    assert.ok(rms(held, held.length - 10000, held.length) > 0.3, "still at full level a beat after the loop point");
     e.apply({ type: "padUp", pad: 2 });
     const [n] = notes(e.drain());
     assert.ok(Math.abs(n.dur - 4 * PPQ) <= 12, `dur ${n.dur}`);
@@ -626,6 +626,25 @@ describe("live input at the edges of a pass", () => {
     assert.deepEqual(pass.filter((o) => o.at > 88200 - 22016).map((o) => o.amp), [1, 0.5], "unseen hit kept beside the edit");
     e.apply({ type: "setSequence", index: 0, sequence: edited, seen: n.n });
     assert.deepEqual(onsets(render(e, 88200)).map((o) => o.amp), [0.5], "seen hit removed (an undo)");
+  });
+
+  test("a Note On pad held while the app sends its sequence keeps its event", () => {
+    const p = project((p) => {
+      p.sequences[0].bars = 1;
+      p.pads[2].noteOn = true;
+    });
+    const e = engineFor(p);
+    e.apply({ type: "record", on: true });
+    e.apply({ type: "play" });
+    render(e, 22016);
+    e.apply({ type: "padDown", pad: 2, vel: 127 });
+    render(e, 11008);
+    e.apply({ type: "setSequence", index: 0, sequence: { ...defaultSequence(), bars: 1, events: [ev(2880, 1)] }, seen: 0 });
+    e.apply({ type: "padUp", pad: 2 });
+    assert.equal(notes(e.drain()).length, 1);
+    const next = render(e, 88200);
+    const at = 88200 + 22016 - 33024;
+    assert.ok(rms(next, at + 2000, at + 6000) > 0.1, "the held note plays next pass");
   });
 
   test("Note Repeat held through the count-in starts on the downbeat; the count-in clicks with the metronome off", () => {

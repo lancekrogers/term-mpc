@@ -108,6 +108,7 @@ export class EngineLink {
 
   async start(opts: HostOptions = {}): Promise<void> {
     this.host = await EngineHost.start(opts);
+    this.seen = 0;
     this.host.onEvents((events) => this.applyEvents(events));
     let transport = "";
     this.host.onStatus((status) => {

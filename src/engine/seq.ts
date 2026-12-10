@@ -165,9 +165,7 @@ export class Seq implements Sequencer {
       case "setSequence": {
         const index = c.index as number;
         if (!Number.isInteger(index) || index < 0 || index >= SEQUENCE_COUNT || typeof c.sequence !== "object" || !c.sequence) return true;
-        const seq = this.log.merge(index, validSequence(c.sequence, this.cfg.timeSig), c.seen);
-        for (const h of this.held.values()) if (h.seq === index) insertSorted(seq.events, h.ev);
-        this.seqs[index] = seq;
+        this.seqs[index] = this.log.merge(index, validSequence(c.sequence, this.cfg.timeSig), c.seen);
         if (index === this.cur) {
           this.invalidate();
           this.retempo();
