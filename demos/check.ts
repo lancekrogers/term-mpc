@@ -34,8 +34,8 @@ const PAD_CROPS: Record<number, { x: number; y: number; w: number; h: number }> 
   3: { x: 806, y: 691, w: 90, h: 18 },
   14: { x: 672, y: 431, w: 90, h: 18 },
 };
-/** The L/R level meter. */
-const METER_CROP = { x: 58, y: 130, w: 236, h: 30 };
+/** The L/R level meters: two vertical bars right of the display (columns 96-98, rows 2-11). */
+const METER_CROP = { x: 1006, y: 64, w: 28, h: 214 };
 
 const SILENT = 0.001; // -60 dBFS
 /** Tolerated distance between a pad lighting and its sound, after alignment: two frames. */

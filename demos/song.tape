@@ -89,7 +89,7 @@ Sleep 1.5s
 Wait+Screen /▸ A second sequence/
 Wait+Screen /x picks SEQ 2/
 Type "x"
-Wait+Screen /Sequence 02/
+Wait+Screen /Seq A02/
 Sleep 500ms
 Ctrl+R
 Wait+Screen /armed — space starts recording/
@@ -173,7 +173,7 @@ Enter
 Wait+Screen@20s /loaded First Song/
 Sleep 1s
 Ctrl+W
-Wait+Screen /Sequence 01/
+Wait+Screen /Seq A01/
 Sleep 2s
 Ctrl+Q
 Wait+Screen@10s /❯\s*$/
