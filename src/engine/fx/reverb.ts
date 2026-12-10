@@ -87,7 +87,6 @@ export class Fdn {
     }
     for (const d of this.difL) a = d.process(a);
     for (const d of this.difR) b = d.process(b);
-    if (this.freeze) a = b = 0;
 
     const o = this.outs;
     for (let i = 0; i < 8; i++) {
