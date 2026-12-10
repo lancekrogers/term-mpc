@@ -103,8 +103,13 @@ export async function projectChecks(cols: number, rows: number): Promise<Record<
   await until(() => !browserView(state).loading);
   for (let i = 0; i < 30; i++) app.press("right");
   const bigScreen = screen();
-  const bigFolder = background && browserView(state).rows.length === BIG && bigScreen.includes("s0031.wav") && bigScreen.includes(`31/${BIG}`);
-  log.big = { background, count: browserView(state).rows.length, cursor: browserView(state).cursor };
+  const libBefore = state.project.library.length;
+  const padBefore = state.project.pads[state.cursor].sample;
+  press("enter"); // s0031.wav is empty: nothing to load
+  await until(() => /could not/.test(state.status));
+  const refused = /could not import s0031/.test(state.status) && state.project.library.length === libBefore && state.project.pads[state.cursor].sample === padBefore;
+  const bigFolder = background && refused && browserView(state).rows.length === BIG && bigScreen.includes("s0031.wav") && bigScreen.includes(`31/${BIG}`);
+  log.big = { background, refused, status: state.status, count: browserView(state).rows.length, cursor: browserView(state).cursor };
   press("7"); // B1: back to the user samples folder, on the folder that was opened
   await until(() => !browserView(state).loading);
   const backTo = browserView(state).rows[browserView(state).cursor]?.name;
@@ -140,8 +145,8 @@ export async function projectChecks(cols: number, rows: number): Promise<Record<
   const menu = state.mode === "project" && screen().includes("Load Project");
   press("right", "enter"); // Save Project
   const initial = nameEntryText(state);
-  app.type("q"); // typing over the untouched initial name replaces it
-  const replaced = nameEntryText(state) === "q";
+  app.type("Q"); // typing over the untouched initial name replaces it, a capital too
+  const replaced = nameEntryText(state) === "Q";
   press("ctrl+u");
   const cleared = nameEntryText(state) === "";
   app.type("abc");

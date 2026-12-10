@@ -8,6 +8,14 @@ import { basename, extname, isAbsolute, join, relative, resolve } from "node:pat
 import { libraryId, newProject, readProject, saveProject, type LoadedProject, type Project } from "./model.ts";
 
 export const UNTITLED = "Untitled";
+/**
+ * The folder of the unsaved working project (New Project, a demo, a kit). A
+ * typed name can never be it (names lose leading dots), so loading a demo
+ * never replaces a saved or imported project.
+ */
+export const WORKING = ".working";
+/** The folder an unnamed state.json is imported into. */
+export const IMPORTED = "Imported";
 export const PROJECT_FILE = "project.json";
 const SETTINGS_FILE = "settings.json";
 const LOCAL = "./";
@@ -180,21 +188,22 @@ export function writeSettings(projectsDir: string, settings: Settings): void {
 // ---- startup ----
 
 export interface Startup extends LoadedProject {
-  /** The project folder the current project saves into; null with an override file. */
+  /** The project folder the current project saves into (WORKING when unsaved); null with an override file. */
   name: string | null;
   source: "override" | "last" | "recent" | "import" | "demo" | "none";
 }
 
 /**
  * Which project opens: the override file; else the last-opened project; else
- * the most recently saved one; else the old state.json, imported once (and
- * left in place); else a working copy of the first demo.
+ * the most recently saved one; else the unsaved working project; else the old
+ * state.json, imported once (and left in place); else a working copy of the
+ * first demo.
  */
 export function openStartup(layout: Layout): Startup {
   if (layout.override) return { ...readProject(layout.override), name: null, source: "override" };
   const settings = readSettings(layout.projectsDir);
   const withApp = (loaded: LoadedProject, name: string, source: Startup["source"]): Startup => ({ ...loaded, extra: settings.app, name, source });
-  if (settings.last && safeName(settings.last) === settings.last) {
+  if (settings.last && (settings.last === WORKING || safeName(settings.last) === settings.last)) {
     const loaded = readFrom(projectDir(layout, settings.last));
     if (loaded.loaded) return withApp(loaded, settings.last, "last");
   }
@@ -203,10 +212,13 @@ export function openStartup(layout: Layout): Startup {
     const loaded = readFrom(projectDir(layout, p.name));
     if (loaded.loaded) return withApp(loaded, p.name, "recent");
   }
+  const working = readFrom(projectDir(layout, WORKING));
+  if (working.loaded) return withApp(working, WORKING, "recent");
   if (projects.length === 0 && existsSync(layout.legacyState)) {
     const loaded = readProject(layout.legacyState);
     if (loaded.loaded) {
-      const name = safeName(loaded.project.name) || UNTITLED;
+      const own = safeName(loaded.project.name);
+      const name = own && own !== UNTITLED ? own : IMPORTED;
       writeTo(projectDir(layout, name), loaded.project, layout);
       writeSettings(layout.projectsDir, { last: name, app: loaded.extra });
       return { ...loaded, name, source: "import" };
@@ -215,9 +227,9 @@ export function openStartup(layout: Layout): Startup {
   const demo = listContent(layout, "demos")[0];
   if (demo) {
     const loaded = readFrom(join(layout.contentDir, "demos", demo));
-    if (loaded.loaded) return withApp(loaded, UNTITLED, "demo");
+    if (loaded.loaded) return withApp(loaded, WORKING, "demo");
   }
-  return { project: newProject(UNTITLED), extra: settings.app, loaded: false, migrated: false, name: UNTITLED, source: "none" };
+  return { project: newProject(UNTITLED), extra: settings.app, loaded: false, migrated: false, name: WORKING, source: "none" };
 }
 
 /**

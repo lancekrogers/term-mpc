@@ -107,9 +107,10 @@ those are processed and tend to sound dull.
 Projects live in `projects/<name>/project.json` (override the folder with
 `TERM_MPC_PROJECTS_DIR`), with the samples they use in `projects/<name>/samples/`.
 The current project auto-saves in the background and on quit, and the last one
-opened reopens at launch. A first launch with an old `state.json` and no projects
-imports it once (the file is left alone); a launch with neither opens a copy of
-the demo. Recordings go into the current project's `samples/` folder unless
+opened reopens at launch; an unsaved project (New Project, a demo, a kit) is kept
+in `projects/.working/` until Save Project names it. A first launch with an old
+`state.json` and no projects imports it once as a named project (the file is left
+alone); a launch with neither opens a copy of the demo. Recordings go into the current project's `samples/` folder unless
 `TERM_MPC_RECORD_DIR` names one.
 
 SHIFT+PAD 16 (`$`) opens PROJECT: **Load Project** (Demos, Kits, User; in Kits

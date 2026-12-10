@@ -9,13 +9,13 @@ import { readdir, stat } from "node:fs/promises";
 import { basename, extname, join, relative } from "node:path";
 import { decodeFile, isAudioFile } from "../audiofile.ts";
 import { saveSample } from "../sampleedit.ts";
-import { loadWav } from "../wav.ts";
+import { loadWav, type Sample } from "../wav.ts";
 import { PROJECT_ROOT, RECORD_DIR, SAMPLE_DIR, link, rt } from "./ctx.ts";
 import { assignFile, pushUndo, syncEngine } from "./edit.ts";
 import { boxFor } from "./screens/sample.ts";
 import { setScreen } from "./screens/index.ts";
 import type { Screen } from "./screens/types.ts";
-import { LAYOUT, USER_SAMPLES_DIR, currentName } from "./session.ts";
+import { LAYOUT, USER_SAMPLES_DIR, currentLabel } from "./session.ts";
 import { C, type ScreenId, type State, globalPad, padName } from "./state.ts";
 
 type Tree = "internal" | "user";
@@ -98,7 +98,9 @@ function userRoots(): BrowseRow[] {
   const roots: BrowseRow[] = [];
   const recordings = RECORD_DIR;
   const own = !LAYOUT.override && recordings.startsWith(LAYOUT.projectsDir);
-  roots.push({ name: own ? `This project (${currentName()})` : "Recordings", path: recordings, dir: true });
+  roots.push({ name: own ? `This project (${currentLabel()})` : "Recordings", path: recordings, dir: true });
+  const legacy = join(PROJECT_ROOT, "recordings");
+  if (own && existsSync(legacy)) roots.push({ name: "Recordings", path: legacy, dir: true });
   if (existsSync(USER_SAMPLES_DIR)) roots.push({ name: "User samples", path: USER_SAMPLES_DIR, dir: true });
   if (existsSync(LAYOUT.projectsDir)) roots.push({ name: "Projects", path: LAYOUT.projectsDir, dir: true });
   return roots;
@@ -276,41 +278,47 @@ function libraryPath(path: string): string {
   return rel.startsWith("..") ? path : rel;
 }
 
-function assign(state: State, pad: number, local: number, path: string, label: string): void {
+function assign(state: State, pad: number, local: number, path: string, label: string, display: Sample): void {
   pushUndo(state);
-  assignFile(state, pad, libraryPath(path), loadWav(path) ?? undefined);
+  assignFile(state, pad, libraryPath(path), display);
   syncEngine(state);
   state.status = `loaded ${label} → pad ${padName(state, local)}`;
 }
 
 /**
- * Loads a file into the selected pad. A WAV is used where it is; any other
- * format (mp3, aif/aiff, flac, ogg) is decoded once and written as a WAV into
- * the project's samples, so the waveform, edits and saving all see a WAV.
+ * Loads a file into the selected pad. A WAV the display can read is used where
+ * it is; anything else (mp3, aif/aiff, flac, ogg, an odd WAV) is decoded once
+ * and written as a WAV into the project's samples, so the waveform, edits and
+ * saving all see a WAV. A file that cannot be decoded changes nothing.
  */
 function loadFile(state: State, row: BrowseRow): void {
   const local = state.cursor;
   const pad = globalPad(state, local);
-  if (extname(row.path).toLowerCase() === ".wav") {
-    assign(state, pad, local, row.path, row.name);
+  const display = extname(row.path).toLowerCase() === ".wav" ? loadWav(row.path) : null;
+  if (display) {
+    assign(state, pad, local, row.path, row.name, display);
     return;
   }
   const done = imported.get(row.path);
-  if (done && existsSync(done)) {
-    assign(state, pad, local, done, row.name);
+  const doneDisplay = done ? loadWav(done) : null;
+  if (done && doneDisplay) {
+    assign(state, pad, local, done, row.name, doneDisplay);
     return;
   }
   state.status = `importing ${row.name}…`;
   const project = state.project;
   decodeFile(row.path)
     .then((audio) => {
+      if (audio.frames < 2) throw new Error("no audio in the file");
       const wav = saveSample(RECORD_DIR, basename(row.path, extname(row.path)), audio);
+      const wavDisplay = loadWav(wav);
+      if (!wavDisplay) throw new Error("the converted file could not be read");
       imported.set(row.path, wav);
       if (state.project !== project) {
         state.status = `imported ${row.name} (the project changed — load it again)`;
         return;
       }
-      assign(state, pad, local, wav, row.name);
+      assign(state, pad, local, wav, row.name, wavDisplay);
       state.status = `imported ${row.name} → pad ${padName(state, local)}`;
     })
     .catch((err: Error) => {

@@ -2,7 +2,7 @@
 // Project under a typed name, New Project behind a B3 confirm.
 import { text, type Frame, type Rect } from "tui";
 import { relative } from "node:path";
-import { safeName } from "../../projects.ts";
+import { WORKING, safeName } from "../../projects.ts";
 import { PROJECT_ROOT } from "../ctx.ts";
 import { pushUndo } from "../edit.ts";
 import { openNameEntry } from "../nameentry.ts";
@@ -221,7 +221,7 @@ function draw(state: State, frame: Frame, rect: Rect): void {
   }
   const file = overrideFile();
   y = bottom - 1;
-  line(file ? `auto-saves to ${where(file)}` : `auto-saves to ${where(LAYOUT.projectsDir)}/${currentName()}/`, { fg: C.faint });
+  line(file ? `auto-saves to ${where(file)}` : currentName() === WORKING ? "unsaved: auto-saved until Save Project names it" : `auto-saves to ${where(LAYOUT.projectsDir)}/${currentName()}/`, { fg: C.faint });
 }
 
 function buttons(state: State): (ButtonDef | null)[] {

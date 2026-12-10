@@ -7,6 +7,7 @@ import { History, newProject, readProject, saveProject, type LoadedProject, type
 import {
   AutoSaver,
   UNTITLED,
+  WORKING,
   kitInto,
   layoutFor,
   listContent,
@@ -34,13 +35,18 @@ export const USER_SAMPLES_DIR = userSamplesDir(env, homedir());
 
 export type ContentKind = "demos" | "kits";
 
-let current = UNTITLED;
+let current = WORKING;
 let started = false;
 let saver: AutoSaver | null = null;
 
 /** The folder the current project saves into (with an override file, the name it was last saved or loaded as). */
 export function currentName(): string {
   return current;
+}
+
+/** The current project's folder as a person reads it. */
+export function currentLabel(): string {
+  return current === WORKING ? "unsaved" : current;
 }
 
 export function overrideFile(): string | null {
@@ -164,7 +170,7 @@ export function loadContent(state: State, kind: ContentKind, name: string): bool
   if (!loaded.loaded) return false;
   flush(state);
   apply(state, kitInto(state.project, loaded.project, true));
-  remember(UNTITLED);
+  remember(WORKING);
   return true;
 }
 
@@ -178,5 +184,5 @@ export function kitSamples(state: State, name: string): Project | null {
 export function startNew(state: State): void {
   flush(state);
   apply(state, newProject(UNTITLED));
-  remember(UNTITLED);
+  remember(WORKING);
 }

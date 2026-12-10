@@ -37,6 +37,8 @@ interface Entry {
 const LOWER = " abcdefghijklmnopqrstuvwxyz0123456789-_.";
 const UPPER = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.";
 const entries = new WeakMap<State, Entry>();
+/** Keys that edit or move; any other key (a bare modifier, focus) leaves the initial name to be replaced. */
+const EDIT_KEYS = new Set(["backspace", "delete", "left", "right", "home", "end", "up", "down"]);
 
 /** Opens the name entry over the current screen; it returns there when done or cancelled. */
 export function openNameEntry(state: State, opts: NameEntryOptions): void {
@@ -158,7 +160,7 @@ export function handleNameKey(state: State, key: Key): boolean {
     e.chars = [];
     e.pos = 0;
   }
-  if (key.name !== "enter" && key.name !== "escape") e.fresh = false;
+  if (typing || EDIT_KEYS.has(key.name) || (key.ctrl && key.text.toLowerCase() === "u")) e.fresh = false;
   if (key.name === "paste") insert(e, key.text.replace(/\s+/g, " "));
   else if (key.name === "space") insert(e, " ");
   else if (key.name === "char" && key.ctrl && key.text.toLowerCase() === "u") nameClear(state);

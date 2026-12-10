@@ -6,7 +6,9 @@ import { test } from "node:test";
 import { newProject, saveProject } from "./model.ts";
 import {
   AutoSaver,
+  IMPORTED,
   UNTITLED,
+  WORKING,
   isInside,
   kitInto,
   layoutFor,
@@ -55,6 +57,7 @@ test("safeName keeps letters, digits, space, - _ . and drops leading dots", () =
   assert.strictEqual(safeName("../etc/passwd"), "-etc-passwd");
   assert.strictEqual(safeName("a/b:c"), "a-b-c");
   assert.strictEqual(safeName("..."), "");
+  assert.strictEqual(safeName(WORKING), "working", "a typed name is never the working slot");
   assert.strictEqual(safeName("   "), "");
 });
 
@@ -97,9 +100,35 @@ test("a version 2 state.json migrates on import", () => {
   assert.strictEqual(s.project.version, 3);
   assert.strictEqual(s.project.bpm, 96);
   assert.strictEqual(s.extra.introSeen, true);
-  assert.strictEqual(s.name, UNTITLED);
-  const onDisk = JSON.parse(readFileSync(join(root, "projects", UNTITLED, "project.json"), "utf8"));
+  assert.strictEqual(s.name, IMPORTED, "an Untitled state.json is not put in the working slot");
+  const onDisk = JSON.parse(readFileSync(join(root, "projects", IMPORTED, "project.json"), "utf8"));
   assert.strictEqual(onDisk.version, 3);
+});
+
+test("the imported project survives the working project being replaced (a demo, New Project)", () => {
+  const root = appRoot({ content: true });
+  saveProject(join(root, "state.json"), { ...newProject(UNTITLED), bpm: 99 });
+  const layout = layoutFor(root, {});
+  assert.strictEqual(openStartup(layout).name, IMPORTED);
+  // Loading a demo makes it the working project, which auto-saves into WORKING.
+  writeTo(join(layout.projectsDir, WORKING), { ...newProject("Demo"), bpm: 90 }, layout);
+  writeSettings(layout.projectsDir, { last: WORKING, app: {} });
+  assert.strictEqual(readFrom(join(layout.projectsDir, IMPORTED)).project.bpm, 99);
+  const again = openStartup(layout);
+  assert.strictEqual(again.name, WORKING);
+  assert.strictEqual(again.project.bpm, 90);
+  assert.deepStrictEqual(listProjects(layout.projectsDir).map((p) => p.name), [IMPORTED], "the working slot is not a User project");
+});
+
+test("an unsaved working project reopens without a pointer and blocks a second import", () => {
+  const root = appRoot();
+  saveProject(join(root, "state.json"), newProject("Legacy"));
+  const layout = layoutFor(root, {});
+  writeTo(join(layout.projectsDir, WORKING), { ...newProject(UNTITLED), bpm: 123 }, layout);
+  const s = openStartup(layout);
+  assert.strictEqual(s.name, WORKING);
+  assert.strictEqual(s.project.bpm, 123);
+  assert.ok(!existsSync(join(layout.projectsDir, "Legacy")));
 });
 
 test("startup prefers the last-opened project, then the most recent, then a demo", () => {
@@ -107,7 +136,7 @@ test("startup prefers the last-opened project, then the most recent, then a demo
   const layout = layoutFor(root, {});
   const demo = openStartup(layout);
   assert.strictEqual(demo.source, "demo");
-  assert.strictEqual(demo.name, UNTITLED);
+  assert.strictEqual(demo.name, WORKING);
   assert.strictEqual(demo.project.bpm, 90);
   assert.ok(!existsSync(layout.projectsDir), "a demo is not written until saved");
 
