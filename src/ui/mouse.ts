@@ -2,7 +2,8 @@ import { type Key, type Rect } from "tui";
 import { BY_ID } from "./bindings.ts";
 import { pressControl, turnControl } from "./controls.ts";
 import { type Control, type State, clamp, globalPad } from "./state.ts";
-import { releaseHeld } from "./transport.ts";
+import { MOUSE, releaseMouseMods } from "./modifiers.ts";
+import { releaseHeld, setNoteRepeat } from "./transport.ts";
 
 export function insideRect(x: number, y: number, r: Rect): boolean {
   return x >= r.x && x < r.x + r.columns && y >= r.y && y < r.y + r.rows;
@@ -56,7 +57,8 @@ export function handleMouse(state: State, key: Key): boolean {
       dragTo(state, hit, m.x, m.y, false);
       return true;
     }
-    pressControl(state, hit.id);
+    // A modifier button stays down while the mouse button does.
+    pressControl(state, hit.id, b.modifier ? { by: MOUSE } : {});
     return true;
   }
   if (m.action === "drag" && state.dragId) {
@@ -69,7 +71,8 @@ export function handleMouse(state: State, key: Key): boolean {
   if (m.action === "release") {
     state.dragId = null;
     state.pressure.value = 0;
-    for (const [pad, by] of [...state.held]) if (by === "mouse") releaseHeld(state, pad);
+    for (const [pad, by] of [...state.held]) if (by === MOUSE) releaseHeld(state, pad);
+    if (releaseMouseMods(state).includes("noteRepeat")) setNoteRepeat(state, false);
     return true;
   }
   return true;

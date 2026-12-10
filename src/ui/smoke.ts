@@ -397,6 +397,19 @@ async function behaviourChecks(cols: number, rows: number): Promise<Record<strin
   app.press("c"); // PAD BANK let go: pad 3 plays
   const modifiers = erased && jumped && state.bank === 3 && state.lastControl?.action === "pad";
   if (!modifiers) console.log("modifiers:", { erased, jumped, bank: state.bank, last: state.lastControl });
+  // PAD BANK held down with the mouse (any terminal) for as long as it takes: pad 2 jumps to bank B.
+  let mouseHold = true;
+  const pb = state.hits.find((h) => h.id === "padbank")?.rect;
+  if (pb) {
+    const at = centre(pb);
+    app.input(`\x1b[<0;${at.x + 1};${at.y + 1}M`);
+    app.advance(2000);
+    app.press("x");
+    const held = state.bank === 1 && armed(state, "padBank");
+    app.input(`\x1b[<0;${at.x + 1};${at.y + 1}m`);
+    mouseHold = held && !armed(state, "padBank");
+    if (!mouseHold) console.log("mouse hold:", { bank: state.bank });
+  }
 
   // Mouse: click height is velocity, a vertical drag is pressure, the wheel turns K1.
   let mouse = true;
@@ -427,7 +440,7 @@ async function behaviourChecks(cols: number, rows: number): Promise<Record<strin
     app.wheel(encoder.x + 2, encoder.y + 1, "up");
     mouse &&= state.cursor !== before;
   }
-  return { shiftPad, shiftActions, placeholders, modifiers, mouse };
+  return { shiftPad, shiftActions, placeholders, modifiers: modifiers && mouseHold, mouse };
 }
 
 const lastId = (state: State): string | undefined => state.lastControl?.id;

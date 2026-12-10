@@ -11,7 +11,22 @@ import { globalName } from "./screens/record.ts";
 import { BANK_NAMES, C, COLS, ROWS, type State, colorOf, globalPad, padAt, padUsed, sampleOf, stepOn } from "./state.ts";
 
 /** Panel buttons shown in the compact button row, most used first. */
-const BAR = ["sample", "seq", "chop", "loop", "mute", "16levels", "samplerecord", "seqrecord", "noterepeat", "erase", "shift", "padbank", "padfx", "knobfx"];
+const BAR: [string, string][] = [
+  ["sample", "SAMPLE"],
+  ["seq", "SEQ"],
+  ["chop", "CHOP"],
+  ["shift", "SHIFT"],
+  ["erase", "ERASE"],
+  ["padbank", "BANK"],
+  ["noterepeat", "N.REP"],
+  ["mute", "MUTE"],
+  ["loop", "LOOP"],
+  ["16levels", "16LV"],
+  ["samplerecord", "S.REC"],
+  ["seqrecord", "REC"],
+  ["padfx", "PAD FX"],
+  ["knobfx", "KNB FX"],
+];
 
 export function drawCompact(state: State, frame: Frame, lit: Set<string>, drawMain: (rect: Rect) => void): void {
   const rect = frame.rect;
@@ -58,11 +73,11 @@ function drawButtonBar(state: State, frame: Frame, rect: Rect, lit: Set<string>)
   paint(frame, rect, { bg: "#0b0c0f" });
   const shift = armed(state, "shift");
   let x = 1;
-  for (const id of BAR) {
+  for (const [id, short] of BAR) {
     const b = BY_ID.get(id);
     if (!b) continue;
-    const label = shift && b.shiftLabel ? b.shiftLabel : b.label;
-    const cell = ` ${primaryKey(b)} ${label} `;
+    const label = shift && b.shiftLabel ? b.shiftLabel : short;
+    const cell = `${primaryKey(b)} ${label}`;
     if (x + cell.length > rect.columns) break;
     const on = lit.has(id);
     paint(frame, { x, y: rect.y, columns: cell.length, rows: 1 }, { bg: on ? C.accent : "#1b1d23" });
