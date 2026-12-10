@@ -31,16 +31,21 @@ test("a new pad chops by Threshold", () => {
   assert.strictEqual(makeState().project.pads[0].chop.type, "threshold");
 });
 
-test("Sample Mode shows the Note On and Reverse icons for the selected pad", () => {
+test("Sample Mode lights the Note On and Reverse icons for the selected pad", () => {
   const state = makeState();
-  const shown = () => createTestApp({ view: (frame) => view(state, frame), columns: 100, rows: 40 }).screen().join("\n");
-  const before = shown();
-  assert.ok(!before.includes("♪") && !before.includes("◀"));
+  // The four icons are always drawn, dim until their state is on.
+  const lit = (icon: string) => {
+    const app = createTestApp({ view: (frame) => view(state, frame), columns: 100, rows: 40 });
+    const at = app.find(`[${icon}]`);
+    assert.ok(at, `${icon} drawn`);
+    const cell = app.cell(at.x + 1, at.y);
+    return cell.bold && !cell.dim;
+  };
+  assert.ok(!lit("♪") && !lit("◀"));
   pressControl(state, "chop", { shift: true });
   pressControl(state, "loop", { shift: true });
-  const after = shown();
-  assert.ok(after.includes("♪"), "Note On");
-  assert.ok(after.includes("◀"), "Reverse");
+  assert.ok(lit("♪"), "Note On");
+  assert.ok(lit("◀"), "Reverse");
 });
 
 test("Sequence pads with events are lit, empty ones grey", () => {

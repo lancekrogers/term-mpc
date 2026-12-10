@@ -87,7 +87,9 @@ export async function seqChecks(cols: number, rows: number): Promise<Record<stri
   );
   const seqView = screen();
   dumps.push(["sequence", seqView]);
-  const overview = log("overview", /A01/.test(seqView) && /A02/.test(seqView) && /● REC/.test(seqView) && /RQ/.test(seqView), seqView);
+  // Pad lanes appear when the display has room beyond the hardware's rows (100x40, not 123x36 or 80x24).
+  const lanes = cols >= 100 && rows >= 40 ? /A01/.test(seqView) && /A02/.test(seqView) : true;
+  const overview = log("overview", lanes && /Seq A03/.test(seqView) && /● REC/.test(seqView) && /Rec Quant/.test(seqView) && /\d+ Bars/.test(seqView), seqView);
   app.press("space"); // stop
   render(256);
 
@@ -104,7 +106,8 @@ export async function seqChecks(cols: number, rows: number): Promise<Record<stri
   render(256);
   const at = host.status.tick;
   app.advance(50); // the next frame shows where the engine put it, with no forced redraw
-  const shown = app.screen().join("\n").includes(`${Math.floor(at / 3840) + 1}.${Math.floor((at % 3840) / 960) + 1}.${String(at % 960).padStart(3, "0")}`);
+  const pos = `${String(Math.floor(at / 3840) + 1).padStart(3, "0")} . ${String(Math.floor((at % 3840) / 960) + 1).padStart(2, "0")} . ${String(at % 960).padStart(3, "0")}`;
+  const shown = app.screen().join("\n").includes(pos);
   const playhead = log("playhead", quiet && byBeat === (from + 960) % len && at === (from + 1200) % len && shown, { quiet, from, byBeat, at, shown });
 
   // K1/K2/K3 and their SHIFT pages.
@@ -127,7 +130,7 @@ export async function seqChecks(cols: number, rows: number): Promise<Record<stri
   app.press("right");
   app.press("enter");
   app.press("right");
-  const window = state.seqUi.bpmWindow && /GLOBAL BPM/.test(screen());
+  const window = state.seqUi.bpmWindow && /BPM/.test(screen()) && /GBL · decimal/.test(screen());
   app.press("7");
   const fine = state.project.bpm === 121.1;
   app.press("8");
@@ -148,7 +151,7 @@ export async function seqChecks(cols: number, rows: number): Promise<Record<stri
   render(256);
   app.press("v");
   render(256);
-  const queued = state.curSeq === 2 && host.status.queued === 3 && /→ SEQ 4/.test(screen());
+  const queued = state.curSeq === 2 && host.status.queued === 3 && /next Seq A04/.test(screen());
   // The queued pad (pad 4) blinks: filled on one 250 ms phase, not on the next; the playing pad stays filled.
   const fill = (id: string) => {
     const r = state.hits.find((h) => h.id === id)?.rect;

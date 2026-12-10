@@ -19,6 +19,8 @@ export interface ButtonDef {
   press: () => void;
   /** Lit (the page or function in effect). */
   active?: boolean;
+  /** The page tab on the display, when it differs from the label (a value, title case). */
+  tab?: string;
 }
 
 export interface PadPress {

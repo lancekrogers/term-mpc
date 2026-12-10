@@ -69,7 +69,7 @@ export async function smoke(): Promise<void> {
   host.render(512);
   const engineStatus = host.status.voices > 0 && host.status.peakL > 0 && host.status.sink === "null";
   app.press("escape"); // redraw with the meters
-  const meters = state.meters.l > 0 && (!chassis || app.screen().some((l) => /L +█/.test(l)));
+  const meters = state.meters.l > 0 && (!chassis || app.screen().some((l) => /│ {2}█ [█╷] {2}│/.test(l)));
   letGo(app);
   app.press("5"); // CHOP
   app.press("u"); // K2: more regions
@@ -186,7 +186,7 @@ export async function smoke(): Promise<void> {
   app.press("6");
   // PAD BANK: b steps A -> B; bank B starts empty; SHIFT+PAD BANK goes back.
   app.press("b");
-  const bankB = state.bank === 1 && app.screen().join("\n").includes("BANK B");
+  const bankB = state.bank === 1 && /\bB\d\d  /.test(app.screen().join("\n"));
   letGo(app);
   app.press("z");
   const bPad = globalPad(state, state.cursor);

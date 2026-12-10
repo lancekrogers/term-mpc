@@ -1,8 +1,11 @@
-// The MPC Sample's top panel, drawn from the binding table: MAIN VOLUME with
-// the bank letter and the L/R meters top left, the mode and pad-play buttons
-// and the fader down the left, B1-B3 over the screen and K1-K3 under it, the
-// pads with their SHIFT functions printed under each row, and the encoder,
-// -/+, SHIFT and the sampler/transport buttons down the right.
+// The MPC Sample's top panel, drawn from the binding table in the hardware's
+// arrangement. Across the top: AKAI with B1-B3 over the display and MPC
+// SAMPLE, then MAIN VOLUME and the A-H bank letters, the display, the L/R
+// meters and the speaker grille. Below it, the MODE buttons, SHIFT/PAD BANK,
+// the fader and ERASE/NOTE REPEAT on the left; K1-K3 over the pads, each
+// pad's number and SHIFT function printed under it, in the middle; the PAD
+// PLAY buttons, SAMPLE SELECT/TAP TEMPO, the encoder, -/+, the record pair
+// and STOP/PLAY on the right.
 //
 // Colour uses the terminal's own palette so it follows the user's theme; a
 // fill appears only on a hit or on an active control.
@@ -11,13 +14,18 @@ import { BINDINGS, BY_ID, primaryKey, turnKeys, type Binding } from "./bindings.
 import type { Control } from "./state.ts";
 
 export interface PadCell {
+  /** Number and name, for the compact console. */
   label: string;
+  /** The name alone: the chassis prints the number under the pad. */
+  name: string;
   /** ANSI palette index for this pad's colour. */
   color: number;
   /** 0..1 hit flash. */
   flash: number;
   /** 0..1 playback level (a bar is drawn on the bottom edge when < 100%). */
   level: number;
+  /** The outline glows in the pad's colour (it holds a sample, a sequence with notes, ...). */
+  lit: boolean;
   muted: boolean;
   used: boolean;
   slice: boolean;
@@ -37,34 +45,54 @@ export interface KnobView {
 }
 
 export interface ChassisModel {
-  title: string;
   pads: PadCell[];
   cursor: number;
   knobs: KnobView[];
-  bLabels: { label: string; active: boolean }[];
   fader: { label: string; display: string; value: number; on: boolean };
   mainVolume: number;
-  bank: string;
+  /** Current bank, 0 = A. */
+  bank: number;
   /** Output peaks 0..1, or the input peak while sampling. */
   meters: { l: number; r: number; input: number; showInput: boolean };
   /** Ids of lit (active) controls. */
   lit: Set<string>;
   shift: boolean;
   encoder: string;
-  transport: string;
+  /** Playhead, sequence and tempo; flags (record, metronome, player) on the line under it. */
+  transport: [string, string];
   /** Control id being dragged with the mouse. */
   dragging: string | null;
   status: string;
   legend: string;
   audioError: string | null;
+  /** The first-song guide is open: it takes the meters' and the speaker's place. */
+  guide: boolean;
 }
 
 /** ANSI palette indices; "default" follows the terminal's own colours. */
-const P = { black: 0, red: 9, green: 10, yellow: 11, cyan: 14, white: 7, grey: 8, text: 7 };
+const P = { black: 0, red: 9, green: 10, yellow: 11, blue: 12, cyan: 14, white: 15, grey: 8, text: 7, orange: 208 };
+
+/** Button colours as printed on the hardware: orange FX pair, blue PAD PLAY, red record pair, green PLAY. */
+const BUTTON_COLOR: Record<string, number> = {
+  padfx: P.orange,
+  knobfx: P.orange,
+  chop: P.blue,
+  mute: P.blue,
+  loop: P.blue,
+  "16levels": P.blue,
+  samplerecord: P.red,
+  seqrecord: P.red,
+  play: P.green,
+};
 
 const BTN_W = 13;
+/** Two buttons and the gap between them. */
+const SIDE = 2 * BTN_W + 1;
+const BANKS = "ABCDEFGH";
+const EMPTY_PAD: PadCell = { label: "", name: "", color: P.grey, flash: 0, level: 1, lit: false, muted: false, used: false, slice: false, reverse: false, noteOn: false, loop: false, marked: false };
 
 export interface ChassisGeometry {
+  /** Inside the display's bezel, tab row included. */
   lcd: Rect;
   padW: number;
   padH: number;
@@ -75,13 +103,14 @@ export function chassisGeometry(rect: Rect): ChassisGeometry | null {
   const w = rect.columns;
   const h = rect.rows;
   if (w < 88 || h < 36) return null;
-  const centerW = w - 2 * (2 * BTN_W + 3);
+  const centerW = w - 2 * (SIDE + 2);
   const padW = Math.max(6, Math.min(12, Math.floor((centerW - 3) / 4)));
+  // Title row, the bezel, K1-K3 (4 rows), the pads with a label row each, status and legend.
+  const lcdRows = (ph: number) => h - 1 - 2 - 4 - 4 * (ph + 1) - 2;
   let padH = 3;
-  const lcdRows = (ph: number) => h - 2 - 2 - 5 - 4 * (ph + 1) - 2;
   while (padH < 5 && lcdRows(padH + 1) >= 12) padH++;
-  const lcd: Rect = { x: rect.x + 2 * BTN_W + 4, y: rect.y + 3, columns: centerW - 2, rows: lcdRows(padH) };
-  if (lcd.rows < 4) return null;
+  const lcd: Rect = { x: rect.x + SIDE + 3, y: rect.y + 2, columns: centerW - 2, rows: lcdRows(padH) };
+  if (lcd.rows < 5) return null;
   return { lcd, padW, padH };
 }
 
@@ -90,7 +119,7 @@ function button(frame: Frame, controls: Control[], b: Binding, rect: Rect, m: Ch
   const lit = m.lit.has(b.id);
   const shiftable = !!b.shiftLabel;
   const dim = m.shift && !shiftable && b.id !== "shift";
-  const color = b.group === "record" ? P.red : b.group === "padplay" ? P.cyan : b.group === "mode" ? P.yellow : P.white;
+  const color = BUTTON_COLOR[b.id] ?? P.text;
   const top: Rect = { ...rect, rows: 1 };
   if (lit) paint(frame, top, { inverse: true });
   text(frame, rect.x, rect.y, label, { fg: dim ? P.grey : color, bold: !dim, inverse: lit }, top);
@@ -104,32 +133,47 @@ function button(frame: Frame, controls: Control[], b: Binding, rect: Rect, m: Ch
   controls.push({ id: b.id, rect });
 }
 
-/** A horizontal slider in a box, the name and value beneath. */
-function slider(frame: Frame, rect: Rect, view: KnobView, hot: boolean): void {
-  const color = view.active || hot ? P.yellow : P.grey;
-  const inner = drawBox(frame.cells, rect, { border: "rounded", style: frame.styles.style({ fg: color }) });
+/** A pair of buttons side by side at row y of a column starting at x. */
+function pair(frame: Frame, controls: Control[], m: ChassisModel, x: number, y: number, ids: [string, string]): void {
+  ids.forEach((id, c) => button(frame, controls, BY_ID.get(id) as Binding, { x: x + c * (BTN_W + 1), y, columns: BTN_W, rows: 2 }, m));
+}
+
+/** A section heading ruled across a column: ─── MODE ───. */
+function heading(frame: Frame, x: number, y: number, label: string): void {
+  const side = Math.max(0, Math.floor((SIDE - label.length - 2) / 2));
+  const line = `${"─".repeat(side)} ${label} ${"─".repeat(SIDE - side - label.length - 2)}`;
+  text(frame, x, y, line, { fg: P.grey });
+  text(frame, x + side + 1, y, label, { fg: P.text, bold: true });
+}
+
+/** A horizontal slider in a box; `title` sits in the top border. */
+function slider(frame: Frame, rect: Rect, value: number, hot: boolean, active: boolean, title = ""): void {
+  const color = active || hot ? P.yellow : P.grey;
+  const inner = drawBox(frame.cells, rect, {
+    border: "rounded",
+    style: frame.styles.style({ fg: color }),
+    ...(title ? { title: ` ${title} `, titleStyle: frame.styles.style({ fg: P.grey }) } : {}),
+  });
   const w = Math.max(1, inner.columns);
-  const pos = Math.min(w - 1, Math.max(0, Math.round(view.value * (w - 1))));
+  const pos = Math.min(w - 1, Math.max(0, Math.round(value * (w - 1))));
   for (let i = 0; i < w; i++) text(frame, inner.x + i, inner.y, i === pos ? "◉" : "─", { fg: i === pos ? color : P.grey, bold: i === pos });
 }
 
-function meter(frame: Frame, x: number, y: number, width: number, label: string, peak: number): void {
+/** One vertical LED meter, filling from the bottom: green, then yellow, red at the top. */
+function vmeter(frame: Frame, x: number, top: number, rows: number, peak: number): void {
   const db = peak > 0 ? 20 * Math.log10(peak) : -96;
-  const frac = Math.max(0, Math.min(1, (db + 48) / 48));
-  const cells = width - label.length - 1;
-  const lit = Math.round(frac * cells);
-  text(frame, x, y, label, { fg: P.grey });
-  for (let i = 0; i < cells; i++) {
-    const at = i / Math.max(1, cells - 1);
-    const fg = i >= lit ? P.grey : at > 0.92 ? P.red : at > 0.75 ? P.yellow : P.green;
-    text(frame, x + label.length + 1 + i, y, i < lit ? "█" : "·", { fg });
+  const lit = Math.round(Math.max(0, Math.min(1, (db + 48) / 48)) * rows);
+  for (let i = 0; i < rows; i++) {
+    const at = i / Math.max(1, rows - 1);
+    const fg = i >= lit ? P.grey : at > 0.9 ? P.red : at > 0.6 ? P.yellow : P.green;
+    text(frame, x, top + rows - 1 - i, i < lit ? "█" : "╷", { fg });
   }
 }
 
 function padCell(frame: Frame, rect: Rect, cell: PadCell, selected: boolean): void {
   const hot = cell.flash > 0.5;
-  const border = cell.marked ? P.red : selected ? P.yellow : cell.slice ? P.cyan : hot ? cell.color : P.grey;
-  const inner = drawBox(frame.cells, rect, { border: selected || cell.marked ? "heavy" : "rounded", style: frame.styles.style({ fg: border }) });
+  const border = cell.marked ? P.red : selected ? P.white : cell.slice ? P.cyan : hot || cell.lit ? cell.color : P.grey;
+  const inner = drawBox(frame.cells, rect, { border: selected || cell.marked ? "heavy" : "rounded", style: frame.styles.style({ fg: border, bold: selected }) });
   if (hot) paint(frame, inner, { bg: cell.color });
   const labelFg = hot ? 0 : cell.muted ? P.red : P.text;
   const tags: string[] = [];
@@ -143,7 +187,7 @@ function padCell(frame: Frame, rect: Rect, cell: PadCell, selected: boolean): vo
   const ly = inner.y + Math.max(0, Math.floor((inner.rows - 1) / 2));
   // Text carries its own background: without it a lit pad's label would sit on the terminal's.
   const bg = hot ? cell.color : undefined;
-  text(frame, inner.x, ly, cell.label.slice(0, room), { fg: labelFg, bg, bold: true }, inner);
+  text(frame, inner.x, ly, cell.name.slice(0, room), { fg: labelFg, bg, bold: true }, inner);
   if (mark) text(frame, inner.x + inner.columns - mark.length, ly, mark, { fg: hot ? 0 : cell.muted ? P.red : cell.color, bg, bold: true });
   if (cell.level < 0.995) {
     const barY = rect.y + rect.rows - 1;
@@ -152,20 +196,19 @@ function padCell(frame: Frame, rect: Rect, cell: PadCell, selected: boolean): vo
   }
 }
 
-/** Two buttons a row, in this order, per column. */
-const LEFT_ROWS = [
-  ["sample", "seq"],
-  ["padfx", "knobfx"],
-  ["chop", "loop"],
-  ["mute", "16levels"],
-];
-const RIGHT_ROWS = [
-  ["shift", "padbank"],
-  ["sampleselect", "taptempo"],
-  ["noterepeat", "erase"],
-  ["samplerecord", "seqrecord"],
-  ["stop", "play"],
-];
+/** The L/R meters (IN while sampling) and the speaker grille, right of the display. */
+function speaker(frame: Frame, m: ChassisModel, mx: number, lcd: Rect, bezel: Rect, edge: number): void {
+  const mRows = lcd.rows - 1;
+  vmeter(frame, mx, lcd.y, mRows, m.meters.showInput ? m.meters.input : m.meters.l);
+  vmeter(frame, mx + 2, lcd.y, mRows, m.meters.showInput ? m.meters.input : m.meters.r);
+  text(frame, mx, lcd.y + mRows, m.meters.showInput ? "IN " : "L R", { fg: P.grey });
+  const grille: Rect = { x: mx + 5, y: bezel.y, columns: edge - (mx + 5), rows: bezel.rows };
+  if (grille.columns >= 6) {
+    const holes = drawBox(frame.cells, grille, { border: "rounded", style: frame.styles.style({ fg: P.grey }) });
+    for (let r = 0; r < holes.rows; r++)
+      text(frame, holes.x, holes.y + r, (r % 2 ? " ·" : "· ").repeat(Math.ceil(holes.columns / 2)), { fg: P.grey, dim: true }, holes);
+  }
+}
 
 export function drawChassis(frame: Frame, rect: Rect, m: ChassisModel): { lcd: Rect; controls: Control[]; side: Rect } | null {
   const geo = chassisGeometry(rect);
@@ -179,109 +222,119 @@ export function drawChassis(frame: Frame, rect: Rect, m: ChassisModel): { lcd: R
   const statusY = y + h - 2;
   const legendY = y + h - 1;
   const leftA = x + 1;
-  const leftB = leftA + BTN_W + 1;
-  const rightA = x + w - 2 * BTN_W - 2;
-  const rightB = rightA + BTN_W + 1;
+  const rightA = x + w - SIDE - 1;
+  const bezel: Rect = { x: lcd.x - 1, y: lcd.y - 1, columns: lcd.columns + 2, rows: lcd.rows + 2 };
+  const below = bezel.y + bezel.rows;
 
-  // ---- Title ----
+  // ---- Title row: AKAI, B1-B3 over the display, MPC SAMPLE ----
   text(frame, x + 1, y, "AKAI", { fg: P.red, bold: true });
   text(frame, x + 6, y, "professional", { fg: P.grey });
   text(frame, x + w - 11, y, "MPC SAMPLE", { fg: P.red, bold: true });
-  const tx = lcd.x + Math.max(0, Math.floor((lcd.columns - m.transport.length) / 2));
-  text(frame, tx, y, m.transport, { fg: P.text, bold: true }, { x: lcd.x, y, columns: lcd.columns, rows: 1 });
+  const bw = Math.floor(bezel.columns / 3);
+  for (let i = 0; i < 3; i++) {
+    const r: Rect = { x: bezel.x + i * bw, y, columns: bw, rows: 1 };
+    const cap = `▕ B${i + 1} ${primaryKey(b(`b${i + 1}`))} ▏`;
+    text(frame, r.x + Math.max(0, Math.floor((bw - cap.length) / 2)), y, cap, { fg: P.text }, r);
+    controls.push({ id: `b${i + 1}`, rect: r });
+  }
 
-  // ---- MAIN VOLUME, bank letter, meters ----
+  // ---- MAIN VOLUME, the bank letters, the transport ----
   text(frame, leftA, y + 1, "MAIN VOLUME", { fg: P.text, bold: true });
   text(frame, leftA + 12, y + 1, turnKeys(b("mainvolume")), { fg: P.grey });
   const vol: Rect = { x: leftA, y: y + 2, columns: 18, rows: 3 };
-  slider(frame, vol, { label: "", display: "", value: m.mainVolume, active: false }, m.dragging === "mainvolume");
+  slider(frame, vol, m.mainVolume, m.dragging === "mainvolume", false);
   controls.push({ id: "mainvolume", rect: vol });
-  text(frame, leftA + 20, y + 3, `BANK ${m.bank}`, { fg: P.yellow, bold: true });
-  if (m.meters.showInput) {
-    meter(frame, leftA, y + 5, 2 * BTN_W, "IN", m.meters.input);
-  } else {
-    meter(frame, leftA, y + 5, 2 * BTN_W, "L ", m.meters.l);
-    meter(frame, leftA, y + 6, 2 * BTN_W, "R ", m.meters.r);
+  // E F G H over A B C D, the current bank lit.
+  for (let i = 0; i < 8; i++) {
+    const on = i === m.bank;
+    text(frame, leftA + 20 + (i % 4) * 2, y + (i < 4 ? 3 : 2), BANKS[i], { fg: on ? P.white : P.grey, bold: on, dim: !on });
   }
+  const strip: Rect = { x: leftA, y: 0, columns: SIDE, rows: 1 };
+  text(frame, leftA, y + 6, m.transport[0], { fg: P.text, bold: true }, { ...strip, y: y + 6 });
+  text(frame, leftA, y + 7, m.transport[1], { fg: P.grey }, { ...strip, y: y + 7 });
 
-  // ---- Left buttons ----
-  LEFT_ROWS.forEach((row, r) => {
-    row.forEach((id, c) => button(frame, controls, b(id), { x: c ? leftB : leftA, y: y + 8 + r * 3, columns: BTN_W, rows: 2 }, m));
-  });
+  // ---- The display, then the meters and the speaker grille ----
+  drawBox(frame.cells, bezel, { border: "rounded", style: frame.styles.style({ fg: P.grey }) });
+  paint(frame, lcd, { bg: P.black });
+  const mx = bezel.x + bezel.columns + 2;
+  const side: Rect = { x: mx, y: bezel.y, columns: x + w - mx, rows: bezel.rows };
+  if (!m.guide) speaker(frame, m, mx, lcd, bezel, x + w - 1);
 
-  // ---- Fader ----
-  const faderTop = y + 21;
-  const fader: Rect = { x: leftA + 1, y: faderTop + 1, columns: 3, rows: Math.max(3, statusY - faderTop - 2) };
+
+  // ---- Left column: MODE, SHIFT/PAD BANK, the fader, ERASE/NOTE REPEAT ----
+  heading(frame, leftA, below, "MODE");
+  pair(frame, controls, m, leftA, below + 1, ["sample", "seq"]);
+  pair(frame, controls, m, leftA, below + 3, ["padfx", "knobfx"]);
+  pair(frame, controls, m, leftA, below + 6, ["shift", "padbank"]);
+  const faderTop = below + 9;
+  const fader: Rect = { x: leftA + 2, y: faderTop + 1, columns: 3, rows: Math.max(3, statusY - 3 - faderTop - 1) };
   const hot = m.dragging === "fader";
   text(frame, leftA, faderTop, `FADER ${turnKeys(b("fader"))}`, { fg: hot ? P.yellow : P.text, bold: true });
   for (let i = 0; i < fader.rows; i++) text(frame, fader.x + 1, fader.y + i, "│", { fg: P.grey });
   const handleY = fader.y + Math.round((1 - m.fader.value) * Math.max(0, fader.rows - 1));
   text(frame, fader.x, handleY, "▐█▌", { fg: hot ? P.black : P.text, bg: hot ? P.yellow : P.grey, bold: true });
-  text(frame, leftA + 6, fader.y + 1, m.fader.on ? m.fader.label : "OFF", { fg: P.text });
-  text(frame, leftA + 6, fader.y + 2, m.fader.on ? m.fader.display : "", { fg: P.grey });
+  // The fader LED, brighter for a higher value.
+  const led = m.fader.on ? m.fader.value : 0;
+  text(frame, fader.x + 5, fader.y + Math.floor(fader.rows / 2), "▮", { fg: led > 0.66 ? P.white : led > 0.2 ? P.text : P.grey, bold: led > 0.66, dim: led <= 0.2 });
+  text(frame, leftA + 9, fader.y + 1, m.fader.on ? m.fader.label : "OFF", { fg: P.text }, { x: leftA + 9, y: fader.y + 1, columns: SIDE - 9, rows: 1 });
+  text(frame, leftA + 9, fader.y + 2, m.fader.on ? m.fader.display : "", { fg: P.grey }, { x: leftA + 9, y: fader.y + 2, columns: SIDE - 9, rows: 1 });
   controls.push({ id: "fader", rect: fader });
+  pair(frame, controls, m, leftA, statusY - 2, ["erase", "noterepeat"]);
 
-  // ---- B1-B3 over the screen ----
-  const bw = Math.floor((lcd.columns + 2 - 2) / 3);
-  for (let i = 0; i < 3; i++) {
-    const def = m.bLabels[i] ?? { label: "", active: false };
-    const r: Rect = { x: lcd.x - 1 + i * (bw + 1), y: y + 1, columns: bw, rows: 1 };
-    const label = `${primaryKey(b(`b${i + 1}`))} B${i + 1} ${def.label}`;
-    if (def.active) paint(frame, r, { inverse: true });
-    text(frame, r.x, r.y, label, { fg: def.label ? P.yellow : P.grey, bold: !!def.label, inverse: def.active }, r);
-    controls.push({ id: `b${i + 1}`, rect: r });
-  }
-
-  // ---- The screen ----
-  drawBox(frame.cells, { x: lcd.x - 1, y: lcd.y - 1, columns: lcd.columns + 2, rows: lcd.rows + 2 }, { border: "rounded", style: frame.styles.style({ fg: P.grey }) });
-  paint(frame, lcd, { bg: P.black });
-
-  // ---- K1-K3 ----
-  const knobY = lcd.y + lcd.rows + 1;
-  const kw = Math.floor((lcd.columns + 2 - 2) / 3);
+  // ---- K1-K3 over the pads ----
+  const knobY = below;
+  const kw = Math.floor((bezel.columns - 2) / 3);
   for (let i = 0; i < 3; i++) {
     const view = m.knobs[i] ?? { label: "", display: "", value: 0, active: false };
-    const kr: Rect = { x: lcd.x - 1 + i * (kw + 1), y: knobY, columns: kw, rows: 3 };
+    const kr: Rect = { x: bezel.x + i * (kw + 1), y: knobY, columns: kw, rows: 3 };
     const dragging = m.dragging === `k${i + 1}`;
-    slider(frame, kr, view, dragging);
-    const keys = turnKeys(b(`k${i + 1}`));
-    const caption = `K${i + 1} ${view.label}`;
-    text(frame, kr.x, knobY + 3, caption, { fg: view.active || dragging ? P.yellow : P.text, bold: true }, { ...kr, y: knobY + 3, rows: 1 });
-    if (caption.length + keys.length + 1 <= kw) text(frame, kr.x + kw - keys.length, knobY + 3, keys, { fg: P.grey });
-    text(frame, kr.x, knobY + 4, view.display || "—", { fg: P.grey }, { ...kr, y: knobY + 4, rows: 1 });
+    slider(frame, kr, view.value, dragging, view.active, turnKeys(b(`k${i + 1}`)));
+    const head = `K${i + 1} `;
+    const caption: Rect = { ...kr, y: knobY + 3, rows: 1 };
+    text(frame, kr.x, knobY + 3, head, { fg: view.active || dragging ? P.yellow : P.text, bold: true }, caption);
+    const value = view.display || "—";
+    const room = Math.max(0, kw - head.length - value.length - 1);
+    text(frame, kr.x + head.length, knobY + 3, view.label.slice(0, room), { fg: view.active || dragging ? P.yellow : P.text }, caption);
+    text(frame, kr.x + kw - value.length, knobY + 3, value, { fg: P.grey }, caption);
     controls.push({ id: `k${i + 1}`, rect: kr });
   }
 
-  // ---- Pads: pad 1 bottom-left; each row's SHIFT functions printed under it ----
+  // ---- Pads: pad 1 bottom-left; each pad's number and SHIFT function under it ----
   const gridW = 4 * padW + 3;
-  const gridX = lcd.x - 1 + Math.max(0, Math.floor((lcd.columns + 2 - gridW) / 2));
-  const padsY = knobY + 5;
+  const gridX = bezel.x + Math.max(0, Math.floor((bezel.columns - gridW) / 2));
+  const padsY = knobY + 4;
   for (let r = 0; r < 4; r++) {
     const rowY = padsY + r * (padH + 1);
     for (let c = 0; c < 4; c++) {
       const i = (3 - r) * 4 + c;
       const pr: Rect = { x: gridX + c * (padW + 1), y: rowY, columns: padW, rows: padH };
-      padCell(frame, pr, m.pads[i] ?? { label: "", color: P.grey, flash: 0, level: 1, muted: false, used: false, slice: false, reverse: false, noteOn: false, loop: false, marked: false }, m.cursor === i);
+      padCell(frame, pr, m.pads[i] ?? EMPTY_PAD, m.cursor === i);
       controls.push({ id: `pad${i + 1}`, rect: pr });
-      const short = BY_ID.get(`pad${i + 1}`)?.short ?? "";
-      text(frame, pr.x, rowY + padH, short, { fg: P.red, bold: m.shift, dim: !m.shift }, { x: pr.x, y: rowY + padH, columns: padW + 1, rows: 1 });
+      const pb = BY_ID.get(`pad${i + 1}`);
+      const num = String(i + 1);
+      const full = pb?.shiftLabel ?? "";
+      const fn = num.length + 1 + full.length <= padW + 1 ? full : (pb?.short ?? "");
+      const under: Rect = { x: pr.x, y: rowY + padH, columns: padW + 1, rows: 1 };
+      text(frame, pr.x, rowY + padH, num, { fg: P.text, dim: !m.shift }, under);
+      text(frame, pr.x + num.length + 1, rowY + padH, fn, { fg: P.red, bold: m.shift, dim: !m.shift }, under);
     }
   }
 
-  // ---- Encoder and -/+ ----
-  const enc: Rect = { x: rightA, y: y + 1, columns: BTN_W, rows: 3 };
+  // ---- Right column: PAD PLAY, SAMPLE SELECT/TAP TEMPO, encoder, -/+, record, transport ----
+  heading(frame, rightA, below, "PAD PLAY");
+  pair(frame, controls, m, rightA, below + 1, ["chop", "mute"]);
+  pair(frame, controls, m, rightA, below + 3, ["loop", "16levels"]);
+  pair(frame, controls, m, rightA, below + 6, ["sampleselect", "taptempo"]);
+  const enc: Rect = { x: rightA + Math.floor((SIDE - BTN_W) / 2), y: below + 9, columns: BTN_W, rows: 3 };
   const encInner = drawBox(frame.cells, enc, { border: "rounded", style: frame.styles.style({ fg: m.dragging === "encoder" ? P.yellow : P.grey }) });
   const encLabel = "← ⏎ →";
   text(frame, encInner.x + Math.max(0, Math.floor((encInner.columns - encLabel.length) / 2)), encInner.y, encLabel, { fg: P.text, bold: true }, encInner);
-  text(frame, rightA, y + 4, `ENC ${m.encoder}`, { fg: P.grey }, { x: rightA, y: y + 4, columns: BTN_W, rows: 1 });
+  const encCap = `ENC ${m.encoder}`;
+  text(frame, rightA + Math.max(0, Math.floor((SIDE - encCap.length) / 2)), enc.y + 3, encCap, { fg: P.grey }, { x: rightA, y: enc.y + 3, columns: SIDE, rows: 1 });
   controls.push({ id: "encoder", rect: enc });
-  button(frame, controls, b("minus"), { x: rightB, y: y + 1, columns: BTN_W, rows: 2 }, m, "− MINUS");
-  button(frame, controls, b("plus"), { x: rightB, y: y + 3, columns: BTN_W, rows: 2 }, m, "+ PLUS");
-
-  // ---- Right buttons ----
-  RIGHT_ROWS.forEach((row, r) => {
-    row.forEach((id, c) => button(frame, controls, b(id), { x: c ? rightB : rightA, y: y + 6 + r * 3, columns: BTN_W, rows: 2 }, m));
-  });
+  pair(frame, controls, m, rightA, below + 13, ["minus", "plus"]);
+  pair(frame, controls, m, rightA, statusY - 4, ["samplerecord", "seqrecord"]);
+  pair(frame, controls, m, rightA, statusY - 2, ["stop", "play"]);
 
   // ---- Status and legend ----
   const clip = (row: number): Rect => ({ x, y: row, columns: w, rows: 1 });
@@ -289,9 +342,6 @@ export function drawChassis(frame: Frame, rect: Rect, m: ChassisModel): { lcd: R
   text(frame, x + 1, statusY, status, { fg: m.audioError ? P.red : P.text }, clip(statusY));
   text(frame, x + 1, legendY, m.legend, { fg: P.grey }, clip(legendY));
 
-  // The free space under the transport buttons (the first-song guide draws there).
-  const sideY = y + 6 + RIGHT_ROWS.length * 3;
-  const side: Rect = { x: rightA, y: sideY, columns: 2 * BTN_W + 1, rows: Math.max(0, statusY - sideY) };
   return { lcd, controls, side };
 }
 

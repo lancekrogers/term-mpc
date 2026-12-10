@@ -1,7 +1,7 @@
-import { paint, text, type Frame } from "tui";
+import { paint, text, type Frame, type Rect } from "tui";
 import { drawChassis, type ChassisModel } from "./chassis.ts";
 import { drawCompact } from "./compact.ts";
-import { buttonFor, knobFor } from "./controls.ts";
+import { knobFor } from "./controls.ts";
 import { link, rt } from "./ctx.ts";
 import { faderView } from "./edit.ts";
 import { drawGuidePanel } from "./guide.ts";
@@ -10,10 +10,11 @@ import { armed, tickMods } from "./modifiers.ts";
 import { drawIntro, drawPicker } from "./overlays.ts";
 import { currentScreen } from "./screens/index.ts";
 import { padsPlaySamples, tempoText } from "./screens/seqtools.ts";
-import { BANK_NAMES, C, PADS, type State, padAt, sixteenOn } from "./state.ts";
+import { C, PADS, type State, padAt, sixteenOn } from "./state.ts";
 import { padViews } from "./padview.ts";
 import { releaseHeld, setNoteRepeat, syncTransport } from "./transport.ts";
 import { takeoverArrow } from "./takeover.ts";
+import { drawTabs } from "./tabs.ts";
 import { takeActive } from "./screens/sample-record.ts";
 
 /** The input meters replace the output meters while sampling. */
@@ -46,11 +47,11 @@ export function litControls(state: State): Set<string> {
   return lit;
 }
 
-function transportText(state: State): string {
+function transportText(state: State): [string, string] {
   const pos = state.playing && state.step >= 0 ? `${Math.floor(state.step / 4) + 1}.${(state.step % 4) + 1}` : "--.--";
   const queued = link.status && link.status.queued >= 0 ? `→${link.status.queued + 1}` : "";
   const flags = [state.seqRecord ? "● REC" : "", state.project.metronome !== "off" ? "MET" : "", link.fallback ? rt.backend.player.toUpperCase() : ""].filter(Boolean).join(" ");
-  return `${state.playing ? "▶" : "■"} ${pos}  SEQ ${state.curSeq + 1}${queued}  ${tempoText(state)} BPM ${flags}`.trim();
+  return [`${state.playing ? "▶" : "■"} ${pos}  SEQ ${state.curSeq + 1}${queued}  ${tempoText(state)} BPM`, flags];
 }
 
 export function buildChassisModel(state: State): ChassisModel {
@@ -61,24 +62,18 @@ export function buildChassisModel(state: State): ChassisModel {
     const arrow = k?.set ? takeoverArrow(state, `k${i + 1}`, k.meter) : "";
     return k ? { label: k.label, display: `${arrow}${k.display}`, value: k.meter, active: i === state.knobSel } : { label: "", display: "", value: 0, active: false };
   });
-  const bLabels = [0, 1, 2].map((i) => {
-    const def = buttonFor(state, i, shift);
-    return { label: def?.label ?? "", active: !!def?.active };
-  });
   const screen = currentScreen(state);
   return {
-    title: screen.title,
     pads,
     cursor,
     knobs,
-    bLabels,
     fader: (() => {
       const f = faderView(state);
       const arrow = screen.fader ? "" : takeoverArrow(state, "fader", f.value);
       return { ...f, display: `${arrow}${f.display}` };
     })(),
     mainVolume: state.project.mainVolume,
-    bank: BANK_NAMES[state.bank],
+    bank: state.bank,
     meters: { ...state.meters, showInput: inputShown(state) },
     lit: litControls(state),
     shift,
@@ -88,7 +83,15 @@ export function buildChassisModel(state: State): ChassisModel {
     status: link.fallback ? `[${rt.backend.player}] ${state.status}` : state.status,
     legend: legendLine(state),
     audioError: state.audioError,
+    guide: state.guide.open,
   };
+}
+
+/** The display: the B1-B3 tabs across the top, the current screen under them. */
+function drawDisplay(state: State, frame: Frame, rect: Rect): void {
+  if (rect.rows < 5) return;
+  drawTabs(state, frame, { ...rect, rows: 1 });
+  currentScreen(state).draw(state, frame, { ...rect, y: rect.y + 1, rows: rect.rows - 1 });
 }
 
 export function view(state: State, frame: Frame): void {
@@ -112,17 +115,14 @@ export function view(state: State, frame: Frame): void {
   if (takeActive(state)) frame.animate();
   for (let i = 0; i < PADS; i++) state.flash[i]?.update(frame);
 
-  const screen = currentScreen(state);
   const drawn = drawChassis(frame, rect, buildChassisModel(state));
   if (drawn) {
     state.hits = drawn.controls;
     paint(frame, drawn.lcd, { bg: "#05070b" });
-    if (drawn.lcd.rows >= 4) screen.draw(state, frame, drawn.lcd);
+    drawDisplay(state, frame, drawn.lcd);
     if (state.guide.open) drawGuidePanel(state, frame, drawn.side);
   } else {
-    drawCompact(state, frame, litControls(state), (main) => {
-      if (main.rows >= 4) screen.draw(state, frame, main);
-    });
+    drawCompact(state, frame, litControls(state), (main) => drawDisplay(state, frame, main));
   }
 
   if (state.help) drawHelp(state, frame);
