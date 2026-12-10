@@ -104,7 +104,7 @@ export function chassisGeometry(rect: Rect): ChassisGeometry | null {
   const h = rect.rows;
   if (w < 88 || h < 36) return null;
   const centerW = w - 2 * (SIDE + 2);
-  const padW = Math.max(6, Math.min(12, Math.floor((centerW - 3) / 4)));
+  const padW = Math.max(6, Math.min(14, Math.floor((centerW - 3) / 4)));
   // Title row, the bezel, K1-K3 (4 rows), the pads with a label row each, status and legend.
   const lcdRows = (ph: number) => h - 1 - 2 - 4 - 4 * (ph + 1) - 2;
   let padH = 3;
@@ -167,6 +167,18 @@ function vmeter(frame: Frame, x: number, top: number, rows: number, peak: number
     const at = i / Math.max(1, rows - 1);
     const fg = i >= lit ? P.grey : at > 0.9 ? P.red : at > 0.6 ? P.yellow : P.green;
     text(frame, x, top + rows - 1 - i, i < lit ? "█" : "╷", { fg });
+  }
+}
+
+function hmeter(frame: Frame, x: number, y: number, width: number, label: string, peak: number): void {
+  const db = peak > 0 ? 20 * Math.log10(peak) : -96;
+  const cells = width - label.length - 1;
+  const lit = Math.round(Math.max(0, Math.min(1, (db + 48) / 48)) * cells);
+  text(frame, x, y, label, { fg: P.grey });
+  for (let i = 0; i < cells; i++) {
+    const at = i / Math.max(1, cells - 1);
+    const fg = i >= lit ? P.grey : at > 0.9 ? P.red : at > 0.6 ? P.yellow : P.green;
+    text(frame, x + label.length + 1 + i, y, i < lit ? "█" : "·", { fg });
   }
 }
 
@@ -259,6 +271,11 @@ export function drawChassis(frame: Frame, rect: Rect, m: ChassisModel): { lcd: R
   const mx = bezel.x + bezel.columns + 2;
   const side: Rect = { x: mx, y: bezel.y, columns: x + w - mx, rows: bezel.rows };
   if (!m.guide) speaker(frame, m, mx, lcd, bezel, x + w - 1);
+  else {
+    // The guide has the meters' place: they move under the transport, across.
+    const lvl = m.meters.showInput ? [["IN", m.meters.input]] : [["L ", m.meters.l], ["R ", m.meters.r]];
+    lvl.forEach(([label, peak], i) => hmeter(frame, leftA, y + 9 + i, SIDE, label as string, peak as number));
+  }
 
 
   // ---- Left column: MODE, SHIFT/PAD BANK, the fader, ERASE/NOTE REPEAT ----
@@ -293,8 +310,9 @@ export function drawChassis(frame: Frame, rect: Rect, m: ChassisModel): { lcd: R
     const caption: Rect = { ...kr, y: knobY + 3, rows: 1 };
     text(frame, kr.x, knobY + 3, head, { fg: view.active || dragging ? P.yellow : P.text, bold: true }, caption);
     const value = view.display || "—";
-    const room = Math.max(0, kw - head.length - value.length - 1);
-    text(frame, kr.x + head.length, knobY + 3, view.label.slice(0, room), { fg: view.active || dragging ? P.yellow : P.text }, caption);
+    // The whole name or none: the value carries the takeover arrow, so it always shows.
+    if (head.length + view.label.length + 1 + value.length <= kw)
+      text(frame, kr.x + head.length, knobY + 3, view.label, { fg: view.active || dragging ? P.yellow : P.text }, caption);
     text(frame, kr.x + kw - value.length, knobY + 3, value, { fg: P.grey }, caption);
     controls.push({ id: `k${i + 1}`, rect: kr });
   }

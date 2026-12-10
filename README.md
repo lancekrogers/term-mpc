@@ -468,7 +468,7 @@ termination signal kills the rest. `npm run test:pty` checks that SIGTERM and
   release (kitty). Elsewhere a modifier is a one-shot toggle or a short held
   window, and the mouse can hold anything.
 - **Knobs and the fader are relative on keys.** Takeover and its arrows apply
-  to mouse drags. The fader has no LED.
+  to mouse drags. The fader LED shows the value's brightness, not the takeover.
 - **COPY completes differently.** It finishes with a second ERASE or an
   encoder push instead of on releasing SHIFT+COPY.
 - **The BPM window toggles.** B1 opens it and a second B1 closes it.
@@ -476,9 +476,7 @@ termination signal kills the rest. `npm run test:pty` checks that SIGTERM and
   There is no REC GAIN, no MIDI or CV, no microSD, and no battery.
 - **MIDI CONFIG** holds only the takeover settings and the two resets.
 - **Flex Beat's 15 effects are our own choice.** The guide does not name them.
-- **Not built yet:**
-  - There is no Shift icon on the display.
-  - Buttons that do nothing in the current mode are not drawn dark.
+- **Not built yet:** buttons that do nothing in the current mode are not drawn dark.
 
 ## Needs a listening check
 

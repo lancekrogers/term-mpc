@@ -85,11 +85,16 @@ export async function seqChecks(cols: number, rows: number): Promise<Record<stri
     quantize && host.status.recording && JSON.stringify(take) === JSON.stringify([[0, 960], [1, 1920]]),
     { take, quantize, recording: host.status.recording },
   );
+  // B3's Rec Quant tab is drawn either way; on, it is highlighted.
+  const recQuantLit = () => {
+    const at = app.find("Rec Quant");
+    return !!at && app.cell(at.x, at.y).bg !== app.cell(at.x - 3, at.y).bg;
+  };
   const seqView = screen();
   dumps.push(["sequence", seqView]);
   // Pad lanes appear when the display has room beyond the hardware's rows (100x40, not 123x36 or 80x24).
   const lanes = cols >= 100 && rows >= 40 ? /A01/.test(seqView) && /A02/.test(seqView) : true;
-  const overview = log("overview", lanes && /Seq A03/.test(seqView) && /● REC/.test(seqView) && /Rec Quant/.test(seqView) && /\d+ Bars/.test(seqView), seqView);
+  const overview = log("overview", lanes && /Seq A03/.test(seqView) && /● REC/.test(seqView) && recQuantLit() && /\d+ Bars/.test(seqView), seqView);
   app.press("space"); // stop
   render(256);
 

@@ -127,7 +127,12 @@ export async function sampleSmoke(cols: number, rows: number): Promise<Record<st
   app.press("^"); // SHIFT+16 LEVELS: type
   app.press("Z"); // SHIFT+PAD 1 FULL LEVEL
   const lcd = screen();
-  const icons = check("icons", lcd.includes("↻") && lcd.includes("16:FILT") && lcd.includes("FULL") && padAt(state, 0).loop, lcd.split("\n").find((l) => l.includes("KICK")));
+  // The Loop and 16 icons are always drawn: lit means bold and not dim.
+  const lit = (icon: string) => {
+    const at = app.find(`[${icon}]`);
+    return !!at && app.cell(at.x + 1, at.y).bold && !app.cell(at.x + 1, at.y).dim;
+  };
+  const icons = check("icons", lit("↻") && lit("16") && lcd.includes("16:FILT") && lcd.includes("FULL") && padAt(state, 0).loop, lcd.split("\n").find((l) => l.includes("KICK")));
   app.press("6");
   app.press("Z");
   app.press("g");

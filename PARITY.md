@@ -22,14 +22,14 @@ Every row was checked against the guide text and the code. The cited test names 
 | Status | Acceptance rows | Features chapter rows |
 | --- | --- | --- |
 | done | 200 | 22 |
-| approximated | 33 | 8 |
+| approximated | 33 | 9 |
 | not possible in a terminal | 0 | 6 |
-| missing | 0 | 2 |
+| missing | 0 | 1 |
 | **total** | **233** | **38** |
 
 A Features row is counted by its first status. A row such as ERASE (done) with COPY (approximated) also appears among the acceptance rows, where each part has its own status.
 
-7 acceptance rows also carry an *unverified* note: P23, P28, P29, P33, P47, S25, S36. The two missing Features items are listed under "Open".
+7 acceptance rows also carry an *unverified* note: P23, P28, P29, P33, P47, S25, S36. The missing Features item is listed under "Open".
 
 ## Features chapter, control by control (guide pp.15-23)
 
@@ -88,11 +88,10 @@ Every numbered control and every SHIFT function printed on the panel, with the r
 | PAD 16 | | | PROJECT | **done** J2-J8; the microSD access it mentions is **not possible in a terminal** |
 | — | Button lights | bright = active, dim = available, off = unavailable | SHIFT lights its functions red | **approximated**: active buttons are drawn inverse and SHIFT lights its labels red. There is no "off" state (next row) |
 | — | Unavailable buttons dark (p.23) | a button with no function in this mode is off | — | **missing**: see Open |
-| — | Shift icon (p.17) | shows that a page has SHIFT parameters | — | **missing**: see Open |
+| — | Shift icon (p.17) | shows that a page has SHIFT parameters | — | **approximated**: ⇧ at the end of the K1-K3 row on the Sample and Sequence pages when the page has SHIFT parameters; other screens show none |
 
 ## Open
 
-- **Shift icon** (p.17): missing. The display does not show when a page has SHIFT parameters. Pressing tab relabels K1-K3 and B1-B3, and the legend line lists the keys.
 - **Unavailable buttons are not dark** (p.23): missing. For example, CHOP and 16 LEVELS in Sequence Mode look the same as when they are available. Pressing them still does nothing harmful: the status line says why.
 
 Both need a per-screen statement of which controls are live. No such table exists yet, so neither is a contained change.
@@ -152,10 +151,10 @@ Row IDs: P = pads and Sample Mode, C = Chop, R = Sample Record, S = Sequence Mod
 | P20 | Filt Env: K1 Attack, K2 Decay/Release, K3 Depth, SHIFT+K2 Decay From | p.30 | **done** | `src/engine/engine.test.ts` "filter envelope opens the filter and decays back"; `src/engine/engine.test.ts` "filter envelope attack delays the opening"; smoke `samplePages` |
 | P21 | SHIFT+B1 Loop Lock | p.24 | **done** | `src/engine/engine.test.ts` "Loop with Loop Lock repeats from Start; unlocked from the loop point"; `src/model.test.ts` "defaults follow the guide"; smoke `sampleIcons` |
 | P22 | SHIFT+B2 Normalize | p.24 | **done** | `src/sampleedit.test.ts` "Normalize brings the peak between Start and End to 0 dB"; smoke `sampleEdits` |
-| P23 | Waveform with Start/End/Loop markers | p.25 | **done** | unverified: drawn only; no check reads the S/E/L letters on the waveform |
-| P24 | Note On icon | p.32 | **done** | `src/ui/controls.test.ts` "Sample Mode shows the Note On and Reverse icons for the selected pad" |
+| P23 | Waveform with Start/End/Loop markers | p.25 | **done** | unverified: drawn only; no check reads the start/end heads or the L marker on the waveform |
+| P24 | Note On icon | p.32 | **done** | `src/ui/controls.test.ts` "Sample Mode lights the Note On and Reverse icons for the selected pad" |
 | P25 | Loop icon | p.33 | **done** | smoke `sampleIcons` |
-| P26 | Reverse icon | p.33 | **done** | `src/ui/controls.test.ts` "Sample Mode shows the Note On and Reverse icons for the selected pad" |
+| P26 | Reverse icon | p.33 | **done** | `src/ui/controls.test.ts` "Sample Mode lights the Note On and Reverse icons for the selected pad" |
 | P27 | 16 Levels icon | p.35 | **done** | smoke `sampleIcons` |
 | P28 | Muted pad's waveform greyed | p.34 | **done** | unverified: drawn colour only; no check reads the waveform colour of a muted pad |
 | P29 | Mix page shows volume and pan meters | p.25 | **done** | unverified: drawn only; no check reads the Mix page meters |

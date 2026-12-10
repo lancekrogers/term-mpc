@@ -89,7 +89,8 @@ export function buildChassisModel(state: State): ChassisModel {
 
 /** The display: the B1-B3 tabs across the top, the current screen under them. */
 function drawDisplay(state: State, frame: Frame, rect: Rect): void {
-  if (rect.rows < 5) return;
+  if (rect.rows < 4) return;
+  if (rect.rows < 5) return currentScreen(state).draw(state, frame, rect);
   drawTabs(state, frame, { ...rect, rows: 1 });
   currentScreen(state).draw(state, frame, { ...rect, y: rect.y + 1, rows: rect.rows - 1 });
 }

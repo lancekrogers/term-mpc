@@ -29,8 +29,9 @@ export function drawParamRow(frame: Frame, rect: Rect, cells: (ParamCell | null)
     const inner = cw - 2;
     const sel = !!cell.selected;
     const value = cell.value ?? "";
-    const room = Math.max(0, inner - value.length - 1);
-    const line = value ? `${cell.label.slice(0, room).padEnd(room)} ${value}` : cell.label;
+    // The name wins: the value is shown only when both fit, as the hardware shows names and bars.
+    const room = inner - value.length - 1;
+    const line = value && cell.label.length <= room ? `${cell.label.padEnd(room)} ${value}` : cell.label;
     const fg = sel ? C.selected : C.text;
     if (sel) {
       text(frame, x, rect.y, "[", { fg: C.accent, bold: true });

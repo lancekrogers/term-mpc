@@ -186,7 +186,9 @@ export async function smoke(): Promise<void> {
   app.press("6");
   // PAD BANK: b steps A -> B; bank B starts empty; SHIFT+PAD BANK goes back.
   app.press("b");
-  const bankB = state.bank === 1 && /\bB\d\d  /.test(app.screen().join("\n"));
+  // The panel lights B among the bank letters; the compact header names it.
+  const letters = app.find("A B C D");
+  const bankB = state.bank === 1 && (letters ? app.cell(letters.x + 2, letters.y).bold && !app.cell(letters.x, letters.y).bold : app.screen().join("\n").includes("BANK B"));
   letGo(app);
   app.press("z");
   const bPad = globalPad(state, state.cursor);
@@ -269,7 +271,7 @@ export async function smoke(): Promise<void> {
     title: joined.includes("term-mpc"),
     modes: joined.includes("SAMPLE") && joined.includes("SEQ") && joined.includes("CHOP"),
     waveform: chopScreen.includes("slices"),
-    seq: seqScreen.includes("LEN") && stepEvent,
+    seq: /\d+ Bars/.test(seqScreen) && stepEvent,
     transport,
     song: songScreen.includes("parts") && songSeq && exported,
     record: recScreen.includes("SAMPLE RECORD"),
