@@ -36,10 +36,11 @@ export interface Layout {
   shipped: string[];
 }
 
-export function layoutFor(root: string, env: Record<string, string | undefined> = process.env): Layout {
+/** `projectsDir` is the folder the settings chose (src/config.ts); without it, TERM_MPC_PROJECTS_DIR or the app folder's projects/. */
+export function layoutFor(root: string, env: Record<string, string | undefined> = process.env, projectsDir?: string): Layout {
   return {
     root,
-    projectsDir: env.TERM_MPC_PROJECTS_DIR || join(root, "projects"),
+    projectsDir: projectsDir || env.TERM_MPC_PROJECTS_DIR || join(root, "projects"),
     contentDir: join(root, "content"),
     legacyState: join(root, "state.json"),
     override: env.TERM_MPC_STATE || null,
@@ -47,19 +48,20 @@ export function layoutFor(root: string, env: Record<string, string | undefined> 
   };
 }
 
-/** The user's own sample folder: TERM_MPC_SAMPLES_DIR, else ~/Music/term-mpc. */
+/** The user's own sample folder without the settings: TERM_MPC_SAMPLES_DIR, else ~/Music/term-mpc. */
 export function userSamplesDir(env: Record<string, string | undefined>, home: string): string {
   return env.TERM_MPC_SAMPLES_DIR || join(home, "Music", "term-mpc");
 }
 
-/** A project name usable as a folder name, or "" when nothing usable is left. */
+/** A project name usable as a folder name (letters of any script kept), or "" when it holds no letter or digit. */
 export function safeName(name: string): string {
-  return name
+  const s = name
+    .normalize("NFC")
     .trim()
-    .replace(/[^A-Za-z0-9 _.-]+/g, "-")
-    .replace(/^[.\s]+/, "")
-    .slice(0, 48)
-    .trim();
+    .replace(/[^\p{L}\p{N} _.-]+/gu, "-")
+    .replace(/^[.\s]+/, "");
+  const out = Array.from(s).slice(0, 48).join("").trim();
+  return /[\p{L}\p{N}]/u.test(out) ? out : "";
 }
 
 export function isInside(path: string, dir: string): boolean {
@@ -190,19 +192,24 @@ export function writeSettings(projectsDir: string, settings: Settings): void {
 export interface Startup extends LoadedProject {
   /** The project folder the current project saves into (WORKING when unsaved); null with an override file. */
   name: string | null;
-  source: "override" | "last" | "recent" | "import" | "demo" | "none";
+  source: "override" | "named" | "last" | "recent" | "import" | "demo" | "none";
 }
 
 /**
- * Which project opens: the override file; else the last-opened project; else
+ * Which project opens: the override file; else `want` (named on the command
+ * line) when it exists; else the last-opened project; else
  * the most recently saved one; else the unsaved working project; else the old
  * state.json, imported once (and left in place); else a working copy of the
  * first demo.
  */
-export function openStartup(layout: Layout): Startup {
+export function openStartup(layout: Layout, want?: string): Startup {
   if (layout.override) return { ...readProject(layout.override), name: null, source: "override" };
   const settings = readSettings(layout.projectsDir);
   const withApp = (loaded: LoadedProject, name: string, source: Startup["source"]): Startup => ({ ...loaded, extra: settings.app, name, source });
+  if (want && safeName(want) === want) {
+    const loaded = readFrom(projectDir(layout, want));
+    if (loaded.loaded) return withApp(loaded, want, "named");
+  }
   if (settings.last && (settings.last === WORKING || safeName(settings.last) === settings.last)) {
     const loaded = readFrom(projectDir(layout, settings.last));
     if (loaded.loaded) return withApp(loaded, settings.last, "last");

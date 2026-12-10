@@ -19,6 +19,8 @@ export interface NameEntryOptions {
   maxLength?: number;
   /** A line under the name, e.g. where it will be written. */
   hint?: string;
+  /** "path": the encoder also offers / and ~ (folder paths). */
+  chars?: "name" | "path";
   /** B3 Do It with a non-empty name. The page has closed already (the previous screen is back). */
   onDone: (state: State, name: string) => void;
   /** B1 Cancel or esc. */
@@ -101,7 +103,7 @@ export function nameTurn(state: State, dir: number, shift: boolean): void {
   const e = entryOf(state);
   if (!e || dir === 0) return;
   e.fresh = false;
-  const set = shift ? UPPER : LOWER;
+  const set = (shift ? UPPER : LOWER) + (e.opts.chars === "path" ? "/~" : "");
   const cur = e.chars[e.pos] ?? " ";
   let at = set.indexOf(cur);
   if (at < 0) at = set.indexOf(shift ? cur.toUpperCase() : cur.toLowerCase());

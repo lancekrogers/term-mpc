@@ -183,7 +183,7 @@ export function makeState(clock: () => number = () => performance.now()): State 
     chopSource: 0,
     slices: [0, 1],
     inputIndex: envInputIndex(),
-    inputName: "",
+    inputName: envInputName(),
     devices: [],
     picking: false,
     pickMode: "choose",
@@ -221,6 +221,12 @@ export function makeState(clock: () => number = () => performance.now()): State 
     releases: false,
     clock,
   };
+}
+
+/** TERM_MPC_INPUT (or audio.input) as a device name, when it is not an index. */
+export function envInputName(): string {
+  const spec = process.env.TERM_MPC_INPUT?.trim() ?? "";
+  return spec && !/^:?\d+$/.test(spec) ? spec : "";
 }
 
 export function envInputIndex(): number | null {

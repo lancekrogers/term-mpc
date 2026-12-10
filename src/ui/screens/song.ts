@@ -4,7 +4,7 @@
 // new sequence.
 import { text, type Frame, type Rect } from "tui";
 import { songInsert as songInsertAt, songRemove as songRemoveAt, songToSequence } from "../../model.ts";
-import { RECORD_DIR, link, rt, shownPath } from "../ctx.ts";
+import { exportDir, link, rt, shownPath } from "../ctx.ts";
 import { pushUndo } from "../edit.ts";
 import { C, type State, clampI, globalPad, seqHasNotes } from "../state.ts";
 import { boxFor } from "./sample.ts";
@@ -63,7 +63,7 @@ function askSongName(state: State): void {
   openNameEntry(state, {
     title: "EXPORT SONG",
     initial: "song",
-    hint: `→ ${shownPath(RECORD_DIR)}/<name>.wav`,
+    hint: `→ ${shownPath(exportDir())}/<name>.wav`,
     onDone: (s, name) => exportSongAudio(s, name),
   });
 }
@@ -130,7 +130,7 @@ export function exportSongAudio(state: State, name: string): void {
   state.seqUi.progress = 0;
   state.status = `exporting ${name}… 0%`;
   link
-    .exportSong(state.project, name, RECORD_DIR, (done, total) => {
+    .exportSong(state.project, name, exportDir(), (done, total) => {
       state.seqUi.progress = done / Math.max(1, total);
       state.status = `exporting ${name}… ${Math.round(state.seqUi.progress * 100)}%`;
       rt.appRef?.redraw();

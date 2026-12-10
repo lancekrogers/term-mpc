@@ -397,8 +397,11 @@ export function loadState(state: State): boolean {
   if (!loaded) return false;
   state.project = project;
   link.reset();
-  if (typeof extra.inputIndex === "number") state.inputIndex = extra.inputIndex;
-  if (typeof extra.inputName === "string") state.inputName = extra.inputName;
+  // An input named by TERM_MPC_INPUT or the config file wins over the one last chosen.
+  if (!process.env.TERM_MPC_INPUT?.trim()) {
+    if (typeof extra.inputIndex === "number") state.inputIndex = extra.inputIndex;
+    if (typeof extra.inputName === "string") state.inputName = extra.inputName;
+  }
   if (extra.introSeen === true) state.introSeen = true;
   if (extra.guideOff === true) state.guide.off = true;
   state.curSeq = clampI(state.curSeq, state.project.sequences.length - 1);

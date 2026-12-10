@@ -1,83 +1,103 @@
 // term-mpc: a terminal implementation of the Akai MPC Sample.
 //
-// The interface lives in src/ui: the panel and its controls (bindings.ts,
-// chassis.ts), what each control does (actions.ts, controls.ts) and one file
-// per screen (screens/). Audio: the resident engine (src/engine) via link.ts;
-// a one-shot player per hit (afplay; pw-cat, paplay or aplay on Linux) only
-// when no output sink can start.
-import { runApp } from "tui";
-import { audioBackend, setAudioErrorHandler } from "./audio.ts";
+// This entry reads the command line and the settings (src/config.ts) before
+// anything starts the audio engine: list, config, help and version print
+// and exit, and an argument mistake exits non-zero without opening the
+// interface. The interface itself is src/ui/main.ts.
+import { createInterface } from "node:readline/promises";
+import { join } from "node:path";
+import { USAGE, createProject, initConfig, moveFolder, moveProjects, parseArgs, printConfig, printList, projectExistsIn, setConfig, tilde, version, type Io } from "./cli.ts";
+import { SETTINGS, appConfig } from "./config.ts";
+import { describe, heldBy } from "./lock.ts";
+import { readFrom } from "./projects.ts";
 import { osOf } from "./platform.ts";
-import { listAudioDevices } from "./sampler.ts";
-import { SMOKE, link, rt } from "./ui/ctx.ts";
-import { loadState, syncEngine } from "./ui/edit.ts";
-import { offerGuide } from "./ui/guide.ts";
-import { onKey } from "./ui/keys.ts";
-import { smoke } from "./ui/smoke.ts";
-import { startAutoSave } from "./ui/session.ts";
-import { makeState } from "./ui/state.ts";
-import { playClick, watchMeters } from "./ui/transport.ts";
-import { view } from "./ui/view.ts";
 
-async function main(): Promise<void> {
-  if (SMOKE) {
-    await smoke();
-    return;
-  }
-  const state = makeState();
-  setAudioErrorHandler((message) => {
-    state.audioError = message;
-    state.status = message;
-    rt.appRef?.redraw();
-  });
-  rt.backend = audioBackend();
-  link.onError = (message) => {
-    state.status = message;
-    rt.appRef?.redraw();
-  };
-  link.onClick = playClick;
-  const loaded = loadState(state);
-  startAutoSave(state, (message) => (state.status = message));
-  await link.start();
-  syncEngine(state);
-  if (link.fallback) {
-    const { player, hint } = rt.backend;
-    if (!rt.backend.afplay) {
-      state.audioError = `no audio output (no sink, ${hint})`;
-      state.status = `NO SOUND: no output sink and ${hint}. Press ? for help.`;
-    } else {
-      const what = player === "afplay" ? "trim/tune/level only" : player === "aplay" ? "plain one-shots" : "level only";
-      state.status = `no audio output sink — playing through ${player} (${what}). ? for help`;
-    }
-  } else if (!rt.backend.ffmpeg) {
-    state.status = "note: ffmpeg not found — recording and non-WAV files need it";
-  } else if (loaded) {
-    state.status = `loaded ${state.project.name} — F2 SEQ · SHIFT+PAD 16 PROJECT · ? help`;
-  }
-  state.intro = !state.introSeen;
-  const offer = offerGuide(state);
-  if (offer && !link.fallback) state.status = `empty project · ${offer}`;
-  rt.appRef = runApp({
-    view: (frame) => view(state, frame),
-    keys: (key, frame) => onKey(state, key, frame),
-    mouse: true,
-    heldKeys: true, // Note On and held buttons follow key release where the terminal reports it
-  });
-  watchMeters(state, () => rt.appRef?.redraw());
-  // TERM_MPC_INPUT gives only an index; look the name up so labels and the
-  // system-audio guidance know which device it is. Pulse indexes change
-  // between sessions, so on Linux a saved name finds its index again.
-  const linux = osOf() === "linux";
-  if (state.inputIndex !== null && (!state.inputName || linux)) {
-    listAudioDevices().then((devices) => {
-      const match = linux && state.inputName ? devices.find((d) => d.name === state.inputName) : devices.find((d) => d.index === state.inputIndex);
-      if (match) {
-        state.inputIndex = match.index;
-        state.inputName = match.name;
-        rt.appRef?.redraw();
-      }
-    });
+const APP_ROOT = join(import.meta.dirname, "..");
+const io: Io = { out: (l) => process.stdout.write(`${l}\n`), err: (l) => process.stderr.write(`${l}\n`) };
+
+function fail(message: string, code = 2): never {
+  io.err(`term-mpc: ${message}`);
+  process.exit(code);
+}
+
+async function ask(question: string): Promise<boolean> {
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    return /^y(es)?$/i.test((await rl.question(question)).trim());
+  } finally {
+    rl.close();
   }
 }
 
-void main();
+/** The audio settings reach the engine's worker and child processes through the environment. */
+function exportAudio(): void {
+  const c = appConfig();
+  for (const key of ["sink", "latencyMs", "leadFrames", "input", "cacheDir"] as const) {
+    const env = SETTINGS.find((d) => d.key === key)!.env;
+    const s = c[key];
+    if (s.source === "default" || s.value === null) delete process.env[env]; // unset, or a bad value that was reported
+    else process.env[env] = String(s.value);
+  }
+}
+
+/** The folder name to open, after creating it when asked to. */
+async function projectToOpen(name: string, create: boolean): Promise<string> {
+  if (process.env.TERM_MPC_STATE) fail("TERM_MPC_STATE names one project file; unset it to open a project by name");
+  const dir = appConfig().projectsDir.value;
+  const found = projectExistsIn(dir, name);
+  if (create && found) fail(`a project named ${found} already exists (term-mpc "${found}" opens it)`, 1);
+  if (found) {
+    if (!readFrom(join(dir, found)).loaded) fail(`${tilde(join(dir, found, "project.json"))} cannot be read; nothing was opened or changed`, 1);
+    const h = heldBy(join(dir, found));
+    if (h) fail(`${found} is open in ${describe(h)}; close it there first`, 1);
+    return found;
+  }
+  if (!create) {
+    if (!process.stdin.isTTY || !process.stdout.isTTY) fail(`no project named ${name} in ${tilde(dir)} (term-mpc --new "${name}" creates it)`, 1);
+    if (!(await ask(`No project named ${name} in ${tilde(dir)}. Create it? [y/N] `))) fail("nothing created", 1);
+  }
+  try {
+    return createProject(dir, APP_ROOT, name);
+  } catch (err) {
+    fail((err as Error).message, 1);
+  }
+}
+
+async function entry(): Promise<void> {
+  const smoke = process.env.TERM_MPC_SMOKE === "1";
+  const cmd = smoke ? ({ kind: "run" } as const) : parseArgs(process.argv.slice(2));
+  switch (cmd.kind) {
+    case "error":
+      fail(cmd.message);
+    case "help":
+      io.out(USAGE);
+      return;
+    case "version":
+      io.out(`term-mpc ${version(APP_ROOT)}`);
+      return;
+    case "list": {
+      const c = appConfig();
+      for (const p of c.problems) io.err(p);
+      process.exitCode = printList(c, io);
+      return;
+    }
+    case "config": {
+      const c = appConfig();
+      if (cmd.action === "show") process.exitCode = printConfig(c, io);
+      else if (cmd.action === "init") process.exitCode = initConfig(c, osOf(), io);
+      else if (cmd.action === "set") process.exitCode = setConfig(c, cmd.name, cmd.words, process.cwd(), io);
+      else if (cmd.action === "unset") process.exitCode = setConfig(c, cmd.name, null, process.cwd(), io);
+      else if (cmd.action === "move") process.exitCode = moveFolder(c, cmd.to, process.cwd(), io);
+      else process.exitCode = moveProjects(c, APP_ROOT, io);
+      return;
+    }
+    case "run": {
+      const open = cmd.open ? await projectToOpen(cmd.open, cmd.create === true) : undefined;
+      if (!smoke) exportAudio();
+      const { main } = await import("./ui/main.ts");
+      await main(open);
+    }
+  }
+}
+
+void entry();

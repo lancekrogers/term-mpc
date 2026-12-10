@@ -4,9 +4,10 @@
 setup:
     npm ci
 
-# Run the device from this checkout
+# Run the device from this checkout (term-mpc's arguments: just run --help)
+[positional-arguments]
 run *args:
-    node --experimental-strip-types src/app.ts {{args}}
+    node --experimental-strip-types src/app.ts "$@"
 
 # Check Node, the C compiler, ffmpeg and the audio helper
 doctor:

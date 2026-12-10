@@ -13,17 +13,20 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)" || refuse "no app 
 [ -f "$ROOT/src/app.ts" ] || refuse "no src/app.ts under the app root"
 [ -e "$ROOT/state.json" ] && refuse "$ROOT/state.json exists and would be imported"
 
-unset TERM_MPC_STATE TERM_MPC_SINK_BIN TERM_MPC_INPUT TERM_MPC_ENGINE TERM_MPC_SMOKE TERM_MPC_COLS TERM_MPC_ROWS
+unset TERM_MPC_EXPORT_DIR TERM_MPC_AUTOSAVE TERM_MPC_AUTOSAVE_SEC TERM_MPC_SINK_LATENCY_MS TERM_MPC_LEAD_FRAMES TERM_MPC_STATE TERM_MPC_SINK_BIN TERM_MPC_INPUT TERM_MPC_ENGINE TERM_MPC_SMOKE TERM_MPC_COLS TERM_MPC_ROWS
 export TERM_MPC_RECORD_DIR=/tmp/term-mpc-demo-song/recordings
 export TERM_MPC_PROJECTS_DIR=/tmp/term-mpc-demo-song/projects
 export TERM_MPC_SAMPLES_DIR=/tmp/term-mpc-demo-song/samples
+# No config file from the real home folder can reach a recording.
+export XDG_CONFIG_HOME=/tmp/term-mpc-demo-song/config
+export XDG_DATA_HOME=/tmp/term-mpc-demo-song/data
 export TERM_MPC_CACHE_DIR=/tmp/term-mpc-demo-song/cache
 export TERM_MPC_SINK=null
 export TERM_MPC_AFPLAY=/usr/bin/true
 export TERM_MPC_FFMPEG=/tmp/term-mpc-demo-song/bin/ffmpeg
 
 [ -d /tmp/term-mpc-demo-song ] && [ ! -L /tmp/term-mpc-demo-song ] || refuse "/tmp/term-mpc-demo-song is not a plain directory"
-for path in "$TERM_MPC_RECORD_DIR" "$TERM_MPC_PROJECTS_DIR" "$TERM_MPC_SAMPLES_DIR" "$TERM_MPC_CACHE_DIR" "$TERM_MPC_FFMPEG"; do
+for path in "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$TERM_MPC_RECORD_DIR" "$TERM_MPC_PROJECTS_DIR" "$TERM_MPC_SAMPLES_DIR" "$TERM_MPC_CACHE_DIR" "$TERM_MPC_FFMPEG"; do
   case "$path" in
     /tmp/term-mpc-demo-song/*) ;;
     *) refuse "$path is outside /tmp/term-mpc-demo-song" ;;

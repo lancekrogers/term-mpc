@@ -147,6 +147,8 @@ def spawn_app(case_dir, pids_file, sink_bin, afplay):
         TERM_MPC_STATE=os.path.join(case_dir, "state.json"),
         TERM_MPC_RECORD_DIR=os.path.join(case_dir, "rec"),
         TERM_MPC_PROJECTS_DIR=os.path.join(case_dir, "projects"),
+        XDG_CONFIG_HOME=os.path.join(case_dir, "config"),
+        XDG_DATA_HOME=os.path.join(case_dir, "data"),
         TERM_MPC_SINK="native",
         TERM_MPC_SINK_BIN=sink_bin,
         TERM_MPC_AFPLAY=afplay,

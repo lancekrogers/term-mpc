@@ -1,7 +1,7 @@
-// What differs between macOS and Linux in the app: where the cache lives,
-// which output sinks are tried, which one-shot player the fallback uses, and
-// how input devices are captured. (The installed launcher's paths are in
-// .justfiles/scripts/install.sh.) Everything here is a pure function of the
+// What differs between macOS and Linux in the app: where data, the config
+// file and the cache live, which output sinks are tried, which one-shot player
+// the fallback uses, and how input devices are captured. (The install scripts
+// name the same folders in .justfiles/scripts/platform.sh.) Everything here is a pure function of the
 // platform, the environment and the home folder, so tests can ask for either
 // side.
 //
@@ -29,6 +29,17 @@ export function cacheDir(os: Os = osOf(), env: Env = process.env, home = homedir
   if (env.TERM_MPC_CACHE_DIR) return env.TERM_MPC_CACHE_DIR;
   if (os === "mac") return join(home, "Library", "Caches", "term-mpc");
   return join(xdg(env, "XDG_CACHE_HOME", join(home, ".cache")), "term-mpc");
+}
+
+/** Per-user data: projects and takes. The installer's launcher used the same folders. */
+export function dataDir(os: Os = osOf(), env: Env = process.env, home = homedir()): string {
+  if (os === "mac") return join(home, "Library", "Application Support", "term-mpc");
+  return join(xdg(env, "XDG_DATA_HOME", join(home, ".local", "share")), "term-mpc-data");
+}
+
+/** The config file, on both platforms under XDG_CONFIG_HOME or ~/.config. */
+export function configFile(env: Env = process.env, home = homedir()): string {
+  return join(xdg(env, "XDG_CONFIG_HOME", join(home, ".config")), "term-mpc", "config.json");
 }
 
 /** The first `name` on PATH that is executable, or null. A name with a slash is checked as given. */
