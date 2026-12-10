@@ -1,12 +1,14 @@
-import { drawBox, drawMeter, split, text, type Frame, type Rect, type StyleInput } from "tui";
+import { drawBox, text, type Frame, type Rect, type StyleInput } from "tui";
 import { type Audio } from "../../audiofile.ts";
 import { type Pad } from "../../model.ts";
 import { peaks } from "../../sampleedit.ts";
 import { type Sample } from "../../wav.ts";
 import { link } from "../ctx.ts";
 import { armed } from "../modifiers.ts";
-import { C, type State, clamp, colorOf, padName, sampleOf, sixteenOn } from "../state.ts";
+import { C, type State, clamp, globalPad, sampleOf } from "../state.ts";
 import { chopPage } from "./chop.ts";
+import { drawParamRow, titleCase, type ParamCell } from "./lcd.ts";
+import { padLabel } from "./seqtools.ts";
 import { normalize } from "./sample-edits.ts";
 import { PAGES, adjustSel, cycleSel, encoderSlots, framesOf, pageKnobs, viewRange, zoomPoint, type Page } from "./sample-params.ts";
 import { editPad, sui } from "./sample-state.ts";
@@ -38,7 +40,7 @@ export function pageButtons(state: State): ButtonDef[] {
     const at = pages.indexOf(state.knobPage);
     const shown = at >= 0 ? state.knobPage : pages[0];
     const name = state.mode === "chop" && shown === 0 ? chopPage.name : PAGES[shown].name;
-    return { label: name, active: at >= 0, press: () => setPage(state, at >= 0 ? pages[(at + 1) % pages.length] : pages[0]) };
+    return { label: name, tab: titleCase(name), active: at >= 0, press: () => setPage(state, at >= 0 ? pages[(at + 1) % pages.length] : pages[0]) };
   });
 }
 
@@ -85,49 +87,75 @@ export function boxFor(state: State, frame: Frame, rect: Rect, title: string): R
 
 const SIXTEEN: Record<string, string> = { velocity: "VEL", filter: "FILT", tune: "TUNE" };
 
-/** Note On, Loop, Reverse, 16 Levels (with its type), Full Level, Warp mode and Mute. */
+/** The four boxed icons at the right of the name line: Note On, Reverse, Loop, 16 Levels. */
 export function padIcons(state: State, p: Pad): { text: string; on: boolean }[] {
-  const six = state.project.sixteenLevels;
   return [
     { text: "♪", on: p.noteOn },
-    { text: "↻", on: p.loop },
     { text: "◀", on: p.reverse },
-    { text: `16${six.on ? `:${SIXTEEN[six.type]}` : ""}`, on: six.on },
-    { text: "FULL", on: state.project.fullLevel },
-    { text: p.warpMode === "pitch" ? "WARP:P" : "WARP:S", on: p.warp !== "off" },
-    { text: "MUTE", on: p.mute },
+    { text: "↻", on: p.loop },
+    { text: "16", on: state.project.sixteenLevels.on },
   ];
 }
 
+/** States the hardware shows elsewhere (pad lights, its own pages), written out before the icons. */
+function padFlags(state: State, p: Pad): { text: string; color: number }[] {
+  const six = state.project.sixteenLevels;
+  return [
+    { text: `16:${SIXTEEN[six.type]}`, on: six.on, color: C.accent },
+    { text: "FULL", on: state.project.fullLevel, color: C.accent },
+    { text: p.warpMode === "pitch" ? "WARP:P" : "WARP:S", on: p.warp !== "off", color: C.accent },
+    { text: "MUTE", on: p.mute, color: C.rec },
+  ].filter((f) => f.on);
+}
+
+/** The K1-K3 row: the page's parameters, the selected one bracketed, a bar under each. */
+export function knobCells(knobs: (KnobDef | null)[], selected: number): (ParamCell | null)[] {
+  return knobs.map((k, i) => (k ? { label: titleCase(k.label), value: k.display, meter: k.meter, selected: i === selected } : null));
+}
+
+/**
+ * The Sample page as the hardware draws it: the pad and sample name with the
+ * state icons, the stereo waveform between two rulers with its start, end
+ * and loop markers, and the three knob parameters along the bottom.
+ */
 export function drawSampleScreen(state: State, frame: Frame, rect: Rect, chop: boolean): void {
+  if (rect.rows < 3 || rect.columns < 20) return;
   const p = editPad(state);
   const slices = chop ? p.chop.points.length : 0;
-  const inside = boxFor(state, frame, rect, chop ? `CHOP · ${slices} slice${slices === 1 ? "" : "s"}` : sixteenOn(state) ? "SAMPLE · 16 LEVELS" : "SAMPLE");
   const local = chop ? state.chopSource : state.cursor;
   const sample = sampleOf(state, local);
   const audio = p.sample ? link.buffers.get(p.sample) : undefined;
   const frames = framesOf(state, p);
 
-  // Line 1: name, pad, length, then the state icons.
-  const info: Rect = { x: inside.x + 1, y: inside.y, columns: inside.columns - 2, rows: 1 };
-  const name = sample ? sample.name.replace(/\.[a-z0-9]+$/i, "").toUpperCase() : "(empty)";
-  const head = chop
-    ? `${name}  ${padName(state, local)}  slice ${state.cursor + 1}/${slices}  ${p.chop.type.toUpperCase()}`
-    : `${name}  ${padName(state, local)}  ${frames > 0 ? `${(frames / 44100).toFixed(2)}s` : ""}`;
-  text(frame, info.x, info.y, head, { fg: p.mute ? C.faint : C.text, bold: true }, info);
-  let x = info.x + info.columns;
+  // Name line: A01 and the sample's name; the boxed icons at the right.
+  const name = sample ? sample.name.replace(/\.[a-z0-9]+$/i, "") : "(empty)";
+  const id = padLabel(globalPad(state, local));
+  const head = chop ? `${id}  CHOP · ${slices} slice${slices === 1 ? "" : "s"} · ${p.chop.type.toUpperCase()}  ${name}` : `${id}  ${name}`;
+  let x = rect.x + rect.columns;
   for (const icon of padIcons(state, p).reverse()) {
-    if (!icon.on) continue;
-    x -= icon.text.length + 1;
-    if (x < info.x + head.length + 1) break;
-    text(frame, x, info.y, icon.text, { fg: icon.text === "MUTE" ? C.rec : C.accent, bold: true });
+    const box = `[${icon.text}]`;
+    x -= box.length;
+    text(frame, x, rect.y, box, icon.on ? { fg: C.slice, bold: true } : { fg: C.faint, dim: true });
+  }
+  for (const flag of padFlags(state, p).reverse()) {
+    if (x - flag.text.length - 1 < rect.x + head.length + 1) break;
+    x -= flag.text.length + 1;
+    text(frame, x, rect.y, flag.text, { fg: flag.color, bold: true });
+  }
+  text(frame, rect.x, rect.y, head, { fg: p.mute ? C.faint : C.accent, bold: true }, { ...rect, columns: x - rect.x - 1, rows: 1 });
+
+  const page = pageOf(state);
+  const shift = armed(state, "shift");
+  const params = rect.rows >= 6 ? 2 : rect.rows >= 4 ? 1 : 0;
+  if (params > 0) {
+    const sel = sui(state).sel;
+    const knobs = sampleKnobs(state, shift);
+    const hasShift = !shift && pageKnobs(state, page, true).some(Boolean);
+    drawParamRow(frame, { x: rect.x, y: rect.y + rect.rows - params, columns: rect.columns, rows: params }, knobCells(knobs, sel.shift === shift ? sel.k : -1), hasShift);
   }
 
-  const rest: Rect = { x: inside.x + 1, y: inside.y + 1, columns: inside.columns - 2, rows: inside.rows - 1 };
-  if (rest.rows < 2 || rest.columns < 20) return;
-  const showKnobs = rest.columns >= 56;
-  const [waveArea, knobRect] = showKnobs ? split(rest, "columns", [-1, 26], 1) : [rest, null];
-  const page = pageOf(state);
+  const waveArea: Rect = { x: rect.x, y: rect.y + 1, columns: rect.columns, rows: rect.rows - 1 - params };
+  if (waveArea.rows < 1) return;
   let waveRect = waveArea;
   if (page.name === "MIX" && waveArea.columns > 12) {
     waveRect = { ...waveArea, x: waveArea.x + 3, columns: waveArea.columns - 6 };
@@ -141,7 +169,7 @@ export function drawSampleScreen(state: State, frame: Frame, rect: Rect, chop: b
   const absSlices = chop ? p.chop.points.map((pt) => p.start + pt * span) : undefined;
   const markers: Marker[] = [];
   if (!chop && (p.loop || page.name === "TRIM")) markers.push({ at: p.loopLock ? p.start : p.loopPoint, ch: "L" });
-  markers.push({ at: p.start, ch: "S" }, { at: p.end, ch: "E" });
+  markers.push({ at: p.start, ch: "▾" }, { at: p.end, ch: "▾" });
   drawWaveform(frame, waveRect, {
     audio,
     sample,
@@ -153,13 +181,8 @@ export function drawSampleScreen(state: State, frame: Frame, rect: Rect, chop: b
     markers,
     slices: absSlices,
     sliceSel: chop ? state.cursor : undefined,
-    color: p.mute ? C.faint : colorOf(sample),
+    color: p.mute ? C.faint : C.accent,
   });
-  if (knobRect) {
-    const shift = armed(state, "shift");
-    const sel = sui(state).sel;
-    drawKnobPanel(frame, knobRect, `${page.name}${shift ? " · SHIFT" : ""}`, sampleKnobs(state, shift), sel.shift === shift ? sel.k : -1);
-  }
 }
 
 export interface Marker {
@@ -183,22 +206,42 @@ export interface WaveOpts {
   color: StyleInput["fg"];
 }
 
-let lastPeaks: { audio: Audio; from: number; to: number; cols: number; pk: ReturnType<typeof peaks> } | null = null;
+let lastPeaks: { audio: Audio; from: number; to: number; cols: number; ch: "l" | "r"; pk: ReturnType<typeof peaks> }[] = [];
 
 /** The screen redraws every frame while playing; the peaks change only with the sample, zoom or size. */
-function cachedPeaks(audio: Audio, from: number, to: number, cols: number): ReturnType<typeof peaks> {
-  const c = lastPeaks;
+function cachedPeaks(audio: Audio, from: number, to: number, cols: number, ch: "l" | "r"): ReturnType<typeof peaks> {
+  const c = lastPeaks.find((e) => e.ch === ch);
   if (c && c.audio === audio && c.from === from && c.to === to && c.cols === cols) return c.pk;
-  const pk = peaks(audio, from, to, cols);
-  lastPeaks = { audio, from, to, cols, pk };
+  const pk = peaks(audio, from, to, cols, ch);
+  lastPeaks = [...lastPeaks.filter((e) => e.ch !== ch), { audio, from, to, cols, ch, pk }];
   return pk;
 }
 
-/** The waveform between `from` and `to`, min/max per column, with markers and slices. */
+/** One channel's min/max per column in half-cell blocks (▀ ▄ █) around its centre line. */
+function drawChannel(frame: Frame, x: number, top: number, rows: number, lo: Float32Array, hi: Float32Array, styleAt: (c: number) => StyleInput): void {
+  const halves = rows * 2;
+  const mid = halves / 2;
+  for (let c = 0; c < lo.length; c++) {
+    let a = Math.floor(mid - clamp(hi[c], -1, 1) * mid);
+    let b = Math.ceil(mid - clamp(lo[c], -1, 1) * mid);
+    if (b - a < 1) [a, b] = [Math.floor(mid - 0.5), Math.floor(mid - 0.5) + 1];
+    a = clamp(a, 0, halves - 1);
+    b = clamp(b, a + 1, halves);
+    for (let r = 0; r < rows; r++) {
+      const up = 2 * r >= a && 2 * r < b;
+      const down = 2 * r + 1 >= a && 2 * r + 1 < b;
+      if (up || down) text(frame, x + c, top + r, up && down ? "█" : up ? "▀" : "▄", styleAt(c));
+    }
+  }
+}
+
+/**
+ * The waveform between `from` and `to`: left over right channel, a ruler
+ * above (marker heads) and below (slice numbers, zoom arrows) when there is room.
+ */
 export function drawWaveform(frame: Frame, rect: Rect, o: WaveOpts): void {
   if (rect.columns < 4 || rect.rows < 1) return;
   if (!o.sample && !o.audio) {
-    // Word-wrapped: the waveform area is narrow beside the parameter list.
     const parts = ["no sample on this pad", "SAMPLE SELECT (;) loads one", "SAMPLE REC (F9) records"];
     const lines: string[] = [];
     for (const w of parts) {
@@ -211,60 +254,77 @@ export function drawWaveform(frame: Frame, rect: Rect, o: WaveOpts): void {
     shown.forEach((line, i) => text(frame, rect.x, y0 + i, line, { fg: C.muted }, rect));
     return;
   }
-  const labels = rect.rows >= 5;
-  const top = labels ? rect.y + 1 : rect.y;
-  const rows = labels ? rect.rows - 2 : rect.rows;
+  const rulers = rect.rows >= 5;
+  const top = rulers ? rect.y + 1 : rect.y;
+  const rows = rulers ? rect.rows - 2 : rect.rows;
   const cols = rect.columns;
-  const mid = top + Math.floor((rows - 1) / 2);
-  const half = rows / 2;
   const view = Math.max(1e-9, o.to - o.from);
   const colOf = (f: number) => Math.round(((f - o.from) / view) * (cols - 1));
+  const at = (c: number) => o.from + (c / Math.max(1, cols - 1)) * view;
 
-  let lo: Float32Array;
-  let hi: Float32Array;
-  if (o.audio && o.frames > 0) {
-    const pk = cachedPeaks(o.audio, Math.floor(o.from * o.frames), Math.ceil(o.to * o.frames), cols);
-    lo = pk.min;
-    hi = pk.max;
-  } else {
+  const channel = (ch: "l" | "r"): [Float32Array, Float32Array] => {
+    if (o.audio && o.frames > 0) {
+      const pk = cachedPeaks(o.audio, Math.floor(o.from * o.frames), Math.ceil(o.to * o.frames), cols, ch);
+      return [pk.min, pk.max];
+    }
     const env = o.sample!.peaks;
-    lo = new Float32Array(cols);
-    hi = new Float32Array(cols);
+    const lo = new Float32Array(cols);
+    const hi = new Float32Array(cols);
     for (let c = 0; c < cols; c++) {
-      const f = o.from + (c / Math.max(1, cols - 1)) * view;
-      const v = env[Math.min(env.length - 1, Math.floor(f * env.length))] ?? 0;
+      const v = env[Math.min(env.length - 1, Math.floor(at(c) * env.length))] ?? 0;
       hi[c] = v;
       lo[c] = -v;
     }
-  }
+    return [lo, hi];
+  };
   const sel = o.slices && o.sliceSel !== undefined ? [o.slices[o.sliceSel], o.slices[o.sliceSel + 1] ?? o.end] : null;
-  text(frame, rect.x, mid, "─".repeat(cols), { fg: C.faint }, rect);
-  for (let c = 0; c < cols; c++) {
-    const f = o.from + (c / Math.max(1, cols - 1)) * view;
+  const styleAt = (c: number): StyleInput => {
+    const f = at(c);
     const inside = f >= o.start && f <= o.end;
     const picked = sel !== null && f >= sel[0] && f <= sel[1];
-    const style: StyleInput = { fg: picked ? C.selected : inside ? o.color : C.faint, bold: inside };
-    const y0 = clamp(mid - Math.round(clamp(hi[c], -1, 1) * (half - 0.4)), top, top + rows - 1);
-    const y1 = clamp(mid - Math.round(clamp(lo[c], -1, 1) * (half - 0.4)), top, top + rows - 1);
-    for (let y = Math.min(y0, y1); y <= Math.max(y0, y1); y++) text(frame, rect.x + c, y, "█", style);
+    return { fg: picked ? C.selected : inside ? o.color : C.faint, bold: inside };
+  };
+  // Two channels with a divider when there are three rows or more; one mixed lane otherwise.
+  const stereo = rows >= 3;
+  const lRows = stereo ? Math.floor((rows - 1) / 2) : rows;
+  const rTop = top + lRows + 1;
+  const rRows = stereo ? rows - lRows - 1 : 0;
+  if (stereo) text(frame, rect.x, top + lRows, "─".repeat(cols), { fg: C.line }, rect);
+  if (stereo) {
+    const [ll, lh] = channel("l");
+    drawChannel(frame, rect.x, top, lRows, ll, lh, styleAt);
+    const [rl, rh] = channel("r");
+    drawChannel(frame, rect.x, rTop, rRows, rl, rh, styleAt);
+  } else {
+    const [ll, lh] = channel("l");
+    const [rl, rh] = channel("r");
+    drawChannel(frame, rect.x, top, rows, ll.map((v, i) => Math.min(v, rl[i])), lh.map((v, i) => Math.max(v, rh[i])), styleAt);
+  }
+  if (rulers) {
+    const tick = Math.max(4, Math.round(cols / 16));
+    for (let c = 0; c < cols; c++) {
+      const ch = c % tick === 0 ? "╵" : "·";
+      text(frame, rect.x + c, rect.y, ch, { fg: C.line });
+      text(frame, rect.x + c, rect.y + rect.rows - 1, c % tick === 0 ? "╷" : "·", { fg: C.line });
+    }
   }
   for (const m of o.markers) {
     const c = colOf(m.at);
     if (c < 0 || c >= cols) continue;
-    for (let y = top; y < top + rows; y++) text(frame, rect.x + c, y, "│", { fg: C.accent, bold: true });
-    if (labels) text(frame, rect.x + c, rect.y, m.ch, { fg: C.accent, bold: true });
+    for (let y = top; y < top + rows; y++) if (!stereo || y !== top + lRows) text(frame, rect.x + c, y, "│", { fg: C.selected, bold: true });
+    if (rulers) text(frame, rect.x + c, rect.y, m.ch, { fg: C.selected, bold: true });
   }
   if (o.slices) {
-    o.slices.forEach((at, i) => {
-      const c = colOf(at);
+    o.slices.forEach((s, i) => {
+      const c = colOf(s);
       if (c < 0 || c >= cols) return;
       const picked = i === o.sliceSel;
       for (let y = top; y < top + rows; y++) text(frame, rect.x + c, y, picked ? "▌" : "┆", { fg: picked ? C.selected : C.slice, bold: picked });
-      if (labels) text(frame, rect.x + c, rect.y + rect.rows - 1, String(i + 1), { fg: picked ? C.selected : C.slice, bold: picked });
+      if (rulers) text(frame, rect.x + c, rect.y + rect.rows - 1, String(i + 1), { fg: picked ? C.selected : C.slice, bold: picked });
     });
   }
-  if (labels && o.from > 0.0005) text(frame, rect.x, rect.y + rect.rows - 1, "◂", { fg: C.muted });
-  if (labels && o.to < 0.9995) text(frame, rect.x + cols - 1, rect.y + rect.rows - 1, "▸", { fg: C.muted });
+  if (rulers && o.from > 0.0005) text(frame, rect.x, rect.y + rect.rows - 1, "◂", { fg: C.muted });
+  if (rulers && o.to < 0.9995) text(frame, rect.x + cols - 1, rect.y + rect.rows - 1, "▸", { fg: C.muted });
 }
 
 function drawVolumeMeter(frame: Frame, rect: Rect, p: Pad): void {
@@ -286,26 +346,4 @@ function drawPanMeter(frame: Frame, rect: Rect, p: Pad): void {
   }
   text(frame, rect.x, rect.y, "L", { fg: C.muted });
   text(frame, rect.x, rect.y + rect.rows - 1, "R", { fg: C.muted });
-}
-
-export function drawKnobPanel(frame: Frame, rect: Rect, title: string, knobs: (KnobDef | null)[], selected: number): void {
-  if (rect.rows < 1 || rect.columns < 6) return;
-  text(frame, rect.x, rect.y, title, { fg: C.accent, bold: true }, rect);
-  const rows = rect.rows - 1;
-  const spacing = rows >= knobs.length * 2 ? 2 : 1;
-  for (let i = 0; i < knobs.length; i++) {
-    const knob = knobs[i];
-    if (!knob) continue;
-    const y = rect.y + 1 + i * spacing;
-    if (y >= rect.y + rect.rows) break;
-    const sel = i === selected;
-    text(frame, rect.x, y, `${sel ? "▸" : " "}K${i + 1} ${knob.label}`, { fg: sel ? C.accent : C.text, bold: sel }, rect);
-    text(frame, rect.x + rect.columns - knob.display.length, y, knob.display, { fg: sel ? C.text : C.muted }, rect);
-    if (spacing >= 2 && y + 1 < rect.y + rect.rows) {
-      drawMeter(frame, { x: rect.x, y: y + 1, columns: rect.columns, rows: 1 }, clamp(knob.meter, 0, 1), {
-        style: { fg: sel ? C.accent : C.muted },
-        track: { fg: "#24262c" },
-      });
-    }
-  }
 }

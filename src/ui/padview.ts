@@ -9,10 +9,12 @@ import { PADS, type State, colorOf, globalPad, padAt, padUsed, sampleOf, stepOn 
 
 const MUTED = 9;
 const UNMUTED = 11;
+/** Sample Mode pads glow blue, as on the hardware; Sequence Mode's are green (its pad look). */
+const SAMPLE_PAD = 39;
+const SLICE_PAD = 14;
+const EMPTY = 8;
 
 export interface PadView extends PadCell {
-  /** The label without the pad number. */
-  name: string;
   /** Has an event under the playhead. */
   live: boolean;
 }
@@ -34,8 +36,9 @@ export function padViews(state: State): { pads: PadView[]; cursor: number } {
       pads.push({
         name: look.label,
         label: `${i + 1} ${look.label}`,
-        color: look.color ?? (look.lit ? colorOf(sampleOf(state, i)) : 8),
+        color: look.color ?? (look.lit ? colorOf(sampleOf(state, i)) : EMPTY),
         flash: look.hot ? 1 : 0,
+        lit: look.lit,
         level: keep ? Math.min(1, dbToGain(keep.volumeDb)) : 1,
         muted: !!keep?.mute,
         used: look.lit,
@@ -60,8 +63,9 @@ export function padViews(state: State): { pads: PadView[]; cursor: number } {
     pads.push({
       name,
       label: chop ? `${i + 1}${slice ? " SLC" : ""}` : `${i + 1} ${name.slice(0, 8)}`,
-      color: muting ? (muted ? MUTED : UNMUTED) : colorOf(sample),
+      color: muting ? (muted ? MUTED : UNMUTED) : slice ? SLICE_PAD : sample ? SAMPLE_PAD : EMPTY,
       flash: muting && sample ? 1 : (state.flash[i]?.value ?? 0),
+      lit: muting ? !!sample : slice || (!chop && !!sample),
       level: Math.min(1, dbToGain(pad.volumeDb)),
       reverse: pad.reverse,
       noteOn: pad.noteOn,

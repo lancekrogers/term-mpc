@@ -69,7 +69,7 @@ export async function smoke(): Promise<void> {
   host.render(512);
   const engineStatus = host.status.voices > 0 && host.status.peakL > 0 && host.status.sink === "null";
   app.press("escape"); // redraw with the meters
-  const meters = state.meters.l > 0 && (!chassis || app.screen().some((l) => /L +█/.test(l)));
+  const meters = state.meters.l > 0 && (!chassis || app.screen().some((l) => /│ {2}█ [█╷] {2}│/.test(l)));
   letGo(app);
   app.press("5"); // CHOP
   app.press("u"); // K2: more regions
@@ -186,7 +186,9 @@ export async function smoke(): Promise<void> {
   app.press("6");
   // PAD BANK: b steps A -> B; bank B starts empty; SHIFT+PAD BANK goes back.
   app.press("b");
-  const bankB = state.bank === 1 && app.screen().join("\n").includes("BANK B");
+  // The panel lights B among the bank letters; the compact header names it.
+  const letters = app.find("A B C D");
+  const bankB = state.bank === 1 && (letters ? app.cell(letters.x + 2, letters.y).bold && !app.cell(letters.x, letters.y).bold : app.screen().join("\n").includes("BANK B"));
   letGo(app);
   app.press("z");
   const bPad = globalPad(state, state.cursor);
@@ -269,7 +271,7 @@ export async function smoke(): Promise<void> {
     title: joined.includes("term-mpc"),
     modes: joined.includes("SAMPLE") && joined.includes("SEQ") && joined.includes("CHOP"),
     waveform: chopScreen.includes("slices"),
-    seq: seqScreen.includes("LEN") && stepEvent,
+    seq: /\d+ Bars/.test(seqScreen) && stepEvent,
     transport,
     song: songScreen.includes("parts") && songSeq && exported,
     record: recScreen.includes("SAMPLE RECORD"),

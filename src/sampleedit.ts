@@ -75,10 +75,10 @@ export interface Peaks {
 }
 
 /**
- * Min/max per column over frames [from, to) of both channels, at any zoom.
- * Zoomed past one frame per column, a column shows the sample under it.
+ * Min/max per column over frames [from, to) of both channels (or one), at any
+ * zoom. Zoomed past one frame per column, a column shows the sample under it.
  */
-export function peaks(audio: Audio, from: number, to: number, columns: number): Peaks {
+export function peaks(audio: Audio, from: number, to: number, columns: number, channel?: "l" | "r"): Peaks {
   const n = Math.max(0, Math.floor(columns));
   const min = new Float32Array(n);
   const max = new Float32Array(n);
@@ -92,8 +92,8 @@ export function peaks(audio: Audio, from: number, to: number, columns: number): 
     const i0 = Math.max(0, Math.floor(a));
     const i1 = Math.min(audio.frames, Math.max(i0 + 1, Math.ceil(b)));
     for (let i = i0; i < i1; i++) {
-      const l = audio.l[i];
-      const r = audio.r[i];
+      const l = channel === "r" ? audio.r[i] : audio.l[i];
+      const r = channel === "l" ? audio.l[i] : audio.r[i];
       if (l < lo) lo = l;
       if (r < lo) lo = r;
       if (l > hi) hi = l;

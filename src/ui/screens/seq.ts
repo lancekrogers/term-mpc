@@ -1,16 +1,15 @@
 // Sequence Mode: the pads pick sequences across the eight sequence banks;
 // the display shows the playhead, length, tempo, Q, swing, time signature,
 // the record/quantize/metronome/count-in state and an overview of the events.
-import { text, type Frame, type Rect, type StyleInput } from "tui";
+import { paint, text, type Frame, type Rect, type StyleInput } from "tui";
 import { ticksPerBar } from "../../model.ts";
 import { link } from "../ctx.ts";
 import { armed } from "../modifiers.ts";
-import { BANK_NAMES, C, type State, colorOf, curSequence, globalPad } from "../state.ts";
-import { boxFor } from "./sample.ts";
+import { C, type State, colorOf, curSequence, globalPad } from "../state.ts";
+import { drawParamRow, type ParamCell } from "./lcd.ts";
+import { knobCells } from "./sample.ts";
 import {
-  type Chip,
   drawOverlays,
-  flowChips,
   formatTick,
   lengthKnob,
   metroVolumeKnob,
@@ -25,7 +24,7 @@ import {
   sequenceName,
   sequencePadLook,
   tempoEncoder,
-  tempoText,
+  tempo,
   timeSigKnob,
   toggleBpmFine,
   toggleBpmMode,
@@ -40,10 +39,11 @@ export const seqScreen: Screen = {
   knobs: (state) => [lengthKnob(state, false), qKnob(state), rtSwingKnob(state)],
   shiftKnobs: (state) => [lengthKnob(state, true), timeSigKnob(state), metroVolumeKnob(state)],
   buttons: (state) => [
-    { label: "BPM", press: () => toggleBpmWindow(state), active: state.seqUi.bpmWindow },
-    { label: state.project.bpmMode === "seq" ? "SEQ BPM" : "GBL BPM", press: () => toggleBpmMode(state), active: state.project.bpmMode === "seq" },
+    { label: "BPM", tab: tempo(state).toFixed(2), press: () => toggleBpmWindow(state), active: state.seqUi.bpmWindow },
+    { label: state.project.bpmMode === "seq" ? "SEQ BPM" : "GBL BPM", tab: state.project.bpmMode.toUpperCase(), press: () => toggleBpmMode(state), active: state.project.bpmMode === "seq" },
     {
       label: "REC QNT",
+      tab: "Rec Quant",
       press: () => {
         state.project.recQuantize = !state.project.recQuantize;
         state.status = `rec quantize ${state.project.recQuantize ? `on (${state.project.q})` : "off"}`;
@@ -81,41 +81,77 @@ export const seqScreen: Screen = {
 
 const BARS = " ▁▂▃▄▅▆▇█";
 
+/** "001 . 01 . 000": bar, beat and tick as the hardware shows the playhead. */
+export function positionText(state: State, tick: number): string {
+  const [bar, beat, t] = formatTick(state, tick).split(".");
+  return `${bar.padStart(3, "0")} . ${beat.padStart(2, "0")} . ${t}`;
+}
+
+/**
+ * The Sequence page as the hardware draws it: the sequence name, the time
+ * signature with the metronome and count-in, the playhead bar, and the
+ * length, Q and swing along the bottom. Pad lanes fill any room between.
+ */
 export function drawSeqScreen(state: State, frame: Frame, rect: Rect): void {
+  if (rect.rows < 3 || rect.columns < 20) return;
   const p = state.project;
-  const seq = curSequence(state);
-  const title = `SEQ ${state.curSeq + 1}${state.seqUi.sampleSeq ? " · SAMPLE/SEQ" : ""} · BANK ${BANK_NAMES[state.bank]}`;
-  const inside = boxFor(state, frame, rect, title);
-  if (inside.rows < 2 || inside.columns < 20) return;
   const st = link.status;
-  const rec = state.seqRecord;
-  const recText = !rec ? "" : st?.countIn ? "● COUNT-IN" : st?.recording ? "● REC" : "● ARMED";
-  const blink = Math.floor(state.clock() / 400) % 2 === 0;
-  const chips: Chip[] = [
-    { text: `${state.playing ? "▶" : "■"} ${formatTick(state, playhead(state))}`, style: { fg: state.playing ? C.play : C.text, bold: true } },
-    { text: sequenceName(state.curSeq), style: { fg: C.selected } },
-    { text: `LEN ${seq.bars}`, style: { fg: C.text } },
-    { text: `♩${tempoText(state)} ${p.bpmMode.toUpperCase()}`, style: { fg: C.accent, bold: true } },
-    { text: `Q ${p.q}`, style: { fg: C.text } },
-    { text: `SW ${p.rtSwing}%`, style: { fg: C.text } },
-    { text: `${p.timeSig[0]}/${p.timeSig[1]}`, style: { fg: C.text } },
-  ];
-  const queued = state.playing && st && st.queued >= 0 ? `→ SEQ ${st.queued + 1}` : "";
-  const icons: Chip[] = [
-    { text: recText, style: { fg: C.rec, bold: true, ...(st?.armed && !blink ? { dim: true } : {}) } },
-    { text: p.recQuantize ? "RQ" : "", style: { fg: C.accent, bold: true } },
-    { text: `MET ${p.metronome === "off" ? "Off" : p.metronome === "on" ? "On" : "Rec"}`, style: { fg: p.metronome === "off" ? C.faint : C.accent } },
-    { text: "1234", style: p.countIn ? { fg: C.rec, bold: true } : { fg: C.faint } },
-    { text: queued, style: { fg: C.play, bold: true } },
-    { text: armed(state, "erase") ? "ERASE: pad = sequence" : "", style: { fg: C.rec } },
-  ];
-  const narrow = inside.columns < 60;
-  let y = inside.y;
-  y += flowChips(frame, inside, y, narrow ? chips : [...chips, ...icons], 2);
-  if (narrow && y < inside.y + inside.rows) y += flowChips(frame, inside, y, icons, 1);
-  const lanes: Rect = { x: inside.x, y, columns: inside.columns, rows: inside.y + inside.rows - y };
-  if (lanes.rows > 0) drawOverview(state, frame, lanes);
-  drawOverlays(state, frame, inside);
+  const row = (y: number): Rect => ({ x: rect.x, y, columns: rect.columns, rows: 1 });
+  const bottom = rect.y + rect.rows;
+  let y = rect.y;
+
+  // Seq A01, what is queued next, and Sample/Seq.
+  const queued = state.playing && st && st.queued >= 0 ? `next Seq ${padLabel(st.queued)}` : "";
+  text(frame, rect.x, y, `Seq ${padLabel(state.curSeq)}`, { fg: C.accent, bold: true }, row(y));
+  const right = [state.seqUi.sampleSeq ? "SAMPLE/SEQ" : "", queued].filter(Boolean).join("  ");
+  text(frame, rect.x + rect.columns - right.length, y, right, { fg: C.play, bold: true }, row(y));
+  y++;
+
+  // 4/4, the metronome setting, the count-in icon (red when on).
+  const metro = p.metronome === "off" ? "Off" : p.metronome === "on" ? "On" : "Rec";
+  text(frame, rect.x, y, `${p.timeSig[0]}/${p.timeSig[1]}`, { fg: C.accent, bold: true }, row(y));
+  const met = `♩ ${metro}`;
+  text(frame, rect.x + Math.floor((rect.columns - met.length) / 2), y, met, { fg: p.metronome === "off" ? C.faint : C.text, bold: true }, row(y));
+  text(frame, rect.x + rect.columns - 4, y, "1234", p.countIn ? { fg: C.rec, bold: true } : { fg: C.faint });
+  if (armed(state, "erase")) text(frame, rect.x + 6, y, "ERASE: pad = sequence", { fg: C.rec }, { x: rect.x + 6, y, columns: Math.floor(rect.columns / 2) - 10, rows: 1 });
+  y++;
+
+  // The playhead bar: stopped, playing or recording, then bar . beat . tick.
+  const params = bottom - y >= 4 ? 2 : bottom - y >= 2 ? 1 : 0;
+  const free = bottom - params - y;
+  const barRows = free >= 5 ? 3 : free >= 1 ? 1 : 0;
+  // Without room for the pad lanes the bar sits in the middle of the space, as on the hardware.
+  if (free - barRows - 2 < 2) y += Math.floor((free - barRows) / 2);
+  if (barRows > 0) {
+    const rec = state.seqRecord;
+    const blink = Math.floor(state.clock() / 400) % 2 === 0;
+    const recText = !rec ? "" : st?.countIn ? "COUNT-IN" : st?.recording ? "● REC" : "● ARMED";
+    const bar: Rect = { x: rect.x, y, columns: rect.columns, rows: barRows };
+    const bg = rec && (st?.recording || blink) ? 124 : 25;
+    paint(frame, bar, { bg });
+    const mid = y + Math.floor(barRows / 2);
+    const icon = rec ? "●" : state.playing ? "▶" : "■";
+    text(frame, rect.x + 2, mid, icon, { fg: C.selected, bg, bold: true });
+    const pos = positionText(state, playhead(state));
+    text(frame, rect.x + Math.floor((rect.columns - pos.length) / 2), mid, pos, { fg: C.selected, bg, bold: true });
+    if (recText) text(frame, rect.x + rect.columns - recText.length - 2, mid, recText, { fg: C.selected, bg, bold: true });
+    y += barRows;
+  }
+
+  if (params > 0) {
+    const shift = armed(state, "shift");
+    const cells: (ParamCell | null)[] = shift
+      ? knobCells([lengthKnob(state, true), timeSigKnob(state), metroVolumeKnob(state)], -1)
+      : [
+          { label: `${curSequence(state).bars} Bars` },
+          { label: `Q ${p.q}` },
+          { label: "RT Swing", value: `${p.rtSwing}%`, meter: (p.rtSwing - 50) / 25 },
+        ];
+    drawParamRow(frame, { x: rect.x, y: bottom - params, columns: rect.columns, rows: params }, cells, !shift);
+  }
+  const lanes: Rect = { x: rect.x, y: y + 1, columns: rect.columns, rows: bottom - params - y - 2 };
+  if (lanes.rows >= 2) drawOverview(state, frame, lanes);
+  drawOverlays(state, frame, rect);
   // A locate while stopped changes no transport state the link reports: draw again once the engine answers.
   if (!link.transportSettled) frame.animate();
 }

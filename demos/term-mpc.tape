@@ -117,10 +117,10 @@ Sleep 300ms
 # The next loop plays the claps back, over SAMPLE and then CHOP, which cuts
 # the clap into eight regions.
 Ctrl+A
-Wait+Screen /B1 TRIM/
+Wait+Screen /Trim +Tune +Filter/
 Sleep 1.8s
 Type "5"
-Wait+Screen /CHOP TYPE/
+Wait+Screen /Chop Type/
 Sleep 800ms
 Type@300ms "ii"
 Wait+Screen /REGIONS 8/

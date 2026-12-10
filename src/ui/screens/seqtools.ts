@@ -21,6 +21,7 @@ import { armed } from "../modifiers.ts";
 import { BANK_NAMES, C, type State, clamp, clampI, curSequence, globalPad, padName, seqHasNotes } from "../state.ts";
 import { autoField } from "../../engine/timing.ts";
 import type { ButtonDef, KnobDef, PadLook } from "./types.ts";
+import { bigWidth, drawBig } from "./lcd.ts";
 import { setScreen } from "./index.ts";
 
 // ---- tempo ----
@@ -419,11 +420,14 @@ export function drawOverlays(state: State, frame: Frame, rect: Rect): void {
     return;
   }
   if (tempoEncoder(state)) {
-    const [whole, dec] = tempoText(state).split(".");
-    const fine = ui.bpmFine;
-    drawPopup(frame, rect, state.project.bpmMode === "seq" ? "SEQUENCE BPM" : "GLOBAL BPM", [
-      { text: `${whole}.${dec}  ${fine ? "decimal" : "whole"}`, style: { fg: C.selected, bold: true } },
-      { text: ui.bpmWindow ? "←→ BPM · ⏎ whole/dec · B1 close" : "TAP TEMPO + ←→ BPM", style: { fg: C.muted } },
+    const value = tempo(state).toFixed(2);
+    const hint = `${state.project.bpmMode === "seq" ? "SEQ" : "GBL"} · ${ui.bpmFine ? "decimal" : "whole"} · ${ui.bpmWindow ? "←→ BPM · ⏎ whole/dec · B1 close" : "TAP TEMPO + ←→ BPM"}`;
+    const big = rect.rows >= 7 && rect.columns >= bigWidth(value) + 4;
+    const width = Math.min(rect.columns, Math.max(big ? bigWidth(value) + 6 : 0, 30));
+    const inner = drawPopup(frame, rect, "BPM", big ? [{ text: " ".repeat(width - 2), style: {} }, { text: "", style: {} }, { text: "", style: {} }, { text: hint, style: { fg: C.muted } }] : [
+      { text: value, style: { fg: C.slice, bold: true } },
+      { text: hint, style: { fg: C.muted } },
     ]);
+    if (big) drawBig(frame, inner.x + inner.columns - bigWidth(value) - 1, inner.y, value, C.slice, inner);
   }
 }

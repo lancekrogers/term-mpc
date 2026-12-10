@@ -128,29 +128,54 @@ TERM_MPC_SINK=null TERM_MPC_STATE=/tmp/mpc/state.json TERM_MPC_RECORD_DIR=/tmp/m
 
 ## The device
 
-With a large terminal (≥ 88×36), term-mpc draws the **whole MPC Sample layout**:
+With a large terminal (≥ 88×36), term-mpc draws the **whole MPC Sample panel
+in the hardware's arrangement**:
 
-- the top band: AKAI, the MAIN VOLUME slider with the bank letter, the B1-B3
-  function buttons and a large SCREEN
-- the MODE buttons on the left, with the fader, ERASE and NOTE REPEAT
-- K1-K3 and the 4×4 pad grid in the middle, with the hardware's SHIFT labels
-  printed under each pad row
-- the PAD PLAY buttons and the record/transport buttons on the right
-- L/R meters, which become an IN meter while Sample Record or Input Config is open or a take is running
+- across the top: AKAI, the three B1-B3 buttons over the display, MPC SAMPLE;
+  under them MAIN VOLUME with the bank letters (E F G H over A B C D, the
+  current one lit), the display, the L/R meters (IN while sampling) and the
+  speaker grille
+- the left column: MODE (SAMPLE, SEQ, PAD FX, KNOB FX), SHIFT and PAD BANK,
+  the fader with its LED, then ERASE and NOTE REPEAT
+- the middle: K1-K3 over the 4×4 pads, each pad's number and SHIFT function
+  printed under it, as on the panel
+- the right column: PAD PLAY (CHOP, MUTE, LOOP, 16 LEVELS), SAMPLE SELECT and
+  TAP TEMPO, the encoder with − and + under it, SAMPLE REC and SEQ REC, then
+  STOP and PLAY
 
-It **scales with the window**: a taller terminal gets a bigger screen and
+Buttons take the hardware's colours: the FX pair orange, PAD PLAY blue, the
+record pair red, PLAY green. Pads glow blue in Sample Mode and green in
+Sequence Mode (a sequence with notes; empty ones stay dim), the selected pad
+outlined white; MUTE lights them red and yellow.
+
+The display shows what the hardware's does. A row of B1-B3 tabs runs across
+the top, the one in effect highlighted. **Sample Mode** has the pad and sample
+(`A01  kick`), the Note On, Reverse, Loop and 16 Levels icons, the stereo
+waveform between two rulers with its start, end and loop markers, and the
+three knob parameters along the bottom, the selected one bracketed.
+**Sequence Mode** has the tempo, SEQ/GBL and Rec Quant tabs, `Seq A01`, the
+time signature, metronome setting and count-in icon, the playhead as
+`001 . 01 . 000` (bar, beat, tick), and the length, Q and RT Swing along the
+bottom. B1 opens the BPM window with the tempo in large digits.
+
+What a terminal needs and the panel lacks: the transport (playhead, sequence,
+tempo) sits under MAIN VOLUME, each control shows its key, and in Sequence
+Mode a tall enough display adds a lane per pad under the playhead.
+
+It **scales with the window**: a taller terminal gets a bigger display and
 taller pads instead of empty space. Smaller terminals get a compact console:
-the same screen, a pad grid and the same keys, without the panel.
+the same display, a pad grid and the same keys, without the panel.
 
 **Every control is clickable, and the sliders are draggable**: press and drag
 K1-K3, MAIN VOLUME and the fader. Each button shows its key and, in red, its
 SHIFT function. Colour follows **your terminal's palette** (ANSI colours,
-default background), and a fill is used only for a hit or an active control,
-so nothing glares. A pad's colour follows its sample, its label is
-the sample name, and small tags mark Mute (M), Loop (L), Reverse (R) and Note On (H).
+default background) apart from the hardware's orange and blue, and a fill is
+used only for a hit or an active control, so nothing glares. Small tags on a
+pad mark Mute (M), Loop (L), Reverse (R) and Note On (H).
 
 The bottom line always shows what K1-K3, B1-B3, the encoder and -/+ do on the
-current screen; `?` lists every key, page by page.
+current screen; `?` lists every key, page by page. The first-song guide
+(`ctrl+g`) takes the meters' and speaker's place while it is open.
 
 ## Keys
 
@@ -443,7 +468,7 @@ termination signal kills the rest. `npm run test:pty` checks that SIGTERM and
   release (kitty). Elsewhere a modifier is a one-shot toggle or a short held
   window, and the mouse can hold anything.
 - **Knobs and the fader are relative on keys.** Takeover and its arrows apply
-  to mouse drags. The fader has no LED.
+  to mouse drags. The fader LED shows the value's brightness, not the takeover.
 - **COPY completes differently.** It finishes with a second ERASE or an
   encoder push instead of on releasing SHIFT+COPY.
 - **The BPM window toggles.** B1 opens it and a second B1 closes it.
@@ -451,9 +476,7 @@ termination signal kills the rest. `npm run test:pty` checks that SIGTERM and
   There is no REC GAIN, no MIDI or CV, no microSD, and no battery.
 - **MIDI CONFIG** holds only the takeover settings and the two resets.
 - **Flex Beat's 15 effects are our own choice.** The guide does not name them.
-- **Not built yet:**
-  - There is no Shift icon on the display.
-  - Buttons that do nothing in the current mode are not drawn dark.
+- **Not built yet:** buttons that do nothing in the current mode are not drawn dark.
 
 ## Needs a listening check
 
