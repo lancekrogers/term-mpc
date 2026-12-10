@@ -127,7 +127,7 @@ export function drawSeqScreen(state: State, frame: Frame, rect: Rect): void {
     const blink = Math.floor(state.clock() / 400) % 2 === 0;
     const recText = !rec ? "" : st?.countIn ? "COUNT-IN" : st?.recording ? "● REC" : "● ARMED";
     const bar: Rect = { x: rect.x, y, columns: rect.columns, rows: barRows };
-    const bg = rec && (st?.recording || blink) ? 1 : 4;
+    const bg = rec && (st?.recording || blink) ? 124 : 25;
     paint(frame, bar, { bg });
     const mid = y + Math.floor(barRows / 2);
     const icon = rec ? "●" : state.playing ? "▶" : "■";

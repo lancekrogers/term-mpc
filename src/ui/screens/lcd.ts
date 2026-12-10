@@ -39,7 +39,7 @@ export function drawParamRow(frame: Frame, rect: Rect, cells: (ParamCell | null)
     text(frame, x + 1, rect.y, line, { fg, bold: sel }, { x: x + 1, y: rect.y, columns: inner, rows: 1 });
     if (cell.meter !== undefined && rect.rows > 1) {
       drawMeter(frame, { x: x + 1, y: rect.y + 1, columns: inner, rows: 1 }, clamp(cell.meter, 0, 1), {
-        style: { fg: sel ? C.accent : C.slice },
+        style: { fg: sel ? C.accent : C.text },
         track: { fg: "#24262c" },
       });
     }

@@ -70,7 +70,7 @@ export interface ChassisModel {
 }
 
 /** ANSI palette indices; "default" follows the terminal's own colours. */
-const P = { black: 0, red: 9, green: 10, yellow: 11, blue: 12, cyan: 14, white: 15, grey: 8, text: 7, orange: 208 };
+const P = { black: 0, red: 9, green: 10, yellow: 11, blue: 39, cyan: 14, white: 15, grey: 8, text: 7, orange: 208 };
 
 /** Button colours as printed on the hardware: orange FX pair, blue PAD PLAY, red record pair, green PLAY. */
 const BUTTON_COLOR: Record<string, number> = {

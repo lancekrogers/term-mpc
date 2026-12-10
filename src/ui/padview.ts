@@ -10,7 +10,7 @@ import { PADS, type State, colorOf, globalPad, padAt, padUsed, sampleOf, stepOn 
 const MUTED = 9;
 const UNMUTED = 11;
 /** Sample Mode pads glow blue, as on the hardware; Sequence Mode's are green (its pad look). */
-const SAMPLE_PAD = 12;
+const SAMPLE_PAD = 39;
 const SLICE_PAD = 14;
 const EMPTY = 8;
 
