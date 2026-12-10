@@ -72,10 +72,10 @@ checks this table against it):
 
 | Control | Key | SHIFT | SHIFT key |
 | --- | --- | --- | --- |
-| SAMPLE | `f1` | INPUT CONFIG | `shift+f1` |
-| SEQ | `f2` | STEP EDIT | `shift+f2` |
-| PAD FX | `f3` | FLEX BEAT | `shift+f3` |
-| KNOB FX | `f4` | FX SELECT | `shift+f4` |
+| SAMPLE | `f1` `ctrl+a` | INPUT CONFIG | `shift+f1` |
+| SEQ | `f2` `ctrl+w` | STEP EDIT | `shift+f2` |
+| PAD FX | `f3` `ctrl+p` | FLEX BEAT | `shift+f3` |
+| KNOB FX | `f4` `ctrl+k` | FX SELECT | `shift+f4` |
 | CHOP | `5` `f5` | NOTE ON | `%` `shift+f5` |
 | LOOP | `g` `f6` | REVERSE | `G` `shift+f6` |
 | MUTE | `m` `f7` | UNMUTE ALL | `M` `shift+f7` |
@@ -100,6 +100,9 @@ checks this table against it):
 | FADER (up / down) | `o` / `l` | | |
 | ENCODER (turn / push) | `→` / `←` · `enter` | | `shift+→` / `shift+←` · `shift+enter` |
 | MAIN VOLUME (up / down) | `]` / `[` | | |
+
+The `ctrl` keys beside `f1`-`f4` are for keyboards whose function keys are
+media keys.
 
 The pads, numbered as on the hardware (pad 1 bottom-left), with the function
 printed under each:
@@ -146,18 +149,18 @@ directly.
 
 | Screen | Open with | What it does |
 | --- | --- | --- |
-| SAMPLE | `f1` | waveform with Start/End/Loop markers; B1 Trim/Mix/Amp Env, B2 Tune/Play, B3 Filter/Filt Env pages; SHIFT+B1 Loop Lock, SHIFT+B2 Normalize |
+| SAMPLE | `f1` `ctrl+a` | waveform with Start/End/Loop markers; B1 Trim/Mix/Amp Env, B2 Tune/Play, B3 Filter/Filt Env pages; SHIFT+B1 Loop Lock, SHIFT+B2 Normalize |
 | CHOP | `5` | Threshold, Regions 4/8/16 or Manual; pads play slices; SHIFT+B1 Extract, B2 Split, B3 Merge |
 | SAMPLE RECORD | `f9` | Source, Rec Length (Free/Seq), Threshold, Monitor; tap a pad to record |
 | INPUT CONFIG | `shift+f1` | source, threshold, monitor, Rec Input Effects |
 | SAMPLE SELECT | `;` | browse `samples/` and the USER tree; B3 auto-preview |
-| SEQ | `f2` | pads pick sequences; length, Q, swing, BPM window, SEQ/GBL tempo, Rec Quantize |
+| SEQ | `f2` `ctrl+w` | pads pick sequences; length, Q, swing, BPM window, SEQ/GBL tempo, Rec Quantize |
 | STEP EDIT | `shift+f2` | step at Q, pick an event, fader nudges it, K3 velocity |
 | TIME CORRECT | `@` | quantize, shift and swing chosen pads |
 | SONG | `R` | a list of sequences; play it, export it as audio or as one sequence |
-| PAD FX | `f3` | 16 performance effects on the pads, B1 Latch, up to four at once |
+| PAD FX | `f3` `ctrl+p` | 16 performance effects on the pads, B1 Latch, up to four at once |
 | FLEX BEAT | `shift+f3` | 15 time effects on the playing sequence, pad 1 Empty |
-| KNOB FX / FX SELECT | `f4` / `shift+f4` | the guide's 26 effects (28 entries: three reverb sizes) on K1-K3; pick the effect and the pads it affects |
+| KNOB FX / FX SELECT | `f4` `ctrl+k` / `shift+f4` | the guide's 26 effects (28 entries: three reverb sizes) on K1-K3; pick the effect and the pads it affects |
 | COMPRESSOR | `A` | Attack, Release, Amount, In Boost, Color, Bypass |
 | FADER | `Q` | pick what the fader controls, or turn it off |
 | RESAMPLE | `E` | render the current sequence onto a pad |

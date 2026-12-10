@@ -84,7 +84,7 @@ function drawPadFx(state: State, frame: Frame, rect: Rect): void {
   if (y >= inside.y + inside.rows) return;
   const names = echo.engaged.map((p) => {
     const tag = echo.latched.includes(p) ? "L" : echo.active.includes(p) ? "●" : "○";
-    return `${tag}${PAD_FX[p].name}`;
+    return `${tag} ${PAD_FX[p].name}`;
   });
   const line = names.length ? `ON ${echo.active.length}/${MAX_ACTIVE}: ${names.join("  ")}` : `no effect on · up to ${MAX_ACTIVE} at once, the oldest is bypassed`;
   text(frame, inside.x + 1, y, line, { fg: names.length ? GREEN : C.muted }, clip(y));

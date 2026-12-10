@@ -6,7 +6,7 @@ import assert from "node:assert";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { createTestApp } from "tui";
+import { createKeyReader, createTestApp } from "tui";
 
 const { BINDINGS, KEY_INDEX } = await import("./bindings.ts");
 const { ACTIONS } = await import("./actions.ts");
@@ -41,6 +41,25 @@ test("every key reaches its control through the key handler", () => {
     const found = lookupKey(key as Parameters<typeof lookupKey>[0]);
     assert.strictEqual(found?.binding.id, hit.binding.id, spec);
     assert.strictEqual(found?.variant, hit.variant, spec);
+  }
+});
+
+test("bytes from a plain terminal reach the right control", () => {
+  // What a terminal without the kitty protocol (Terminal.app, xterm.js) sends.
+  const expect: [string, string][] = [
+    [" ", "playstop"],
+    ["\x01", "sample"],
+    ["\x17", "seq"],
+    ["\x10", "padfx"],
+    ["\x0b", "knobfx"],
+    ["\x05", "samplerecord"],
+    ["\x12", "seqrecord"],
+    ["\t", "shift"],
+  ];
+  const reader = createKeyReader();
+  for (const [bytes, id] of expect) {
+    const [key] = reader.read(bytes);
+    assert.strictEqual(lookupKey(key)?.binding.id, id, JSON.stringify(bytes));
   }
 });
 

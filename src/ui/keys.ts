@@ -11,6 +11,8 @@ import { type State, globalPad } from "./state.ts";
 /** A key as the binding table writes it: "z", "Z", "!", "f1", "shift+space", "ctrl+r". */
 export function keyId(key: Key): string {
   if (key.name === "char") {
+    // Without the kitty protocol a plain space arrives as a typed " ".
+    if (key.text === " ") return `${key.ctrl ? "ctrl+" : ""}${key.alt ? "alt+" : ""}${key.shift ? "shift+" : ""}space`;
     if (key.ctrl) return `ctrl+${key.text.toLowerCase()}`;
     if (key.alt) return `alt+${key.text}`;
     return key.text;
