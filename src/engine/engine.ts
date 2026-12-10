@@ -559,8 +559,10 @@ export class Engine {
     }
 
     const frames = buf.l.length;
-    let s = Math.floor(Math.min(params.start, params.end) * frames);
-    let e = Math.ceil(Math.max(params.start, params.end) * frames);
+    const winS = Math.floor(Math.min(params.start, params.end) * frames);
+    const winE = Math.ceil(Math.max(params.start, params.end) * frames);
+    let s = winS;
+    let e = winE;
     let loopStart = params.loopLock ? s : Math.floor(params.loopPoint * frames);
     const points = params.chop.points;
     if (slice >= 0 && slice < points.length) {
@@ -575,17 +577,19 @@ export class Engine {
     let rate = Math.pow(2, (params.semi + semiOffset + params.fine / 100) / 12);
     let l = buf.l;
     let r = buf.r;
-    const factor = this.warpFactor(params, e - s);
+    // Warp follows the whole window, so every slice gets the same ratio and shares one render.
+    const factor = this.warpFactor(params, winE - winS);
     if (Math.abs(factor - 1) > 1e-4) {
       if (params.warpMode === "pitch") {
         rate = Math.pow(2, semiOffset / 12) / factor;
       } else {
-        const w = this.warped(params.sample, buf, s, e, factor);
+        const w = this.warped(params.sample, buf, winS, winE, factor);
         l = w.l;
         r = w.r;
-        loopStart = Math.round((Math.min(Math.max(loopStart, s), e) - s) * factor);
-        s = 0;
-        e = l.length;
+        const at = (x: number) => Math.min(l.length, Math.round((x - winS) * factor));
+        loopStart = at(Math.min(Math.max(loopStart, s), e));
+        s = at(s);
+        e = at(e);
       }
     }
 

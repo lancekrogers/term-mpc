@@ -3,13 +3,13 @@
 // Recall rings, monitor Off/Auto/On and Manual chop marks. Pure like the
 // engine: takes leave as `capture` events carrying SharedArrayBuffer-backed
 // audio, and the main thread writes the files.
+import { MAX_SLICES } from "../chop.ts";
 import { offsetSeconds, PPQ, type Project } from "../model.ts";
 import { dbToGain, SR } from "./dsp.ts";
 import type { Engine, EngineCommand, FxContext, FxSlot } from "./engine.ts";
 
 export const RECALL_SECONDS = 25;
 export const RESAMPLE_SOURCE = "resample";
-export const MAX_SLICES = 16;
 export const THRESHOLD_MIN_DB = -96;
 export const DEFAULT_MAX_SECONDS = 30;
 /** The threshold indicator stays lit this long after the last sample above it. */

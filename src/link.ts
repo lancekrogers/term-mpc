@@ -418,8 +418,8 @@ export class EngineLink {
     this.host?.send({ type: "chopMark", latency: Math.max(0, this.recOffset) });
   }
   /** Puts audio already in memory (a take, an edit) into the engine and the render buffers. */
-  loadAudio(id: string, audio: Audio): void {
-    this.buffers.set(id, audio);
+  loadAudio(id: string, audio: Pick<Audio, "l" | "r">): void {
+    this.buffers.set(id, { l: audio.l, r: audio.r, frames: audio.l.length });
     this.display.delete(id);
     if (!this.host) return;
     this.host.send({ type: "loadSample", id, l: audio.l, r: audio.r });
