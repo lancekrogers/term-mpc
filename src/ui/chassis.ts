@@ -331,7 +331,7 @@ export function drawChassis(frame: Frame, rect: Rect, m: ChassisModel): { lcd: R
       const pb = BY_ID.get(`pad${i + 1}`);
       const num = String(i + 1);
       const full = pb?.shiftLabel ?? "";
-      const fn = num.length + 1 + full.length <= padW + 1 ? full : (pb?.short ?? "");
+      const fn = num.length + 1 + full.length <= padW ? full : (pb?.short ?? "");
       const under: Rect = { x: pr.x, y: rowY + padH, columns: padW + 1, rows: 1 };
       text(frame, pr.x, rowY + padH, num, { fg: P.text, dim: !m.shift }, under);
       text(frame, pr.x + num.length + 1, rowY + padH, fn, { fg: P.red, bold: m.shift, dim: !m.shift }, under);
