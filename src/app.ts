@@ -8,14 +8,15 @@
 import { runApp } from "tui";
 import { audioBackend, setAudioErrorHandler } from "./audio.ts";
 import { osOf } from "./platform.ts";
-import { listAudioDevices } from "./sampler.ts";
+import { findInput, listAudioDevices } from "./sampler.ts";
 import { SMOKE, link, rt } from "./ui/ctx.ts";
 import { loadState, syncEngine } from "./ui/edit.ts";
 import { offerGuide } from "./ui/guide.ts";
 import { onKey } from "./ui/keys.ts";
+import { updateStream } from "./ui/screens/sample-record.ts";
 import { smoke } from "./ui/smoke.ts";
 import { startAutoSave } from "./ui/session.ts";
-import { makeState } from "./ui/state.ts";
+import { envInputName, makeState } from "./ui/state.ts";
 import { playClick, watchMeters } from "./ui/transport.ts";
 import { view } from "./ui/view.ts";
 
@@ -64,16 +65,32 @@ async function main(): Promise<void> {
     heldKeys: true, // Note On and held buttons follow key release where the terminal reports it
   });
   watchMeters(state, () => rt.appRef?.redraw());
-  // TERM_MPC_INPUT gives only an index; look the name up so labels and the
-  // system-audio guidance know which device it is. Pulse indexes change
-  // between sessions, so on Linux a saved name finds its index again.
+  // TERM_MPC_INPUT names a device (or `default`): find its index. As an
+  // index, look the name up so labels and the system-audio guidance know
+  // which device it is. Pulse indexes change between sessions, so on Linux a
+  // saved name finds its index again.
   const linux = osOf() === "linux";
-  if (state.inputIndex !== null && (!state.inputName || linux)) {
+  const wanted = envInputName();
+  if (wanted) {
+    findInput(wanted).then((device) => {
+      if (device) {
+        state.inputIndex = device.index;
+        state.inputName = device.name;
+        state.project.record.source = device.name;
+        // Sample Record may already be open on the old source.
+        updateStream(state);
+      } else {
+        state.status = `TERM_MPC_INPUT: no input named "${wanted}" (ctrl+d lists them)`;
+      }
+      rt.appRef?.redraw();
+    });
+  } else if (state.inputIndex !== null && (!state.inputName || linux)) {
     listAudioDevices().then((devices) => {
       const match = linux && state.inputName ? devices.find((d) => d.name === state.inputName) : devices.find((d) => d.index === state.inputIndex);
       if (match) {
         state.inputIndex = match.index;
         state.inputName = match.name;
+        updateStream(state);
         rt.appRef?.redraw();
       }
     });

@@ -14,6 +14,8 @@ stand-ins that record their PIDs, so no audio hardware is touched:
                  settings kept).
   C: no sink   - the sink binary is missing, so pads fall back to afplay;
                  ctrl+c reaps the afplay children.
+  D: SIGKILL   - nothing in the app runs; the sink exits on its own once
+                 its stdin closes, within 3 s.
 
 Every run uses its own state file, record and projects directory under a
 temporary directory (or TERM_MPC_PTY_DIR); the project's state.json is never
@@ -192,7 +194,7 @@ def peak(pids_file):
         return 0
 
 
-def run_case(name, tmp, sink_bin, afplay, seed, act, failures, want_code):
+def run_case(name, tmp, sink_bin, afplay, seed, act, failures, want_code, restores=True):
     case_dir = os.path.join(tmp, name)
     os.makedirs(case_dir)
     state_path = os.path.join(case_dir, "state.json")
@@ -205,15 +207,19 @@ def run_case(name, tmp, sink_bin, afplay, seed, act, failures, want_code):
         wait_for(lambda: b"term-mpc" in reader.log or b"MPC SAMPLE" in reader.log, 15, f"{name}: UI up")
         act(proc, master, pids_file)
         code = proc.wait(timeout=8)
-        time.sleep(0.3)
+        exited = time.monotonic()
         live = [p for p in pids(pids_file) if alive(p)]
+        while live and time.monotonic() - exited < 3:
+            time.sleep(0.05)
+            live = [p for p in pids(pids_file) if alive(p)]
+        gone = time.monotonic() - exited
         restored = b"\x1b[?1049l" in reader.log
-        print(f"   exit={code} children_seen={len(pids(pids_file))} live_children={len(live)} terminal_restored={restored}")
+        print(f"   exit={code} children_seen={len(pids(pids_file))} live_children={len(live)} gone_after={gone:.2f}s terminal_restored={restored}")
         if code != want_code:
             failures.append(f"{name}: exit {code}, want {want_code}")
         if live:
             failures.append(f"{name}: left live children: {live}")
-        if not restored:
+        if restores and not restored:
             failures.append(f"{name}: terminal not restored")
         return state_path
     finally:
@@ -279,6 +285,16 @@ def main():
             os.write(master, b"\x03")
 
         run_case("c", tmp, os.path.join(tmp, "no-such-sink"), afplay, V2_STATE, act_c, failures, 0)
+
+        print("D: SIGKILL: no handler runs, the sink sees stdin close and exits")
+
+        def act_d(proc, master, pids_file):
+            wait_for(lambda: any(alive(p) for p in pids(pids_file)), 10, "D: sink started")
+            os.write(master, b"z")
+            time.sleep(0.3)
+            os.kill(proc.pid, signal.SIGKILL)
+
+        run_case("d", tmp, sink, afplay, V2_STATE, act_d, failures, -9, restores=False)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -287,7 +303,7 @@ def main():
         for failure in failures:
             print("  -", failure)
         return 1
-    print("PASS: SIGTERM 143 and ctrl+c 0 both reap the sink; v2 state saved as v3; afplay fallback reaped")
+    print("PASS: SIGTERM 143 and ctrl+c 0 both reap the sink; v2 state saved as v3; afplay fallback reaped; a SIGKILLed app leaves no sink behind")
     return 0
 
 

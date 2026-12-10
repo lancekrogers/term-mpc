@@ -116,3 +116,20 @@ test("SIGTERM leaves a complete capture behind", async () => {
   assert.equal(size % 4, 0, "whole frames only");
   assert.ok(size / 4 / 44100 > 0.4, `${size / 4} frames captured before the signal`);
 });
+
+test("file sink: past TERM_MPC_SINK_FILE_MAX_SEC nothing more reaches the disk, but frames still count", async () => {
+  const path = join(dir, "capped.raw");
+  process.env.TERM_MPC_SINK_FILE_MAX_SEC = "1";
+  try {
+    const sink = await openSink(`file:${path}`);
+    const second = Buffer.alloc(44100 * 4, 1);
+    sink.write(second.subarray(0, 30000 * 4));
+    sink.write(second);
+    sink.write(second);
+    await sink.close();
+    assert.equal(statSync(path).size, 44100 * 4);
+    assert.equal(stampOf(path).frames, 30000 + 2 * 44100);
+  } finally {
+    delete process.env.TERM_MPC_SINK_FILE_MAX_SEC;
+  }
+});

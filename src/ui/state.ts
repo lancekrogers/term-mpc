@@ -223,6 +223,12 @@ export function makeState(clock: () => number = () => performance.now()): State 
   };
 }
 
+/** TERM_MPC_INPUT as a device name or `default`; null when unset or an index. */
+export function envInputName(): string | null {
+  const spec = process.env.TERM_MPC_INPUT?.trim();
+  return spec && envInputIndex() === null ? spec : null;
+}
+
 export function envInputIndex(): number | null {
   const spec = process.env.TERM_MPC_INPUT;
   if (!spec) return null;

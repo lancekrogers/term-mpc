@@ -2,8 +2,10 @@
 // command line, and writes interleaved f32le stereo at the device's own rate
 // to stdout. Channels 1-2 are used; a mono device is copied to both sides.
 //
-//   capture --list          input devices: "<channels>\t<rate>\t<name>" per line
-//   capture <device name>   stderr gets "ready <rate> <channels>" once audio flows
+//   capture --list                      input devices: "<channels>\t<rate>\t<name>" per line
+//   capture --default                   the default input device's name (it is not opened)
+//   capture <device name> [max seconds] stderr gets "ready <rate> <channels>" once audio flows;
+//                                       with max seconds it exits after that much audio
 //
 // Exists because ffmpeg's avfoundation input keeps a single pending buffer and
 // loses device buffers whenever two arrive before it reads (about 10% of the
@@ -129,8 +131,13 @@ static int fail(const char *what, OSStatus err) {
 
 int main(int argc, char **argv) {
   signal(SIGPIPE, SIG_DFL);
-  if (argc != 2) {
-    fprintf(stderr, "usage: capture --list | capture <device name>\n");
+  if (argc < 2 || argc > 3) {
+    fprintf(stderr, "usage: capture --list | --default | <device name> [max seconds]\n");
+    return 2;
+  }
+  double max_seconds = argc == 3 ? atof(argv[2]) : 0;
+  if (argc == 3 && max_seconds <= 0) {
+    fprintf(stderr, "capture: max seconds must be positive\n");
     return 2;
   }
   int count = 0;
@@ -141,6 +148,19 @@ int main(int argc, char **argv) {
       UInt32 n = input_channels(ids[i]);
       if (n > 0 && device_name(ids[i], name, sizeof name)) printf("%u\t%.0f\t%s\n", n, device_rate(ids[i]), name);
     }
+    return 0;
+  }
+  if (strcmp(argv[1], "--default") == 0) {
+    AudioDeviceID def = 0;
+    UInt32 size = sizeof def;
+    AudioObjectPropertyAddress a = {kAudioHardwarePropertyDefaultInputDevice, kAudioObjectPropertyScopeGlobal,
+                                    kAudioObjectPropertyElementMain};
+    if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &a, 0, NULL, &size, &def) != noErr || def == 0 ||
+        !device_name(def, name, sizeof name)) {
+      fprintf(stderr, "capture: no default input device\n");
+      return 1;
+    }
+    printf("%s\n", name);
     return 0;
   }
   AudioDeviceID dev = 0;
@@ -208,6 +228,7 @@ int main(int argc, char **argv) {
 
   static float out[RING_FRAMES / 4 * 2];
   uint64_t reported = 0;
+  uint64_t limit = max_seconds > 0 ? (uint64_t)(max_seconds * rate) : UINT64_MAX;
   for (;;) {
     usleep(2000);
     uint64_t r = atomic_load_explicit(&read_pos, memory_order_relaxed);
@@ -216,6 +237,7 @@ int main(int argc, char **argv) {
       uint64_t n = w - r;
       uint64_t cap = sizeof out / sizeof out[0] / 2;
       if (n > cap) n = cap;
+      if (n > limit - r) n = limit - r;
       for (uint64_t i = 0; i < n; i++) {
         uint64_t k = ((r + i) & (RING_FRAMES - 1)) * 2;
         out[i * 2] = ring[k];
@@ -229,6 +251,7 @@ int main(int argc, char **argv) {
       }
       r += n;
       atomic_store_explicit(&read_pos, r, memory_order_release);
+      if (r >= limit) _exit(0);
     }
     uint64_t lost = atomic_load(&overflow);
     if (lost != reported) {

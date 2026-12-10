@@ -152,6 +152,7 @@ export function fileSink(path: string, leadFrames = 0): Sink {
   writeStamp();
   let frames = 0;
   let open = true;
+  const maxFrames = envInt("TERM_MPC_SINK_FILE_MAX_SEC", 3600) * SR;
   return {
     kind: "file",
     deviceFrames: 0,
@@ -159,7 +160,11 @@ export function fileSink(path: string, leadFrames = 0): Sink {
     error: null,
     write(chunk: Buffer) {
       if (!open) return;
-      for (let off = 0; off < chunk.length; ) off += writeSync(fd, chunk, off);
+      // Past the cap the clock keeps running but nothing more reaches the disk.
+      if (frames < maxFrames) {
+        const bytes = Math.min(chunk.length, (maxFrames - frames) * 4);
+        for (let off = 0; off < bytes; ) off += writeSync(fd, chunk, off, bytes - off);
+      }
       frames += chunk.length / 4;
     },
     // Never ahead of what was written: after a stall the runner renders the

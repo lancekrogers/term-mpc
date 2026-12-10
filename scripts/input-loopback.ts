@@ -1,17 +1,17 @@
 // Real-device check of the input path on macOS through a silent loopback:
 // known signals are played into BlackHole 16ch with ffmpeg's audiotoolbox
-// output (by that device's index, never the default output) and captured
-// back through sampler.ts. Nothing reaches a speaker and no microphone is
-// opened. Opt-in: runs only with TERM_MPC_LOOPBACK=1, and skips when not on
-// macOS or when the loopback device is missing.
+// output (by that device's index, looked up again before every tone, never
+// the default output) and captured back through sampler.ts. Nothing reaches
+// a speaker and no microphone is opened. Opt-in: runs only with
+// TERM_MPC_LOOPBACK=1, skips when not on macOS or when the loopback device is
+// missing, and refuses to run unless every TERM_MPC_* path sits inside
+// TERM_MPC_TEST_SCRATCH. Every capture is capped in seconds and frames.
 //
-//   TERM_MPC_LOOPBACK=1 node --experimental-strip-types scripts/input-loopback.ts
-import { spawn, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+//   just test input
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
 import { osOf } from "../src/platform.ts";
-import { captureHelper, inputSources, listAudioDevices, startRecording, streamInput, systemAudioDevice } from "../src/sampler.ts";
 
 export const DEVICE = process.env.TERM_MPC_LOOPBACK_DEVICE ?? "BlackHole 16ch";
 const FFMPEG = process.env.TERM_MPC_FFMPEG ?? "ffmpeg";
@@ -29,13 +29,54 @@ export function outputIndex(name = DEVICE): number | null {
   return null;
 }
 
+const players = new Set<ChildProcess>();
+
 /** Plays one aevalsrc expression per channel into the loopback output; resolves when done. */
-export function play(index: number, channels: string[], seconds: number): Promise<void> {
-  const src = `aevalsrc=${channels.join("|")}:s=48000:d=${seconds}`;
+export function play(channels: string[], seconds: number): Promise<void> {
+  const index = outputIndex();
+  if (index === null) return Promise.reject(new Error(`${DEVICE} output disappeared`));
+  const src = `aevalsrc=${channels.join("|")}:s=48000:d=${Math.min(seconds, 30)}`;
   const child = spawn(FFMPEG, ["-hide_banner", "-loglevel", "error", "-nostdin", "-f", "lavfi", "-i", src, "-f", "audiotoolbox", "-audio_device_index", String(index), "-"], {
     stdio: ["ignore", "ignore", "inherit"],
   });
-  return new Promise((resolve) => child.on("close", () => resolve()));
+  players.add(child);
+  return new Promise((resolve) =>
+    child.on("close", () => {
+      players.delete(child);
+      resolve();
+    }),
+  );
+}
+
+const TEMP_ROOTS = ["/tmp/", "/private/tmp/", "/private/var/folders/", "/var/folders/"];
+const PATH_VARS = ["TERM_MPC_STATE", "TERM_MPC_RECORD_DIR", "TERM_MPC_PROJECTS_DIR", "TERM_MPC_SAMPLES_DIR", "TERM_MPC_CACHE_DIR"];
+
+function real(path: string): string {
+  let p = path;
+  const rest: string[] = [];
+  while (!existsSync(p)) {
+    rest.unshift(p.slice(p.lastIndexOf("/") + 1));
+    p = p.slice(0, p.lastIndexOf("/")) || "/";
+  }
+  return join(realpathSync(p), ...rest);
+}
+
+/** The scratch root; throws unless every path the app and the helper build touch sits inside it. */
+export function scratchRoot(env: Record<string, string | undefined> = process.env): string {
+  const root = env.TERM_MPC_TEST_SCRATCH ?? "";
+  if (!root || !isAbsolute(root)) throw new Error("TERM_MPC_TEST_SCRATCH must name an absolute scratch directory");
+  const base = `${real(root)}/`;
+  if (!TEMP_ROOTS.some((t) => base.startsWith(t))) throw new Error(`${root} is not under a temporary directory`);
+  mkdirSync(root, { recursive: true });
+  const inside = (p: string) => `${real(p)}/`.startsWith(base);
+  for (const name of PATH_VARS) {
+    const value = env[name];
+    if (!value || !inside(value)) throw new Error(`${name} must be set inside ${root} (is ${value ?? "unset"})`);
+  }
+  if (env.TERM_MPC_AFPLAY !== "/usr/bin/true") throw new Error("TERM_MPC_AFPLAY must be /usr/bin/true");
+  const sink = env.TERM_MPC_SINK ?? "";
+  if (sink !== "null" && !(sink.startsWith("file:") && inside(sink.slice(5)))) throw new Error("TERM_MPC_SINK must be null or file:<path inside the scratch root>");
+  return root;
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -50,30 +91,48 @@ interface Take {
   marks: [number, number][];
 }
 
-/** Streams the device for `ms` through streamInput while `during` runs. */
+type Sampler = typeof import("../src/sampler.ts");
+/** Loaded after the scratch check, with every stream capped: see main. */
+let sampler: Sampler;
+const STREAM_CAP_SEC = 20;
+
+/** Streams the device for `ms` (at most STREAM_CAP_SEC) through streamInput while `during` runs. */
 async function capture(index: number, ms: number, during: () => Promise<void>): Promise<Take> {
-  const l: number[] = [];
-  const r: number[] = [];
+  const limit = Math.ceil((Math.min(ms, STREAM_CAP_SEC * 1000) / 1000) * SR);
+  const l = new Float32Array(limit);
+  const r = new Float32Array(limit);
+  let n = 0;
   const marks: [number, number][] = [];
   const t0 = performance.now();
   let first = -1;
-  const s = streamInput(
+  const s = sampler.streamInput(
     index,
     (a, b) => {
       if (first < 0) first = performance.now();
-      for (let i = 0; i < a.length; i++) {
-        l.push(a[i]);
-        r.push(b[i]);
-      }
-      marks.push([performance.now(), l.length]);
+      const take = Math.min(a.length, limit - n);
+      l.set(a.subarray(0, take), n);
+      r.set(b.subarray(0, take), n);
+      n += take;
+      marks.push([performance.now(), n]);
     },
     () => {},
     DEVICE,
   );
-  await Promise.all([sleep(ms), during()]);
-  s.stop();
-  const rate = s.rate;
-  return { l: Float32Array.from(l), r: Float32Array.from(r), rate, firstMs: first - t0, spanMs: performance.now() - first, marks };
+  try {
+    await Promise.all([sleep(Math.min(ms, STREAM_CAP_SEC * 1000)), during()]);
+  } finally {
+    s.stop();
+  }
+  return { l: l.slice(0, n), r: r.slice(0, n), rate: s.rate, firstMs: first - t0, spanMs: performance.now() - first, marks };
+}
+
+function wavStats(path: string, ok: boolean): { frames: number; peak: number; file: boolean } {
+  if (!ok || !existsSync(path)) return { frames: 0, peak: 0, file: existsSync(path) };
+  const bytes = readFileSync(path);
+  const frames = (bytes.length - 44) / 2;
+  let p = 0;
+  for (let i = 0; i < frames; i++) p = Math.max(p, Math.abs(bytes.readInt16LE(44 + i * 2)) / 32767);
+  return { frames, peak: p, file: true };
 }
 
 export function peak(x: Float32Array, from = 0, to = x.length): number {
@@ -151,6 +210,12 @@ async function main(): Promise<number> {
     console.log("skipped: the loopback check is macOS only");
     return 0;
   }
+  const root = scratchRoot();
+  process.env.TERM_MPC_CAPTURE_MAX_SEC = String(STREAM_CAP_SEC);
+  delete process.env.TERM_MPC_CAPTURE;
+  delete process.env.TERM_MPC_CAPTURE_BIN;
+  sampler = await import("../src/sampler.ts");
+  const { captureHelper, inputSources, listAudioDevices, startRecording, streamInput, systemAudioDevice } = sampler;
   const devices = await listAudioDevices();
   const input = devices.find((d) => d.name === DEVICE);
   const out = outputIndex();
@@ -166,6 +231,13 @@ async function main(): Promise<number> {
   const system = systemAudioDevice(devices);
   report("system-audio shortcut", `picks "${system?.name ?? "none"}"; K1 lists ${inputSources(devices).length} sources`, !!system);
 
+  // Nothing else may be playing into the loopback: the checks below assume silence between tones.
+  const idle = await capture(input.index, 1000, async () => {});
+  if (peak(idle.l) > 0.001 || peak(idle.r) > 0.001) {
+    console.log(`skipped: ${DEVICE} is carrying other audio (peak ${peak(idle.l).toFixed(4)}); stop whatever plays into it and run again`);
+    return 0;
+  }
+
   // A 1 kHz tone at -6 dBFS on channels 1 and 2, 10 s: rate, pitch, level, no
   // lost blocks. The player itself can glitch under load, so a broken take is
   // tried again (up to three times) and every attempt is shown.
@@ -174,8 +246,12 @@ async function main(): Promise<number> {
   let mid: [number, number] = [0, 0];
   let lost = -1;
   for (let attempt = 1; attempt <= 3 && lost !== 0; attempt++) {
-    a = await capture(input.index, (seconds + 2) * 1000, () => sleep(500).then(() => play(out, [SINE(1000, 0.5), SINE(1000, 0.5)], seconds)));
+    a = await capture(input.index, (seconds + 2) * 1000, () => sleep(500).then(() => play([SINE(1000, 0.5), SINE(1000, 0.5)], seconds)));
     const [on, off] = extent(a.l);
+    if (on < 0) {
+      console.log("FAIL  nothing came back from the loopback: check the terminal has microphone permission (it is needed even for BlackHole)");
+      return 1;
+    }
     mid = [on + SR / 10, off - SR / 10];
     lost = breaks(a.l, 1000, SR, mid[0], mid[1]);
     if (lost !== 0) console.log(`info  attempt ${attempt}: ${lost} breaks; trying again`);
@@ -187,14 +263,14 @@ async function main(): Promise<number> {
   report("stream frames vs wall clock", `${a.l.length} frames in ${(a.spanMs / 1000).toFixed(2)} s = ${(a.l.length / (a.spanMs / 1000)) | 0} /s`, Math.abs(a.l.length / (a.spanMs / 1000) / SR - 1) < 0.02);
   report("tone length", `${len.toFixed(3)} s of ${seconds} s`, Math.abs(len - seconds) < 0.05);
   const hz = frequency(a.l, SR, mid[0], mid[1]);
-  report("tone pitch", `${hz.toFixed(2)} Hz (1000 played)`, Math.abs(hz - 1000) < 1);
+  report("tone pitch", `${hz.toFixed(3)} Hz (1000 played)`, Math.abs(hz - 1000) < 1);
   report("tone continuity", `${lost} breaks over ${((mid[1] - mid[0]) / SR).toFixed(1)} s`, lost === 0);
   const pl = peak(a.l, mid[0], mid[1]);
   const pr = peak(a.r, mid[0], mid[1]);
   report("tone level", `peak L ${pl.toFixed(4)} R ${pr.toFixed(4)} (0.5 played)`, Math.abs(pl - 0.5) < 0.01 && Math.abs(pr - 0.5) < 0.01);
 
-  // Channel mapping: 1 kHz on ch1, 1.5 kHz on ch2, 2 kHz on ch3.
-  const c = await capture(input.index, 3000, () => sleep(400).then(() => play(out, [SINE(1000, 0.5), SINE(1500, 0.25), SINE(2000, 0.4)], 2)));
+  // Channel mapping: 1 kHz on ch1, 1.5 kHz on ch2, 2 kHz on ch3 (ch3 must not leak in).
+  const c = await capture(input.index, 3000, () => sleep(400).then(() => play([SINE(1000, 0.5), SINE(1500, 0.25), SINE(2000, 0.4)], 2)));
   const [con, coff] = extent(c.l);
   const span = [con + SR / 10, coff - SR / 10] as const;
   const L = [1000, 1500, 2000].map((f) => tone(c.l, f, SR, span[0], span[1]));
@@ -205,33 +281,63 @@ async function main(): Promise<number> {
     Math.abs(L[0] - 0.5) < 0.03 && L[1] < 0.005 && L[2] < 0.005 && Math.abs(R[1] - 0.25) < 0.02 && R[0] < 0.005 && R[2] < 0.005,
   );
 
-  // Loop latency: wall time from starting the player to the burst arriving (player start-up included).
+  // Onset: wall time from starting the player to the burst arriving (player start-up included).
   const startAt: number[] = [];
   const lat = await capture(input.index, 2500, async () => {
     await sleep(600);
     startAt.push(performance.now());
-    await play(out, [SINE(1000, 0.5), SINE(1000, 0.5)], 0.5);
+    await play([SINE(1000, 0.5), SINE(1000, 0.5)], 0.5);
   });
   const [lon] = extent(lat.l);
   const mark = lat.marks.find(([, end]) => end > lon);
   const arrived = mark ? mark[0] - ((mark[1] - lon) / SR) * 1000 : NaN;
-  report("player-to-stream latency", `${(arrived - startAt[0]).toFixed(0)} ms (ffmpeg start-up + output + capture)`, arrived - startAt[0] < 400);
+  report("player-to-stream onset", `${(arrived - startAt[0]).toFixed(0)} ms (ffmpeg start-up + output + capture)`, arrived - startAt[0] < 400);
 
   // ctrl+t's listening half: a short recording through startRecording, mono at the device rate.
-  const dir = mkdtempSync(join(process.env.TERM_MPC_LOOPBACK_DIR ?? tmpdir(), "loopback-"));
+  const dir = mkdtempSync(join(root, "loopback-"));
   const wav = join(dir, "test.wav");
   const rec = startRecording(wav, input.index, 5, DEVICE);
-  await Promise.all([sleep(2000), sleep(300).then(() => play(out, [SINE(1000, 0.5), SINE(1000, 0.5)], 1))]);
+  await Promise.all([sleep(2000), sleep(300).then(() => play([SINE(1000, 0.5), SINE(1000, 0.5)], 1))]);
   const res = await rec.stop();
-  const bytes = res.ok ? readFileSync(wav) : Buffer.alloc(0);
-  const frames = bytes.length > 44 ? (bytes.length - 44) / 2 : 0;
-  let wpeak = 0;
-  for (let i = 0; i < frames; i++) wpeak = Math.max(wpeak, Math.abs(bytes.readInt16LE(44 + i * 2)) / 32767);
-  report("input test recording", `ok=${res.ok} rate=${res.rate} ${(frames / (res.rate ?? 1)).toFixed(2)} s peak ${wpeak.toFixed(3)}`, res.ok && res.rate === nominal && Math.abs(wpeak - 0.5) < 0.02);
+  const st = wavStats(wav, res.ok);
+  report("recording", `ok=${res.ok} rate=${res.rate} ${(st.frames / (res.rate ?? 1)).toFixed(2)} s peak ${st.peak.toFixed(3)}`, res.ok && res.rate === nominal && Math.abs(st.peak - 0.5) < 0.02);
+
+  // The caps: a 1 s recording of a 3 s tone holds exactly 1 s, and the helper stopped itself.
+  const capped = join(dir, "capped.wav");
+  const one = startRecording(capped, input.index, 1, DEVICE);
+  await Promise.all([sleep(2500), sleep(200).then(() => play([SINE(1000, 0.5), SINE(1000, 0.5)], 2))]);
+  const oneRes = await one.stop();
+  report("recording cap", `1 s cap kept ${oneRes.bytes} bytes = ${((oneRes.bytes ?? 0) / 2 / (oneRes.rate ?? 1)).toFixed(3)} s`, oneRes.ok && oneRes.bytes === (oneRes.rate ?? 0) * 2);
+
+  // Failure paths a user can hit.
+  const missingWav = join(dir, "missing.wav");
+  const missingRec = startRecording(missingWav, input.index, 2, "BlackHole 99ch");
+  await sleep(1500);
+  const missingRes = await missingRec.stop();
+  report("named device missing", `${missingRes.error}; file written=${existsSync(missingWav)}`, !missingRes.ok && /no input device named "BlackHole 99ch"/.test(missingRes.error ?? "") && !existsSync(missingWav));
+  const streamErr = await new Promise<string | null>((resolve) => streamInput(input.index, () => {}, resolve, "BlackHole 99ch"));
+  report("named device missing (stream)", `${streamErr}`, /no input device named/.test(streamErr ?? ""));
+
+  const earlyWav = join(dir, "early.wav");
+  const early = await startRecording(earlyWav, input.index, 2, DEVICE).stop();
+  report("stop before any audio", `${early.error}; file written=${existsSync(earlyWav)}`, !early.ok && early.error === "no audio" && !existsSync(earlyWav));
+
+  process.env.TERM_MPC_CAPTURE_BIN = "/usr/bin/false";
+  const fbWav = join(dir, "fallback.wav");
+  const fb = startRecording(fbWav, input.index, 3, DEVICE);
+  await Promise.all([sleep(2500), sleep(900).then(() => play([SINE(1000, 0.5), SINE(1000, 0.5)], 1))]);
+  const fbRes = await fb.stop();
+  delete process.env.TERM_MPC_CAPTURE_BIN;
+  const fbSt = wavStats(fbWav, fbRes.ok);
+  report(
+    "capture helper fails to start",
+    `helper exits 1; ffmpeg took over on [${input.index}] ${DEVICE} after the name was checked: ok=${fbRes.ok} rate=${fbRes.rate} peak ${fbSt.peak.toFixed(3)}`,
+    fbRes.ok && Math.abs(fbSt.peak - 0.5) < 0.05,
+  );
 
   // The ffmpeg fallback on the same signal, for comparison: it is expected to lose blocks.
   process.env.TERM_MPC_CAPTURE = "ffmpeg";
-  const f = await capture(input.index, 5000, () => sleep(1500).then(() => play(out, [SINE(1000, 0.5), SINE(1000, 0.5)], 3)));
+  const f = await capture(input.index, 5000, () => sleep(1500).then(() => play([SINE(1000, 0.5), SINE(1000, 0.5)], 3)));
   delete process.env.TERM_MPC_CAPTURE;
   const [fon, foff] = extent(f.l);
   const fhz = frequency(f.l, SR, fon + 4410, foff - 4410);
@@ -244,4 +350,20 @@ async function main(): Promise<number> {
   return failed.length ? 1 : 0;
 }
 
-if (import.meta.main) process.exit(await main());
+if (import.meta.main) {
+  const deadline = setTimeout(() => {
+    console.log("FAIL: the loopback check passed its 300 s deadline");
+    for (const p of players) p.kill("SIGKILL");
+    process.exit(1);
+  }, 300000);
+  deadline.unref();
+  let code = 1;
+  try {
+    code = await main();
+  } catch (err) {
+    console.log(`FAIL: ${(err as Error).message}`);
+  } finally {
+    for (const p of players) p.kill("SIGKILL");
+  }
+  process.exit(code);
+}

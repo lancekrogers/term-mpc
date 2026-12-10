@@ -25,6 +25,8 @@ const SAMPLE_RATE = 44100;
 const CHANNELS = 1;
 const BYTES_PER_SAMPLE = 2;
 const COMMON_RATES = [8000, 11025, 16000, 22050, 32000, 44100, 48000, 88200, 96000, 192000];
+/** A recording never holds more than `seconds` at this rate, whatever the capture claims. */
+const MAX_RATE = 192000;
 
 /**
  * The rate of an ffmpeg capture, from the samples received over wall-clock
@@ -47,6 +49,8 @@ function estimateRate(samples: number, spanSec: number): number {
   }
   return bestErr <= 0.06 ? best : Math.round(est / 50) * 50;
 }
+/** An input stream runs until stopped unless this caps it (seconds): for tests. */
+const STREAM_MAX_SEC = envInt("TERM_MPC_CAPTURE_MAX_SEC", 0);
 /** Listing devices is quick; a wedged probe dies and reports "none". */
 const PROBE_STUCK_MS = envInt("TERM_MPC_PROBE_STUCK_MS", 15000);
 
@@ -157,6 +161,27 @@ export function listAudioDevices(os: Os = osOf()): Promise<AudioDevice[]> {
   });
 }
 
+/** The system's default input, by name, without opening it: the helper's `--default` on macOS, pactl's default source on Linux. */
+export async function defaultInputName(os: Os = osOf()): Promise<string | null> {
+  if (os === "linux") return (await pactl(["get-default-source"])).trim() || null;
+  const helper = await captureHelper(os);
+  if (!helper) return null;
+  return new Promise((resolve) => {
+    const child = spawnWatched(PROBE_STUCK_MS, helper, ["--default"], { stdio: ["ignore", "pipe", "ignore"] });
+    let text = "";
+    child.stdout?.on("data", (chunk) => (text += String(chunk)));
+    child.on("error", () => resolve(null));
+    child.on("close", (code) => resolve(code === 0 ? text.trim() || null : null));
+  });
+}
+
+/** The listed input named `spec` (exactly), or the default input for `default`. */
+export async function findInput(spec: string, os: Os = osOf()): Promise<AudioDevice | null> {
+  const name = spec === "default" ? await defaultInputName(os) : spec;
+  if (!name) return null;
+  return (await listAudioDevices(os)).find((d) => d.name === name) ?? null;
+}
+
 function wavFromPcm(pcm: Buffer, sampleRate: number): Buffer {
   const header = Buffer.alloc(44);
   header.write("RIFF", 0);
@@ -201,8 +226,9 @@ type Spawn = (command: string, args: string[], options: SpawnOptions) => ChildPr
 /**
  * Opens `device` as f32le stereo on stdout: the native helper by name when
  * there is one, else ffmpeg by index. A helper that fails before audio flows
- * (an unknown name, say) hands over to ffmpeg. ffmpeg stops itself after
- * `seconds` when given.
+ * hands over to ffmpeg only when a fresh listing still has the same name at
+ * that index, so a stale index never opens some other device (a microphone,
+ * say). Both stop themselves after `seconds` when given.
  */
 function openCapture(device: AudioDevice, spawn: Spawn, ev: CaptureEvents, seconds = 0): { stop(): void } | string {
   const ffmpegInput = osOf() === "mac" && device.index < 0 ? null : deviceInput(device.index);
@@ -220,7 +246,7 @@ function openCapture(device: AudioDevice, spawn: Spawn, ev: CaptureEvents, secon
 
   function run(native: boolean): void {
     const args = native
-      ? [device.name]
+      ? [device.name, ...(seconds > 0 ? [String(seconds)] : [])]
       : [
           "-hide_banner",
           "-loglevel",
@@ -254,17 +280,20 @@ function openCapture(device: AudioDevice, spawn: Spawn, ev: CaptureEvents, secon
         ev.rate(Number(m[1]));
       }
     });
-    const fallback = () => native && !ready && !stopped && ffmpegOk;
-    proc.on("error", (err) => {
+    const failed = (why: string) => {
       if (child !== proc) return;
-      if (fallback()) run(false);
-      else end(err.message);
-    });
+      child = null;
+      if (stopped || !native || ready || !ffmpegOk) return end(stopped ? null : why);
+      void sameDevice(device).then((same) => {
+        if (stopped) end(null);
+        else if (same) run(false);
+        else end(why);
+      });
+    };
+    proc.on("error", (err) => failed(err.message));
     proc.on("close", (code) => {
-      if (child !== proc) return;
-      if (fallback()) return run(false);
       const tail = stderr.replace(/^ready .*$/m, "").trim().split("\n").filter(Boolean).slice(-2).join(" ");
-      end(stopped ? null : tail || `${native ? "capture" : "ffmpeg"} exit ${code}`);
+      failed(tail || `${native ? "capture" : "ffmpeg"} exit ${code}`);
     });
   }
 
@@ -295,6 +324,12 @@ function openCapture(device: AudioDevice, spawn: Spawn, ev: CaptureEvents, secon
   };
 }
 
+/** Whether a fresh listing still has `device.name` at `device.index`. */
+async function sameDevice(device: AudioDevice): Promise<boolean> {
+  const devices = await listAudioDevices();
+  return devices.some((d) => d.index === device.index && d.name === device.name);
+}
+
 /** Starts capturing device `inputIndex` (named `name`, which the macOS helper opens) to a mono WAV at `outPath`. */
 export function startRecording(outPath: string, inputIndex: number, maxSeconds = 30, name = ""): Recording {
   const seconds = Math.max(1, Math.round(maxSeconds));
@@ -310,7 +345,7 @@ export function startRecording(outPath: string, inputIndex: number, maxSeconds =
 
   const finalize = (error: string | null) => {
     if (frames === 0 || cancelled) {
-      resolveDone({ ok: false, error: cancelled ? "cancelled" : error || "no audio" });
+      resolveDone({ ok: false, error: cancelled ? "cancelled" : error ? `no audio: ${error}` : "no audio" });
       return;
     }
     try {
@@ -347,7 +382,7 @@ export function startRecording(outPath: string, inputIndex: number, maxSeconds =
         told = null;
       },
       data: (chunk, now) => {
-        const room = told === null ? Infinity : told * seconds - frames;
+        const room = (told ?? MAX_RATE) * seconds - frames;
         if (room <= 0) return;
         if (firstAt === 0) firstAt = now;
         lastAt = now;
@@ -580,7 +615,7 @@ export function streamInput(
     },
     rate: (hz) => converter.setRate(hz),
     end: onEnd,
-  });
+  }, STREAM_MAX_SEC);
   if (typeof cap === "string") {
     setImmediate(() => onEnd(cap));
     return { rate: null, stop: () => {} };
