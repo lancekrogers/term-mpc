@@ -47,7 +47,33 @@ keystrokes. It does not prove CoreAudio output or latency.
 - `ffmpeg`. It captures audio input (avfoundation), converts mp3, aif, flac and
   ogg files, and is the fallback output.
 
+## Install
+
+```sh
+just install          # copies the app to ~/.local/share/term-mpc, puts term-mpc in ~/.local/bin
+term-mpc
+```
+
+The installed command keeps your projects in
+`~/Library/Application Support/term-mpc/projects`, so reinstalling never touches
+them. `just install to <prefix>` installs somewhere else, `just install link`
+points the command at this checkout instead of a copy, and `just install remove`
+takes the command away and lists what is left on disk. `just doctor` checks
+Node, the compiler and ffmpeg.
+
 ## Running
+
+From the checkout, `just` lists everything. The groups:
+
+```sh
+just setup            # npm ci
+just run              # the device, from this checkout
+just test             # unit tests, the smoke at both layouts, the pty lifecycle (scratch paths, no audio device)
+just test smoke 80 24 # one smoke size
+just demo             # record and check the demo video (see Demo)
+```
+
+The same things without `just`:
 
 ```sh
 npm install
