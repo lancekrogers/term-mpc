@@ -15,6 +15,8 @@ export const DEFAULT_MAX_SECONDS = 30;
 /** The threshold indicator stays lit this long after the last sample above it. */
 const SIGNAL_HOLD = Math.round(0.1 * SR);
 const GROW = SR;
+/** Input queued beyond this (about 93 ms) is dropped, so a stalled sender cannot add lasting latency. */
+const MAX_BACKLOG = 4096;
 const SCRATCH = 4096;
 
 export type RecMonitor = "off" | "auto" | "on";
@@ -184,6 +186,10 @@ export class Recorder {
   private stashR = new Float32Array(SCRATCH);
   private stashFrames = 0;
   private stashFrame = -1;
+  private fed = 0;
+  private pulled = 0;
+  /** Input frames dropped because too much was queued. */
+  dropped = 0;
   private readonly monitorCmd = { type: "monitor", on: false, fx: false };
   private readonly fxCtx: FxContext = { sampleRate: SR, bpm: 120, frame: 0, playing: false, tick: 0 };
 
@@ -228,7 +234,13 @@ export class Recorder {
     const c = cmd as RecCommand;
     switch (c.type) {
       case "input":
-        if (c.l instanceof Float32Array && c.r instanceof Float32Array && c.r.length === c.l.length) this.engine.feedInput(c.l, c.r);
+        if (!(c.l instanceof Float32Array && c.r instanceof Float32Array && c.r.length === c.l.length)) return true;
+        if (this.fed - this.pulled > MAX_BACKLOG) {
+          this.dropped += c.l.length;
+          return true;
+        }
+        this.fed += c.l.length;
+        this.engine.feedInput(c.l, c.r);
         return true;
       case "recConfig":
         this.configure(c);
@@ -407,6 +419,7 @@ export class Recorder {
   /** Input tap: feeds the input Recall ring and keeps this block's input for `capture`. */
   input(l: Float32Array, r: Float32Array, frames: number): void {
     this.applyMonitor();
+    this.pulled += frames;
     this.inputRing.push(l, r, 0, frames);
     const n = Math.min(frames, SCRATCH);
     this.stashL.set(l.subarray(0, n));

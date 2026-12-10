@@ -9,6 +9,7 @@
 // so quitting mid-record can never leave ffmpeg holding the device either.
 import { envInt, spawnResident, spawnWatched } from "./proc.ts";
 import { writeFileSync } from "node:fs";
+import { RESAMPLE_SOURCE } from "./engine/record.ts";
 
 const FFMPEG = process.env.TERM_MPC_FFMPEG ?? "ffmpeg";
 const SAMPLE_RATE = 44100;
@@ -216,6 +217,40 @@ export function startRecording(outPath: string, inputIndex: number, maxSeconds =
 }
 
 // ---------------------------------------------------------------------------
+// Sample Record sources
+// ---------------------------------------------------------------------------
+
+/** Device names that carry the computer's own output (virtual / loopback). */
+const SYSTEM_AUDIO_HINTS = ["eqmac", "background music", "loopback", "blackhole", "soundflower", "system audio"];
+
+/** The first loopback device, by preference order of the hints. */
+export function systemAudioDevice(devices: readonly AudioDevice[]): AudioDevice | null {
+  for (const hint of SYSTEM_AUDIO_HINTS) {
+    const hit = devices.find((d) => d.name.toLowerCase().includes(hint));
+    if (hit) return hit;
+  }
+  return null;
+}
+
+export interface InputSource {
+  label: string;
+  /** What `project.record.source` holds: a device name, or RESAMPLE_SOURCE. */
+  source: string;
+  /** avfoundation index to stream from; -1 for Resample. */
+  index: number;
+  kind: "device" | "system" | "resample";
+}
+
+/** K1 Source: the macOS inputs, the system-audio shortcut (when a loopback device exists) and Resample. */
+export function inputSources(devices: readonly AudioDevice[]): InputSource[] {
+  const out: InputSource[] = devices.map((d) => ({ label: d.name, source: d.name, index: d.index, kind: "device" }));
+  const system = systemAudioDevice(devices);
+  if (system) out.unshift({ label: `SYSTEM AUDIO (${system.name})`, source: system.name, index: system.index, kind: "system" });
+  out.push({ label: "RESAMPLE", source: RESAMPLE_SOURCE, index: -1, kind: "resample" });
+  return out;
+}
+
+// ---------------------------------------------------------------------------
 // Streaming input for the engine (Sample Record, Recall, meters). The device
 // runs at its native rate; the rate is measured as for startRecording and
 // the audio is resampled to 44.1 kHz stereo before it reaches the engine.
@@ -318,7 +353,11 @@ function cubic(buf: Float32Array, pos: number): number {
   return ((c3 * f + c2) * f + c1) * f + x0;
 }
 
-/** Turns raw capture chunks into 44.1 kHz stereo once the device rate is known. */
+/**
+ * Turns raw capture chunks into 44.1 kHz stereo once the device rate is
+ * known. What arrived while measuring is dropped except the newest chunk:
+ * the engine pulls input in real time, so a held backlog would stay as latency.
+ */
 export class InputConverter {
   private decoder = new StereoDecoder();
   private meter = new RateMeter();
@@ -334,7 +373,7 @@ export class InputConverter {
     const rate = this.meter.add(audio.l.length, nowMs);
     this.held.push(audio);
     if (rate === null) return [];
-    const out = this.held.map((a) => this.resampler.process(a.l, a.r, rate)).filter((a) => a.l.length > 0);
+    const out = this.held.slice(-1).map((a) => this.resampler.process(a.l, a.r, rate)).filter((a) => a.l.length > 0);
     this.held = [];
     return out;
   }
@@ -348,7 +387,7 @@ export interface InputStream {
 
 /**
  * Streams avfoundation device `inputIndex` as 44.1 kHz stereo to `onAudio`
- * until stopped. Channels 1-2 of a multichannel device are used; a mono
+ * until stopped. Nothing arrives for the first 750 ms (the rate is measured). Channels 1-2 of a multichannel device are used; a mono
  * device plays on both sides.
  */
 export function streamInput(

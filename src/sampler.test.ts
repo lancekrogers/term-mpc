@@ -2,7 +2,7 @@
 // and resampling are fed synthetic chunks.
 import assert from "node:assert";
 import { describe, test } from "node:test";
-import { InputConverter, RateMeter, StereoDecoder, StreamResampler } from "./sampler.ts";
+import { InputConverter, inputSources, RateMeter, StereoDecoder, StreamResampler, systemAudioDevice } from "./sampler.ts";
 
 function f32Stereo(l: number[], r: number[]): Buffer {
   const out = Buffer.alloc(l.length * 8);
@@ -76,21 +76,42 @@ describe("streaming input", () => {
     assert.equal(rs.process(l, l, 44100).l, l);
   });
 
-  test("InputConverter holds audio until the rate is known, then releases all of it", () => {
+  test("InputConverter measures first, then streams without the measuring backlog", () => {
     const conv = new InputConverter();
     const chunk = 960;
     let t = 0;
-    let frames = 0;
     let first = -1;
+    const sizes: number[] = [];
     for (let k = 0; k < 60; k++) {
       const l = Array.from(sine(500, 48000, chunk, k * chunk));
       const out = conv.push(f32Stereo(l, l), t);
       if (out.length > 0 && first < 0) first = k;
-      for (const a of out) frames += a.l.length;
+      if (first >= 0) sizes.push(out.reduce((n, a) => n + a.l.length, 0));
       t += 20;
     }
     assert.equal(conv.rate, 48000);
     assert.ok(first > 30, "nothing until about 750 ms were measured");
-    assert.ok(Math.abs(frames - (60 * chunk * 44100) / 48000) < 4, `frames ${frames}`);
+    assert.ok(sizes.every((n) => n <= Math.ceil((chunk * 44100) / 48000)), `no burst: ${sizes.slice(0, 3)}`);
+    const total = sizes.reduce((a, b) => a + b, 0);
+    assert.ok(Math.abs(total - ((60 - first) * chunk * 44100) / 48000) < 4, `frames ${total}`);
+  });
+
+  test("sources: inputs, the system-audio shortcut and Resample", () => {
+    const devices = [
+      { index: 0, name: "MacBook Pro Microphone" },
+      { index: 1, name: "BlackHole 16ch" },
+    ];
+    assert.equal(systemAudioDevice(devices)?.index, 1);
+    const sources = inputSources(devices);
+    assert.deepEqual(
+      sources.map((s) => [s.kind, s.source, s.index]),
+      [
+        ["system", "BlackHole 16ch", 1],
+        ["device", "MacBook Pro Microphone", 0],
+        ["device", "BlackHole 16ch", 1],
+        ["resample", "resample", -1],
+      ],
+    );
+    assert.deepEqual(inputSources([]).map((s) => s.kind), ["resample"]);
   });
 });

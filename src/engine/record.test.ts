@@ -5,6 +5,7 @@ import { describe, test } from "node:test";
 import { newProject, type Project } from "../model.ts";
 import { SR } from "./dsp.ts";
 import { Engine, type EngineCommand, type EngineEvent, type FxSlot } from "./engine.ts";
+import { EngineHost } from "./host.ts";
 import { installRecorder, landingMode, recConfigOf, RESAMPLE_SOURCE, type RecCapture, type RecConfig } from "./record.ts";
 
 const BLOCK = 256;
@@ -302,6 +303,15 @@ describe("Sample Record", () => {
     assert.equal(captures(e.drain())[0].stop, "stop");
   });
 
+  test("input queued past about 93 ms is dropped, not delayed", () => {
+    const { e, rec } = setup();
+    for (let k = 0; k < 10; k++) e.apply(cmd({ type: "input", l: new Float32Array(1024).fill(0.1), r: new Float32Array(1024).fill(0.1) }));
+    assert.equal(rec.dropped, 5 * 1024);
+    run(e, 20);
+    e.apply(cmd({ type: "input", l: new Float32Array(1024).fill(0.1), r: new Float32Array(1024).fill(0.1) }));
+    assert.equal(rec.dropped, 5 * 1024, "accepted again once drained");
+  });
+
   test("cancel discards the take and reports idle", () => {
     const { e } = setup();
     e.apply(cmd({ type: "recPad", pad: 0 }));
@@ -317,5 +327,31 @@ describe("Sample Record", () => {
     const p = newProject();
     p.record = { source: "Mic", length: "seq", thresholdDb: -40, monitor: "on", inputFx: true };
     assert.deepEqual(recConfigOf(p, true, 60), { ...p.record, focused: true, maxSeconds: 60 });
+  });
+
+  test("in the worker: input in, a shared-buffer take out", async () => {
+    const host = await EngineHost.start({ mode: "worker", sink: "null" });
+    try {
+      assert.equal(host.mode, "worker");
+      const events: EngineEvent[] = [];
+      host.onEvents((evs) => events.push(...evs));
+      const until = async (ok: () => boolean, what: string) => {
+        for (let t = 0; t < 300 && !ok(); t++) await new Promise((r) => setTimeout(r, 10));
+        assert.ok(ok(), what);
+      };
+      host.send(cmd({ type: "recConfig", source: "mic" }));
+      host.send(cmd({ type: "recPad", pad: 2 }));
+      for (let k = 0; k < 4; k++) host.send(cmd({ type: "input", l: new Float32Array(1024).fill(0.25), r: new Float32Array(1024).fill(0.25) }));
+      await until(() => (host.status.rec?.frames ?? 0) >= 4096, "the worker recorded the input");
+      host.send(cmd({ type: "recStop", how: "pad" }));
+      await until(() => captures(events).length > 0, "a capture event arrived");
+      const [take] = captures(events);
+      assert.equal(take.pad, 2);
+      assert.equal(take.l.length, 4096);
+      assert.equal(take.l[0], 0.25);
+      assert.ok(take.l.buffer instanceof SharedArrayBuffer);
+    } finally {
+      await host.close();
+    }
   });
 });
