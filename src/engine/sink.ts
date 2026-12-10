@@ -3,17 +3,18 @@
 // interleaved s16le stereo 44.1 kHz and reports how many frames it has
 // consumed, which is what paces the engine.
 //
-// TERM_MPC_SINK: auto (default) | native | ffmpeg | null
+// TERM_MPC_SINK: auto (default) | native | ffmpeg | null | file:<path>
 // TERM_MPC_SINK_BIN: an already-built helper to run instead of compiling one
 import { spawnSync, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync, writeSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { isMainThread } from "node:worker_threads";
 import { spawnResident } from "../proc.ts";
 import { SR } from "./dsp.ts";
 
-export type SinkKind = "native" | "ffmpeg" | "null" | "none";
+export type SinkKind = "native" | "ffmpeg" | "file" | "null" | "none";
 
 export interface Sink {
   /** "none" means every real sink failed and this one discards audio. */
@@ -83,6 +84,66 @@ export function nullSink(kind: "null" | "none" = "null", error: string | null = 
     write() {},
     consumed: clock(),
     close: () => Promise.resolve(),
+    onExit() {},
+  };
+}
+
+export interface FileStamp {
+  format: "s16le";
+  sampleRate: number;
+  channels: 2;
+  /** Wall clock (ms since the epoch) at frame 0: frame n is due at startEpochMs + n / sampleRate * 1000. */
+  startEpochMs: number;
+  /** The engine's target lead: a hit lands this many frames after it was sent. */
+  leadFrames: number;
+  /** True when the engine rendering into it runs in a worker thread. */
+  worker: boolean;
+  /** Written on close: frames in the file and the wall clock then. */
+  frames?: number;
+  endEpochMs?: number;
+}
+
+/**
+ * Captures the output stream to `path` instead of a device, paced by the wall
+ * clock like the null sink. Writes are synchronous, so the file is complete up
+ * to the last block even if the process is killed. `<path>.json` holds the
+ * start stamp, which lines the capture up with anything else timed by the clock.
+ */
+export function fileSink(path: string, leadFrames = 0): Sink {
+  const fd = openSync(path, "w");
+  const stampPath = `${path}.json`;
+  const stamp: FileStamp = { format: "s16le", sampleRate: SR, channels: 2, startEpochMs: Date.now(), leadFrames, worker: !isMainThread };
+  const t0 = performance.now();
+  const writeStamp = () => {
+    writeFileSync(`${stampPath}.tmp`, JSON.stringify(stamp, null, 1));
+    renameSync(`${stampPath}.tmp`, stampPath);
+  };
+  writeStamp();
+  let frames = 0;
+  let open = true;
+  return {
+    kind: "file",
+    deviceFrames: 0,
+    pid: null,
+    error: null,
+    write(chunk: Buffer) {
+      if (!open) return;
+      for (let off = 0; off < chunk.length; ) off += writeSync(fd, chunk, off);
+      frames += chunk.length / 4;
+    },
+    // Never ahead of what was written: after a stall the runner renders the
+    // gap instead of skipping it, so frame n stays at wall-clock time n.
+    consumed: () => Math.min(frames, Math.floor(((performance.now() - t0) * SR) / 1000)),
+    close() {
+      if (open) {
+        open = false;
+        closeSync(fd);
+        stamp.frames = frames;
+        stamp.endEpochMs = Date.now();
+        writeStamp();
+      }
+      return Promise.resolve();
+    },
     onExit() {},
   };
 }
@@ -217,8 +278,15 @@ function startFfmpeg(): Promise<Sink | string> {
 }
 
 /** Opens the preferred sink, falling back as described at the top. */
-export async function openSink(pref = process.env.TERM_MPC_SINK ?? "auto"): Promise<Sink> {
+export async function openSink(pref = process.env.TERM_MPC_SINK ?? "auto", leadFrames = 0): Promise<Sink> {
   if (pref === "null") return nullSink("null");
+  if (pref.startsWith("file:")) {
+    try {
+      return fileSink(pref.slice(5), leadFrames);
+    } catch (err) {
+      return nullSink("none", `file sink: ${(err as Error).message}`);
+    }
+  }
   const errors: string[] = [];
   if (pref === "auto" || pref === "native") {
     const override = process.env.TERM_MPC_SINK_BIN;

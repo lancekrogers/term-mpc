@@ -125,7 +125,7 @@ export class Runner {
   private renderBlock(frames = BLOCK): void {
     const { l, r } = this;
     this.engine.process(l, r, frames);
-    if (this.sink.kind === "native" || this.sink.kind === "ffmpeg") {
+    if (this.sink.kind !== "null" && this.sink.kind !== "none") {
       const pcm = new Int16Array(frames * 2);
       for (let i = 0; i < frames; i++) {
         const a = l[i] > 1 ? 1 : l[i] < -1 ? -1 : l[i];

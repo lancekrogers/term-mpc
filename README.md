@@ -309,7 +309,7 @@ termination signal kills the rest. `npm run test:pty` checks that SIGTERM and
 
 | Variable | Default | Effect |
 | --- | --- | --- |
-| `TERM_MPC_SINK` | `auto` | `native`, `ffmpeg` or `null` to force a sink |
+| `TERM_MPC_SINK` | `auto` | `native`, `ffmpeg` or `null` to force a sink; `file:<path>` writes the stream to a file (s16le, 44.1 kHz stereo, paced by the clock) with its start time in `<path>.json` |
 | `TERM_MPC_SINK_BIN` | | an already-built helper to use instead of compiling one |
 | `TERM_MPC_CACHE_DIR` | `~/Library/Caches/term-mpc` | where the compiled helper is kept |
 | `TERM_MPC_LEAD_FRAMES` | `1024` | frames queued ahead of the device (latency vs dropouts) |
