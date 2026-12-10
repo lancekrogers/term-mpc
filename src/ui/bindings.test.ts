@@ -92,3 +92,16 @@ test("the encoder, its push and -/+ work on every screen", () => {
     }
   }
 });
+
+test("the README key tables match the binding table", () => {
+  const readme = readFileSync(join(UI, "..", "..", "README.md"), "utf8");
+  const keys = readme.slice(readme.indexOf("## Keys"), readme.indexOf("## Screens"));
+  const rows = keys.split("\n").filter((l) => l.startsWith("|"));
+  const shown = (k: string) => "`" + k.replace(/\bleft\b/, "←").replace(/\bright\b/, "→").replace(/^up$/, "↑").replace(/^down$/, "↓").replace(/^escape$/, "esc") + "`";
+  for (const b of BINDINGS) {
+    const all = [...b.keys, ...(b.shiftKeys ?? []), ...Object.values(b.turn ?? {}).flat()];
+    const names = [b.label, b.shiftLabel].filter((n): n is string => !!n);
+    const row = rows.find((r) => names.some((n) => r.includes(n)) && all.every((k) => r.includes(shown(k))));
+    assert.ok(row, `${b.id}: no README row names ${names.join("/")} with ${all.map(shown).join(" ")}`);
+  }
+});

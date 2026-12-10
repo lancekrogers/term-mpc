@@ -1,183 +1,378 @@
 # term-mpc
 
-A terminal take on the **Akai MPC Sample** workflow: sixteen pads, eight
-sequences, chopping, sampling, and a song list — laid out like the hardware,
-with the screen above the pads.
+A terminal take on the **Akai MPC Sample**: sixteen pads in eight banks, 128
+sequences, chopping, sampling, a song list, Pad FX, Flex Beat, Knob FX and the
+compressor, laid out like the hardware, with the screen above the pads. Sound
+comes from a resident audio engine that renders every voice, effect and the
+sequencer itself, so a hit costs no process start.
+
+`PARITY.md` goes through the user guide behaviour by behaviour: what matches,
+what is approximated and how, and what proves each one.
+
+## Requirements
+
+- macOS and Node 24. Node runs the TypeScript directly; there is no build step.
+- `cc` (the Xcode Command Line Tools). The first launch compiles the small
+  CoreAudio helper in `native/sink.c` and caches it in
+  `~/Library/Caches/term-mpc`.
+- `ffmpeg`. It captures audio input (avfoundation), converts mp3, aif, flac and
+  ogg files, and is the fallback output.
+
+## Running
+
+```sh
+npm install
+npm start                                                    # the device
+npm test                                                     # engine, model and interface tests
+npm run test:pty                                             # launch, quit and signal handling in a real pty
+TERM_MPC_SMOKE=1 node --experimental-strip-types src/app.ts  # headless smoke: drives every screen, prints the checks
+```
+
+The smoke and the tests never open an audio device. To keep a smoke run away
+from your own projects, point it at a scratch folder:
+
+```sh
+TERM_MPC_SINK=null TERM_MPC_STATE=/tmp/mpc/state.json TERM_MPC_RECORD_DIR=/tmp/mpc/rec \
+  TERM_MPC_PROJECTS_DIR=/tmp/mpc/projects TERM_MPC_SMOKE=1 node --experimental-strip-types src/app.ts
+```
+
+`TERM_MPC_COLS` and `TERM_MPC_ROWS` set the smoke's terminal size (default
+100x40). At 80x24 it checks the compact console.
 
 ## The device
 
-With a large terminal (≥ 88×36) term-mpc draws the **whole MPC Sample layout**:
-the top band (AKAI, the MAIN VOLUME slider, the B1-B3 function buttons and a
-large SCREEN), the MODE buttons on the left, the K1-K3 sliders and the 4×4 pad
-grid in the middle (with the hardware's shift labels printed between the rows),
-the PAD PLAY buttons and the sampler/transport on the right, and the LEVEL fader
-plus ERASE/NOTE REP on the left. It **scales with the window** — a taller
-terminal gets a bigger screen and taller pads instead of empty space.
+With a large terminal (≥ 88×36), term-mpc draws the **whole MPC Sample layout**:
+
+- the top band: AKAI, the MAIN VOLUME slider with the bank letter, the B1-B3
+  function buttons and a large SCREEN
+- the MODE buttons on the left, with the fader, ERASE and NOTE REPEAT
+- K1-K3 and the 4×4 pad grid in the middle, with the hardware's SHIFT labels
+  printed under each pad row
+- the PAD PLAY buttons and the record/transport buttons on the right
+- L/R meters, which become an IN meter while Sample Record or Input Config is open or a take is running
+
+It **scales with the window**: a taller terminal gets a bigger screen and
+taller pads instead of empty space. Smaller terminals get a compact console:
+the same screen, a pad grid and the same keys, without the panel.
 
 **Every control is clickable, and the sliders are draggable**: press and drag
-the K1-K3 sliders, the MAIN volume and the LEVEL fader. The key printed on each
-button is its shortcut.
-
-Colour follows **your terminal's palette** (ANSI colours, default background) —
-no baked-in theme — and a fill is used only for a hit or the one active control,
-so nothing glares.
-
-The screen is drawn as the hardware panel (in a terminal of at least 88x36):
-mode buttons on the left, SHIFT / PAD BANK / ERASE / transport on the right,
-B1-B3 above the screen, K1-K3 below it, the fader, MAIN VOLUME with the bank
-letter, L/R meters and the 16 pads. Every button shows its key and, in red,
-its SHIFT function. Smaller terminals get a compact console with the same keys.
-Controls whose screens have not been built yet open a placeholder that says so.
+K1-K3, MAIN VOLUME and the fader. Each button shows its key and, in red, its
+SHIFT function. Colour follows **your terminal's palette** (ANSI colours,
+default background), and a fill is used only for a hit or an active control,
+so nothing glares. A pad's colour follows its sample, its label is
+the sample name, and small tags mark Mute (M), Loop (L), Reverse (R) and Note On (H).
 
 The bottom line always shows what K1-K3, B1-B3, the encoder and -/+ do on the
 current screen; `?` lists every key, page by page.
 
 ## Keys
 
-| Control | Key | SHIFT |
+The panel controls, from the binding table in `src/ui/bindings.ts` (a test
+checks this table against it):
+
+| Control | Key | SHIFT | SHIFT key |
+| --- | --- | --- | --- |
+| SAMPLE | `f1` | INPUT CONFIG | `shift+f1` |
+| SEQ | `f2` | STEP EDIT | `shift+f2` |
+| PAD FX | `f3` | FLEX BEAT | `shift+f3` |
+| KNOB FX | `f4` | FX SELECT | `shift+f4` |
+| CHOP | `5` `f5` | NOTE ON | `%` `shift+f5` |
+| LOOP | `g` `f6` | REVERSE | `G` `shift+f6` |
+| MUTE | `m` `f7` | UNMUTE ALL | `M` `shift+f7` |
+| 16 LEVELS | `6` `f8` | TYPE | `^` `shift+f8` |
+| SAMPLE REC | `f9` `ctrl+e` | RECALL | `shift+f9` |
+| SEQ REC | `f10` `ctrl+r` | RECALL | `shift+f10` |
+| PLAY | `p` | CONTINUE | `P` |
+| STOP (twice quickly: all audio off) | `.` | | |
+| PLAY/STOP | `space` | CONTINUE | `shift+space` |
+| ERASE | `backspace` | COPY | `shift+backspace` |
+| NOTE REPEAT | `n` | TRIPLET | `N` |
+| PAD BANK | `b` | PREV BANK | `B` |
+| SAMPLE SEL | `;` | SAVE SAMPLE | `:` |
+| TAP TEMPO | `t` | METRO | `T` |
+| SHIFT (sticky: tap, then the control) | `tab` `shift+tab` | | |
+| − | `-` `↓` | UNDO | `_` `ctrl+z` |
+| + | `=` `↑` | REDO | `+` `ctrl+y` |
+| B1 · B2 · B3 | `7` · `8` · `9` | | `&` · `*` · `(` |
+| K1 (turn up / down) | `y` / `h` | | `Y` / `H` |
+| K2 (turn up / down) | `u` / `j` | | `U` / `J` |
+| K3 (turn up / down) | `i` / `k` | | `I` / `K` |
+| FADER (up / down) | `o` / `l` | | |
+| ENCODER (turn / push) | `→` / `←` · `enter` | | `shift+→` / `shift+←` · `shift+enter` |
+| MAIN VOLUME (up / down) | `]` / `[` | | |
+
+The pads, numbered as on the hardware (pad 1 bottom-left), with the function
+printed under each:
+
+| Pad | Key | SHIFT | SHIFT key |
+| --- | --- | --- | --- |
+| 13 14 15 16 | `1` `2` `3` `4` | TRIM SAMPLE · TIME CORRECT · WARP · PROJECT | `!` `@` `#` `$` |
+| 9 10 11 12 | `q` `w` `e` `r` | FADER · REC QUANTIZE · RESAMPLE · SONG | `Q` `W` `E` `R` |
+| 5 6 7 8 | `a` `s` `d` `f` | COMPRESSOR · HALF SPEED · DOUBLE SPEED · MIDI CONFIG | `A` `S` `D` `F` |
+| 1 2 3 4 | `z` `x` `c` `v` | FULL LEVEL · HALF SEQ · DOUBLE SEQ · COUNT-IN | `Z` `X` `C` `V` |
+
+And the app's own keys:
+
+| Control | Key | Does |
 | --- | --- | --- |
-| Pads 1-16 (pad 1 bottom-left) | `z x c v` / `a s d f` / `q w e r` / `1 2 3 4` | the pad's printed SHIFT function (`Z`… or `tab` then the pad) |
-| SHIFT | `tab` (sticky) | |
-| SAMPLE · SEQ · PAD FX · KNOB FX | `F1` `F2` `F3` `F4` | INPUT CONFIG · STEP EDIT · FLEX BEAT · FX SELECT |
-| CHOP · LOOP · MUTE · 16 LEVELS | `5`/`F5` `g`/`F6` `m`/`F7` `6`/`F8` | NOTE ON · REVERSE · UNMUTE ALL · TYPE |
-| SAMPLE RECORD · SEQ RECORD | `F9` / `ctrl+e` · `F10` / `ctrl+r` | RECALL |
-| PLAY · STOP · play/stop | `p` · `.` (twice: all off) · `space` | CONTINUE |
-| ERASE · NOTE REPEAT | `backspace` · `n` | COPY · TRIPLET |
-| PAD BANK · SAMPLE SELECT · TAP TEMPO | `b` · `;` · `t` | PREV BANK · SAVE SAMPLE · METRO |
-| B1 B2 B3 | `7` `8` `9` | |
-| K1 K2 K3 | `y`/`h` `u`/`j` `i`/`k` | upper case |
-| fader · encoder · MAIN VOLUME | `o`/`l` · `←`/`→` + `enter` · `]`/`[` | |
-| - / + | `-` `=` (or `↓` `↑`) | UNDO / REDO (also `ctrl+z` / `ctrl+y`) |
+| HELP | `?` | every key, page by page |
+| BACK | `esc` | close / disarm / back to SAMPLE |
+| SAVE | `ctrl+s` | save the project now (it also auto-saves) |
+| RELOAD | `ctrl+o` | reload the project from disk |
+| INPUT TEST | `ctrl+t` | play a sound and check the input hears it |
+| INPUT | `ctrl+d` | choose the input device |
+| QUIT | `ctrl+c` `ctrl+q` | quit (saves) |
 
-SHIFT, ERASE and the other modifiers act while held where the terminal reports
-key release (kitty keyboard protocol) and always work as one-shot toggles: press
-ERASE, then a pad. `esc` goes back, `ctrl+s` saves, `ctrl+c` quits (the project
-also saves on exit).
+**SHIFT and the other modifiers** (ERASE, MUTE, NOTE REPEAT, PAD BANK, TAP
+TEMPO, SAMPLE, SEQ) behave as follows:
+- They act while held where the terminal reports key release (kitty keyboard
+  protocol).
+- Everywhere they also work as one-shot toggles: press ERASE, then a pad.
+- A key with no release report counts as held for about half a second.
+- Holding one with the mouse always works.
 
-Mouse: click a pad higher for a harder hit; drag on it for pressure; drag a knob
-or slider; the wheel turns whatever is under the pointer.
+**Mouse:**
+- Click a pad higher for a harder hit, and drag on it for pressure (Pad FX
+  amount).
+- Drag a knob or slider.
+- The wheel turns whatever is under the pointer.
+
+Knobs and the fader follow the takeover mode set in MIDI CONFIG (Pickup, Scaled
+or Instant) when dragged. An arrow beside the control points toward the
+parameter's value until the control catches it. Keys always change the value
+directly.
+
+## Screens
+
+| Screen | Open with | What it does |
+| --- | --- | --- |
+| SAMPLE | `f1` | waveform with Start/End/Loop markers; B1 Trim/Mix/Amp Env, B2 Tune/Play, B3 Filter/Filt Env pages; SHIFT+B1 Loop Lock, SHIFT+B2 Normalize |
+| CHOP | `5` | Threshold, Regions 4/8/16 or Manual; pads play slices; SHIFT+B1 Extract, B2 Split, B3 Merge |
+| SAMPLE RECORD | `f9` | Source, Rec Length (Free/Seq), Threshold, Monitor; tap a pad to record |
+| INPUT CONFIG | `shift+f1` | source, threshold, monitor, Rec Input Effects |
+| SAMPLE SELECT | `;` | browse `samples/` and the USER tree; B3 auto-preview |
+| SEQ | `f2` | pads pick sequences; length, Q, swing, BPM window, SEQ/GBL tempo, Rec Quantize |
+| STEP EDIT | `shift+f2` | step at Q, pick an event, fader nudges it, K3 velocity |
+| TIME CORRECT | `@` | quantize, shift and swing chosen pads |
+| SONG | `R` | a list of sequences; play it, export it as audio or as one sequence |
+| PAD FX | `f3` | 16 performance effects on the pads, B1 Latch, up to four at once |
+| FLEX BEAT | `shift+f3` | 15 time effects on the playing sequence, pad 1 Empty |
+| KNOB FX / FX SELECT | `f4` / `shift+f4` | the guide's 26 effects (28 entries: three reverb sizes) on K1-K3; pick the effect and the pads it affects |
+| COMPRESSOR | `A` | Attack, Release, Amount, In Boost, Color, Bypass |
+| FADER | `Q` | pick what the fader controls, or turn it off |
+| RESAMPLE | `E` | render the current sequence onto a pad |
+| MIDI CONFIG | `F` | takeover modes, Reset Settings, Reset Data |
+| PROJECT | `$` | Load (Demos, Kits, User), Save, New Project |
 
 ## Making a beat
 
-1. `F2` (SEQ): the pads pick sequences (PAD BANK reaches all 128); while
-   playing, a picked sequence is queued. Hold `F2` and press `F1` for
-   Sample/Seq mode (pads play samples, the Sequence display stays).
-2. `F10` arms recording (the pads play samples), `space` plays and records;
-   `F10` again keeps playing, `.` stops. B1 opens the BPM window (`enter`
-   switches whole/decimal, B1 closes it), B2 SEQ/GBL tempo, B3 Rec Quantize.
-3. SHIFT+SEQ (`tab` `F2`) is Step Edit: `←`/`→` step at Q, `-`/`=` or a pad
-   picks an event, the fader (`o`/`l`) nudges it, K3 sets its velocity.
-4. SHIFT+pad 14 (`@`) is Time Correct: pads (or B2 all), K1 Q, K2 Shift,
-   K3 Swing, B3 Do It.
-5. SHIFT+pad 12 (`R`) opens SONG: pads pick a sequence, B3 inserts it,
-   `p` plays from the top, `P` from the highlight; B1 exports it as audio
-   (name it with the encoder, B3 Do It) or as one long sequence.
+1. **Pick a sequence.** Press `f2` (SEQ): the pads pick sequences, and PAD
+   BANK reaches all 128. While playing, a picked sequence is queued and its
+   pad blinks until it starts. Hold `f2` and press `f1` for Sample/Seq mode:
+   the pads play samples while the Sequence display stays.
+2. **Record.** `f10` arms recording (the pads play samples). `space` plays
+   and records. `f10` again keeps playing, and `.` stops.
+   - B1 opens the BPM window: `enter` switches whole/decimal, and B1 closes it.
+   - B2 switches between SEQ and GBL tempo.
+   - B3 turns Rec Quantize on or off.
+3. **Edit steps.** SHIFT+SEQ (`tab` `f2`) is Step Edit: `←`/`→` step at Q,
+   `-`/`=` or a pad picks an event, the fader (`o`/`l`) nudges it, and K3
+   sets its velocity.
+4. **Fix the timing.** SHIFT+pad 14 (`@`) is Time Correct: pick pads (or B2
+   for all), then K1 Q, K2 Shift, K3 Swing, and B3 Do It.
+5. **Build a song.** SHIFT+pad 12 (`R`) opens SONG.
+   - Pads pick a sequence and B3 inserts it.
+   - `p` plays from the top, and `P` from the highlight.
+   - B1 exports: B2 makes an audio mixdown (type a name, `enter` or B3 to
+     render it) and B3 makes one long sequence in the next free slot.
 
 ## Sampling
 
-SAMPLE RECORD (`F9`) records audio into pads via `ffmpeg`'s avfoundation backend.
-**Tap a pad to start recording into it, tap it again to stop.**
+SAMPLE RECORD (`f9`) records into pads. **Tap a pad to start recording into
+it, tap it again to stop**:
+- STOP also stops and keeps you in Sample Record.
+- SAMPLE RECORD stops and returns to Sample Mode with the take selected.
+- Tapping other pads while recording drops chop points.
 
-- Recordings are saved to `recordings/` (shown on the RECORD screen); override
-  the folder with `TERM_MPC_RECORD_DIR`. Recording into a pad replaces that
-  pad's sample (the file is kept, and the pad points at it in `state.json`).
-- Press SHIFT+SAMPLE (`tab` then `F1`), or tap a pad when no input is chosen, to open the **input picker**;
-  the choice is saved in `state.json`. `TERM_MPC_INPUT=':3'` preselects a
+The engine does the recording, so a take lines up with what you hear. Each
+take is saved as a 24-bit WAV.
+
+- **K1 Source** picks one of:
+  - one of the Mac's input devices, captured with `ffmpeg`'s avfoundation
+    backend at the device's native rate
+  - the system-audio shortcut
+  - **Resample**, which records the engine's own output.
+
+  `ctrl+d` opens the device picker, and `TERM_MPC_INPUT=':3'` preselects a
   device by index.
+- **K2 Rec Length** is `FREE` (up to 30 s) or `SEQ` (one pass of the current
+  sequence). With SEQ, recording waits for the end of the loop if the
+  sequence is playing.
+- **K3 Threshold** (−96 to 0 dB): recording starts when the input crosses
+  it, and the icon in the corner lights while it is above. −96 starts at once.
+- **B1 Monitor** is Off, Auto or On.
+- **SHIFT+SAMPLE RECORD Recall** puts the last 25 s of the source on the next
+  free pad. A device's audio is kept only while it is being listened to:
+  with Sample Record or Input Config open, Monitor On, or a take running.
+- **SHIFT+pad 11 (`E`) Resample** renders the current sequence offline onto
+  the pad you choose.
 - **`ctrl+t` tests the input**: it plays a sound and listens on the chosen
-  device, then reports the level (`input test OK — [5] … heard it` or
-  `SILENT …`). Use it to confirm a device before recording.
+  device, then reports the level (`input test OK … heard it` or `SILENT …`).
+  Use it to confirm a device before recording.
 - **Routing matters for system audio.** If your output goes straight to your
-  speakers (on this machine it does — “Studio Display Speakers”), then *no*
-  loopback device carries any audio, so recording eqMac/Background Music/
-  BlackHole gives silence. Route the output through the loopback first: in
-  **Audio MIDI Setup** create a **Multi-Output Device** (BlackHole 16ch + your
-  speakers) and select it, or run **eqMac / Background Music**. Then pick that
-  device and `ctrl+t` should hear it.
-- **LENGTH** is `FREE` (up to 30 s) or `SEQ` (the current sequence's length) —
-  K1 sets it. Recording auto-stops at that length, or tap the pad again.
+  speakers, *no* loopback device carries any audio, so recording eqMac,
+  Background Music or BlackHole gives silence. Route the output through the
+  loopback first: in **Audio MIDI Setup**, create a **Multi-Output Device**
+  (BlackHole 16ch + your speakers) and select it, or run **eqMac /
+  Background Music**. Then pick that device, and `ctrl+t` should hear it.
 - macOS asks for microphone permission the first time.
 
-Capture streams the device's **native** rate straight to the app, which writes a
-correct WAV and labels it with the rate it measures from the capture. That avoids
-a subtle ffmpeg trap: forcing `-ar 44100` against a device that misreports its
-rate (the Studio Display Microphone claims 96 kHz but runs ~44.1 kHz) resamples
-against the wrong rate and time-compresses the result. Stopping kills the capture
-and writes the file in Node, so it is immediate and never leaves the mic held.
-
-Tip: pick a real audio interface (e.g. a Volt) rather than a display/voice mic —
-those are processed and tend to sound dull.
+Tip: pick a real audio interface rather than a display or voice mic. Those
+are processed and tend to sound dull.
 
 ## Projects and the sample browser
 
-Projects live in `projects/<name>/project.json` (override the folder with
-`TERM_MPC_PROJECTS_DIR`), with the samples they use in `projects/<name>/samples/`.
-The current project auto-saves in the background and on quit, and the last one
-opened reopens at launch; an unsaved project (New Project, a demo, a kit) is kept
-in `projects/.working/` until Save Project names it. A first launch with an old
-`state.json` and no projects imports it once as a named project (the file is left
-alone); a launch with neither opens a copy of the demo. Recordings go into the current project's `samples/` folder unless
-`TERM_MPC_RECORD_DIR` names one.
+Projects live in `projects/<name>/project.json`, beside the samples they use in
+`projects/<name>/samples/`:
+- **Saving.** The current project auto-saves in the background and on quit.
+  Takes go into its `samples/` folder unless `TERM_MPC_RECORD_DIR` names one.
+- **Unsaved projects.** A New Project, a demo or a kit stays in
+  `projects/.working/` until Save Project names it.
+- **Launch.** The last project opened reopens. A first launch with an old
+  `state.json` and no projects imports it once as a named project (the file
+  is left alone). A launch with neither opens a copy of the demo.
 
-SHIFT+PAD 16 (`$`) opens PROJECT: **Load Project** (Demos, Kits, User; in Kits
-the encoder push loads the kit with its sequences and B3 LOAD KIT only its pads
-and samples), **Save Project** (type a name: ⏎ saves, esc cancels; the encoder,
--/+ and B1-B3 work as on the hardware) and **New Project** (B3 confirms).
-Saving copies every sample the project uses from outside the shipped `samples/`
-and `content/` into its folder. Demos and kits ship read-only in `content/`.
+SHIFT+PAD 16 (`$`) opens PROJECT:
+- **Load Project** has Demos, Kits and User. In Kits, the encoder push loads
+  the kit with its sequences, and B3 LOAD KIT loads only its pads and samples.
+- **Save Project** asks for a name. Type it, or use the encoder, -/+ and
+  B1-B3 as on the hardware. `enter` saves and `esc` cancels.
+- **New Project** clears the project after B3 confirms.
 
-SAMPLE SELECT (`;`) browses folders: the encoder (or ↑/↓) moves, push opens a
-folder or loads the file into the selected pad, B1 goes back, B2 switches between
-INTERNAL (`samples/`) and USER (this project's samples, `~/Music/term-mpc` or
-`TERM_MPC_SAMPLES_DIR`, other projects), B3 turns auto-preview on/off. WAV files
-are used in place; mp3, aif/aiff, flac and ogg are converted once to a WAV in
-the project's samples.
+Saving copies every sample the project uses from outside the shipped
+`samples/` and `content/` into its folder. Demos and kits ship read-only in
+`content/`.
 
-`ctrl+s` saves and `ctrl+o` reloads the current project. `TERM_MPC_STATE`
-names a single project file instead of the projects folder (no import, no
-last-opened pointer) — useful for keeping tests away from your real projects.
+SAMPLE SELECT (`;`) browses folders:
+- The encoder (or `↑`/`↓`) moves. A push opens a folder, or loads the file
+  into the selected pad.
+- B1 goes back.
+- B2 switches between INTERNAL (`samples/`) and USER: this project's samples,
+  `~/Music/term-mpc` (or `TERM_MPC_SAMPLES_DIR`) and other projects.
+- B3 turns auto-preview on or off.
+
+WAV files are used in place. mp3, aif/aiff, flac and ogg are converted once to
+a WAV in the project's samples. SHIFT+SAMPLE SELECT (`:`) saves the selected
+sample under a new name.
+
+MIDI CONFIG (SHIFT+PAD 8, `F`) has two resets, each behind B3 YES / B1 NO:
+- **Reset Settings** returns the takeover modes, the input device and the
+  intro to their defaults.
+- **Reset Data** deletes only what the app wrote: the projects, the takes in
+  the record folder and the old `state.json`. It never touches `samples/`,
+  `content/` or your user sample folder.
+
+| Where | What |
+| --- | --- |
+| `projects/` (`TERM_MPC_PROJECTS_DIR`) | saved projects, `.working/`, `settings.json` (the last-opened project and app settings) |
+| `recordings/` or the project's `samples/` (`TERM_MPC_RECORD_DIR`) | takes, trims, normalized and resampled audio |
+| `~/Music/term-mpc` (`TERM_MPC_SAMPLES_DIR`) | your own samples, shown in the USER tree |
+| `samples/`, `content/` | shipped one-shots, demos and kits (read-only) |
+| `state.json` (`TERM_MPC_STATE`) | the old single-file project. `TERM_MPC_STATE` also names a single project file to use instead of the projects folder (no import, no last-opened pointer), which keeps tests away from your projects |
 
 ## Audio
 
-One-shot playback uses `afplay` (macOS) — one process per hit, inherently
-polyphonic. TUNE, LEVEL and the trim END are instant `afplay` flags; the START
-offset and FILTER pre-render a segment through `ffmpeg` into a cache. Requires
-`afplay` and `ffmpeg` on `PATH` (override with `TERM_MPC_FFMPEG`).
+A resident engine renders everything at 44.1 kHz in a worker thread:
+- every voice, with its envelopes, filter and time-stretch
+- the sequencer, the metronome and Note Repeat
+- Pad FX, Flex Beat, Knob FX and the compressor.
 
-Every child process is tracked in `src/proc.ts` so it can never outlive the
-app or pile up: at most 64 at a time (the oldest is killed to make room), a
-child still alive past its expected end is assumed wedged in the audio output
-and killed, and exit — quit, crash, or any termination signal — kills
-everything. Quitting or killing term-mpc leaves no `afplay` behind. Overrides:
-`TERM_MPC_MAX_PROCS`, `TERM_MPC_STUCK_MS`, `TERM_MPC_AFPLAY`.
+The engine also does the sample recording and offline rendering. The main
+thread only posts hits and edits to it.
 
-Run the lifecycle tests with `npm test`; they use a fake `afplay`, so no audio
-hardware is involved.
+Output goes to the first sink that works:
 
-## Running
+1. the **native CoreAudio helper** (`native/sink.c`, compiled with `cc` on
+   first use)
+2. **`ffmpeg`'s audiotoolbox output**
+3. a **null** sink that discards audio.
 
-```sh
-npm start                                                    # interactive
-TERM_MPC_SMOKE=1 node --experimental-strip-types src/app.ts  # headless smoke
-node --experimental-strip-types src/spike.ts                 # audio one-shot spike
-```
+If the engine cannot start at all, or no real sink opens, hits fall back to
+one `afplay` process per hit. That fallback plays plain one-shots without
+effects or live tone controls. The help page (`?`) names the sink in use and
+says when it is on the fallback.
 
-`npm run build` compiles a native binary with `scriptc` (needs clang + a linker).
+Every child process is tracked in `src/proc.ts` so none can outlive the app:
+at most 64 at a time, wedged ones are killed, and quit, a crash or any
+termination signal kills the rest. `npm run test:pty` checks that SIGTERM and
+`ctrl+c` both leave no sink behind.
+
+| Variable | Default | Effect |
+| --- | --- | --- |
+| `TERM_MPC_SINK` | `auto` | `native`, `ffmpeg` or `null` to force a sink |
+| `TERM_MPC_SINK_BIN` | | an already-built helper to use instead of compiling one |
+| `TERM_MPC_CACHE_DIR` | `~/Library/Caches/term-mpc` | where the compiled helper is kept |
+| `TERM_MPC_LEAD_FRAMES` | `1024` | frames queued ahead of the device (latency vs dropouts) |
+| `TERM_MPC_ENGINE` | worker | `inline` runs the engine on the main thread |
+| `TERM_MPC_FFMPEG` / `TERM_MPC_AFPLAY` | on `PATH` | the tools to run |
+| `TERM_MPC_INPUT` | | preselect an input device by index (`:3`) |
+| `TERM_MPC_MAX_REC_SEC` | `30` | the Free recording cap |
+| `TERM_MPC_MAX_PROCS`, `TERM_MPC_STUCK_MS` | `64`, `3000` | child-process cap and the wedge watchdog (ms past a child's expected end) |
+
+## Differences from the hardware
+
+`PARITY.md` lists every one. The main ones:
+
+- **Keys have no velocity or aftertouch.** A key hit is velocity 100 (127 with
+  FULL LEVEL). Use the mouse for velocity (click height) and pressure (drag).
+- **Holds need key-release reports.** Held buttons, Note On pads and
+  hold-to-engage work as on the hardware only in terminals that report key
+  release (kitty). Elsewhere a modifier is a one-shot toggle or a short held
+  window, and the mouse can hold anything.
+- **Knobs and the fader are relative on keys.** Takeover and its arrows apply
+  to mouse drags. The fader has no LED.
+- **COPY completes differently.** It finishes with a second ERASE or an
+  encoder push instead of on releasing SHIFT+COPY.
+- **The BPM window toggles.** B1 opens it and a second B1 closes it.
+- **Inputs, MIDI and storage.** Inputs are the Mac's devices plus Resample.
+  There is no REC GAIN, no MIDI or CV, no microSD, and no battery.
+- **MIDI CONFIG** holds only the takeover settings and the two resets.
+- **Flex Beat's 15 effects are our own choice.** The guide does not name them.
+- **Not built yet:**
+  - There is no Shift icon on the display.
+  - Buttons that do nothing in the current mode are not drawn dark.
+
+## Needs a listening check
+
+The automated checks run with the null sink, synthetic input and a headless
+terminal, so these are unverified until someone listens. Exact steps are in
+`PARITY.md` under "Needs a listening check":
+
+1. Latency of the CoreAudio sink (try `TERM_MPC_LEAD_FRAMES` 512 and 2048).
+2. Effect tone: Pad FX, Knob FX, the compressor.
+3. Time-stretch quality at 50 %, 200 % and Seq warp.
+4. Live input capture from a real device, with threshold and Recall.
+5. Key release in kitty against Terminal.app or iTerm2: MUTE hold, Note On
+   pads, and SHIFT as `tab` then a key.
 
 ## Source
 
-| File | Purpose |
+| Path | Purpose |
 | --- | --- |
-| `src/app.ts` | The TUI: modes, state, input, drawing |
-| `src/wav.ts` | WAV parsing + peak envelope for the waveform |
-| `src/audio.ts` | afplay/ffmpeg playback engine |
-| `src/sampler.ts` | Audio-input capture (ffmpeg avfoundation → WAV) |
-| `samples/` | Synthesized drum one-shots (kick, snare, hihat, clap, tick) |
-| `content/` | Read-only demo project and kits |
-| `projects/`, `recordings/`, `state.json` | Saved projects, captured samples, the old single-file project (gitignored) |
+| `src/app.ts` | Startup: the engine, the project, the TUI loop, shutdown |
+| `src/ui/` | The interface: binding table, controls and modifiers, screens, chassis and compact console, the headless smoke |
+| `src/engine/` | The audio engine: voices, sequencer, recorder, effects, offline render, sinks, worker host |
+| `src/link.ts` | Keeps the engine in step with the project and brings recorded events back |
+| `src/model.ts`, `src/seqedit.ts`, `src/chop.ts`, `src/sampleedit.ts` | The project model and its pure edits |
+| `src/projects.ts` | Project folders, import, auto-save, Reset Data |
+| `src/sampler.ts`, `src/audiofile.ts`, `src/wav.ts` | Input capture, file decoding, WAV reading and writing |
+| `src/audio.ts`, `src/proc.ts` | The `afplay` fallback and child-process tracking |
+| `native/sink.c` | The CoreAudio output helper |
+| `samples/`, `content/` | Synthesized one-shots; read-only demo project and kits |
+| `scripts/lifecycle-pty.py` | The pty lifecycle test |
 
 ## Reference Documents
 
-- Per-device feature breakdown: `workflow/explore/explore-vercel-tui-library/SAMPLER-RESEARCH.md`
-- Akai *MPC Sample User Guide* (v1.0) drove this interface (SAMPLE / CHOP /
-  RECORD / SEQ / SONG, trim page, chop types, sequence/song model).
+- `PARITY.md`: the device against the user guide, row by row.
+- `SPIKE-RESULTS.md`: the original afplay spike and why it was replaced.
+- Akai *MPC Sample User Guide* (v1.3.0) drove this interface.
