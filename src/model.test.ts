@@ -282,7 +282,12 @@ test("halfSpeed doubles ticks, durations and bars; doubleSpeed halves them", () 
   const one = doubleSpeed(seqOf(1, [note(960, 0, 100, 1)]), TS);
   assert.equal(one.bars, 1, "never under one bar");
   assert.deepEqual([one.events[0].tick, one.events[0].dur], [480, 1]);
-  assert.equal(halfSpeed(seqOf(128, [note(3840 * 100)]), TS).events.length, 0, "events pushed past 128 bars are dropped");
+  const long = halfSpeed(seqOf(128, [note(3840 * 100), note(3840 * 127 + 10, 0, 100, 960)]), TS);
+  assert.equal(long.bars, 256, "past 128 bars, like a song export");
+  assert.deepEqual(long.events.map((e) => [e.tick, e.dur]), [[3840 * 200, 480], [3840 * 254 + 20, 1920]], "no event is dropped");
+  assert.equal(setBars(long, 4), long, "its length is fixed");
+  const longest = seqOf(2048, [note(0)]);
+  assert.equal(halfSpeed(longest, TS), longest, "the longest sequence cannot double");
 });
 
 test("timeCorrect snaps selected pads to Q, swings, shifts and wraps", () => {

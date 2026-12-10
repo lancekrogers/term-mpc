@@ -76,9 +76,14 @@ export function doubleSeq(seq: Sequence, timeSig: TimeSig): Sequence {
   );
 }
 
-/** SHIFT+PAD 6 Half Speed: every tick and duration doubles, and so does the length (up to 128 bars). */
+/**
+ * SHIFT+PAD 6 Half Speed: every tick and duration doubles, and so does the
+ * length. Past 128 bars the result is like a song export (its length is fixed);
+ * past the longest sequence nothing changes.
+ */
 export function halfSpeed(seq: Sequence, timeSig: TimeSig): Sequence {
-  const bars = Math.min(MAX_BARS, seq.bars * 2);
+  const bars = seq.bars * 2;
+  if (bars > MAX_SEQUENCE_BARS) return seq;
   const max = Math.max(bars, MAX_BARS) * ticksPerBar(timeSig);
   return withEvents(
     seq,

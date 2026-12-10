@@ -499,6 +499,19 @@ describe("note repeat", () => {
     assert.equal(onsets(render(e, SR * 2 - 64)).length, 12);
   });
 
+  test("a repeat held across loop passes while recording records each grid point once and never doubles", () => {
+    const p = project((p) => (p.sequences[0].bars = 1));
+    const e = engineFor(p);
+    e.apply({ type: "noteRepeat", on: true, division: "1/8" });
+    e.apply({ type: "record", on: true });
+    e.apply({ type: "play" });
+    e.apply({ type: "padDown", pad: 0, vel: 100 });
+    const out = onsets(render(e, SR * 6 - 64));
+    assert.equal(out.length, 24, "eight hits per pass over three passes");
+    assert.ok(out.every((o) => o.amp === 1), "no two hits on the same frame");
+    assert.deepEqual(notes(e.drain()).map((n) => n.tick), [0, 480, 960, 1440, 1920, 2400, 2880, 3360]);
+  });
+
   test("swing shifts every second repeat; repeats also run with the transport stopped", () => {
     const p = project((p) => (p.swing = 60));
     const e = engineFor(p);
