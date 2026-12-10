@@ -11,7 +11,7 @@ import { armed } from "../modifiers.ts";
 import { C, type State, clampI, globalPad, seqHasNotes } from "../state.ts";
 import { boxFor } from "./sample.ts";
 import { clearName, deleteChar, moveCursor, nameOf, nameText, nextChar, turnChar } from "./nameentry.ts";
-import { drawPopup, sequenceName, sequencePadLook } from "./seqtools.ts";
+import { drawOverlays, drawPopup, sequenceName, sequencePadLook } from "./seqtools.ts";
 import type { ButtonDef, Screen } from "./types.ts";
 
 function pickSeq(state: State, seq: number): void {
@@ -194,6 +194,7 @@ export function drawSongScreen(state: State, frame: Frame, rect: Rect): void {
     const fill = Math.round(pct * w);
     text(frame, inside.x, inside.y + inside.rows - 1, `RENDER ${"█".repeat(fill)}${"░".repeat(w - fill)} ${Math.round(pct * 100)}%`, { fg: C.play }, inside);
   }
+  drawOverlays(state, frame, inside);
   drawExport(state, frame, inside);
 }
 

@@ -208,6 +208,7 @@ function padPress(state: State, b: Binding, shift: boolean, by: string | null, v
     consume(state, "erase");
     if (state.mode === "chop") removeSlice(state, local);
     else if (state.mode === "stepedit") askErasePadEvents(state, local);
+    else if (state.mode === "song" || state.mode === "timecorrect") state.status = `ERASE + pad does nothing on ${currentScreen(state).title}`;
     else erasePadAction(state, local, held, by);
     return;
   }

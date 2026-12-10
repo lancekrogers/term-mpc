@@ -6,7 +6,7 @@ import { link } from "../ctx.ts";
 import { pushUndo } from "../edit.ts";
 import { BANK_NAMES, C, COLS, ROWS, type State, clamp, colorOf, curSequence, globalPad, padAt } from "../state.ts";
 import { boxFor } from "./sample.ts";
-import { padLabel, qKnob } from "./seqtools.ts";
+import { drawOverlays, padLabel, qKnob } from "./seqtools.ts";
 import { setScreen } from "./index.ts";
 import type { KnobDef, Screen } from "./types.ts";
 
@@ -113,6 +113,7 @@ export const timeCorrectScreen: Screen = {
       }
     }
     if (gridRows < ROWS) text(frame, inside.x + inside.columns - 10, inside.y, `BANK ${BANK_NAMES[state.bank]}`, { fg: C.faint }, inside);
+    drawOverlays(state, frame, inside);
   },
   knobs: (state) => [qKnob(state), shiftKnob(state, 5), swingKnob(state)],
   shiftKnobs: (state) => [null, shiftKnob(state, 1), null],

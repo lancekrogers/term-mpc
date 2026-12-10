@@ -261,10 +261,13 @@ export function setLength(state: State, bars: number): void {
 }
 export { stepBars };
 
-export function setBpm(state: State, bpm: number): void {
+/** Sets the tempo SEQ/GBL points at: the current sequence's own, or the project's. */
+export function setBpm(state: State, bpm: number): number {
   const p = state.project;
-  p.bpm = clamp(Math.round(bpm), 40, 240);
-  curSequence(state).bpm = p.bpm;
+  const v = clamp(Math.round(bpm * 10) / 10, 30, 300);
+  if (p.bpmMode === "seq") curSequence(state).bpm = v;
+  else p.bpm = v;
+  return v;
 }
 
 export function tapTempo(state: State): void {
@@ -281,8 +284,7 @@ export function tapTempo(state: State): void {
     state.status = "tap tempo: too fast";
     return;
   }
-  setBpm(state, 60000 / avg);
-  state.status = `tap tempo: ${state.project.bpm} BPM`;
+  state.status = `tap tempo: ${setBpm(state, 60000 / avg).toFixed(1)} BPM`;
 }
 
 // ---------------------------------------------------------------------------

@@ -16,15 +16,12 @@ import {
   type Pad,
 } from "../../model.ts";
 import { link } from "../ctx.ts";
-import { pushUndo } from "../edit.ts";
+import { pushUndo, setBpm } from "../edit.ts";
 import { armed } from "../modifiers.ts";
 import { BANK_NAMES, C, type State, clamp, clampI, curSequence, globalPad, padName, seqHasNotes } from "../state.ts";
 import { autoField } from "../../engine/timing.ts";
 import type { ButtonDef, KnobDef, PadLook } from "./types.ts";
 import { setScreen } from "./index.ts";
-
-export const BPM_MIN = 30;
-export const BPM_MAX = 300;
 
 // ---- tempo ----
 
@@ -39,9 +36,7 @@ export function tempoText(state: State): string {
 }
 
 export function setTempo(state: State, bpm: number): void {
-  const v = clamp(Math.round(bpm * 10) / 10, BPM_MIN, BPM_MAX);
-  if (state.project.bpmMode === "seq") curSequence(state).bpm = v;
-  else state.project.bpm = v;
+  const v = setBpm(state, bpm);
   state.status = `BPM ${v.toFixed(1)} (${state.project.bpmMode.toUpperCase()})`;
 }
 
@@ -292,23 +287,37 @@ export function faderParam(state: State): AutoParam | null {
   return FADER_PARAM[state.project.fader];
 }
 
+/** Screens whose knobs drive no pad parameter. */
+const NO_PAD_KNOBS = new Set<string>(["seq", "stepedit", "timecorrect", "song"]);
+
 /**
  * The automatable parameter a knob moves on the selected pad, found by
- * turning it and putting everything back.
+ * turning it once (the other way if it is at its end) and putting the whole
+ * project and these screens' state back.
  */
 export function knobParam(state: State, apply: (dir: number) => void, dir: number): AutoParam | null {
-  const pad = state.project.pads[globalPad(state, state.cursor)];
-  if (!pad) return null;
+  if (NO_PAD_KNOBS.has(state.mode)) return null;
+  const g = globalPad(state, state.cursor);
+  const project = state.project;
+  if (!project.pads[g]) return null;
+  const saved = structuredClone(project);
+  const savedJson = JSON.stringify(project);
+  const ui = { ...state.seqUi };
   const status = state.status;
+  let moved: AutoParam | null = null;
   for (const d of [dir || 1, -(dir || 1)]) {
-    const before = structuredClone(pad);
+    const before = structuredClone(project.pads[g]);
     apply(d);
-    const moved = AUTO_PARAMS.find((p) => pad[autoField(p) as keyof Pad] !== before[autoField(p) as keyof Pad]);
-    Object.assign(pad, before);
-    state.status = status;
-    if (moved) return moved;
+    const now = state.project.pads[g];
+    moved = AUTO_PARAMS.find((p) => now[autoField(p) as keyof Pad] !== before[autoField(p) as keyof Pad]) ?? null;
+    const changed = state.project !== project || JSON.stringify(project) !== savedJson;
+    state.project = project;
+    Object.assign(project, structuredClone(saved));
+    if (moved || changed) break;
   }
-  return null;
+  Object.assign(state.seqUi, ui);
+  state.status = status;
+  return moved;
 }
 
 export function askEraseAutomation(state: State, param: AutoParam | null): void {

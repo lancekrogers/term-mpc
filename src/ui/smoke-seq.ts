@@ -99,7 +99,8 @@ export async function seqChecks(cols: number, rows: number): Promise<Record<stri
   app.press("shift+right");
   render(256);
   const at = host.status.tick;
-  const shown = screen().includes(`${Math.floor(at / 3840) + 1}.${Math.floor((at % 3840) / 960) + 1}.${String(at % 960).padStart(3, "0")}`);
+  app.advance(50); // the next frame shows where the engine put it, with no forced redraw
+  const shown = app.screen().join("\n").includes(`${Math.floor(at / 3840) + 1}.${Math.floor((at % 3840) / 960) + 1}.${String(at % 960).padStart(3, "0")}`);
   const playhead = log("playhead", byBeat === (from + 960) % len && at === (from + 1200) % len && shown, { from, byBeat, at, shown });
 
   // K1/K2/K3 and their SHIFT pages.
@@ -218,7 +219,11 @@ export async function seqChecks(cols: number, rows: number): Promise<Record<stri
   app.press("l");
   const confirm = state.seqUi.confirm !== null;
   app.press("9");
-  const autoErase = log("autoErase", recorded && confirm && !seq(2).automation.some((a) => a.param === "volume"), { recorded, confirm });
+  const erasedAuto = !seq(2).automation.some((a) => a.param === "volume");
+  app.press("backspace");
+  app.press("k"); // ERASE + K3 here: RT swing is no pad parameter, and stays put
+  const untouched = state.project.rtSwing === 50 && state.seqUi.confirm === null && /no automation/.test(state.status);
+  const autoErase = log("autoErase", recorded && confirm && erasedAuto && untouched, { recorded, confirm, erasedAuto, untouched, swing: state.project.rtSwing });
 
   // Song: pads pick, B3 inserts, B2 removes, SHIFT+PLAY from the highlight, export to a sequence and to audio.
   app.press("R");

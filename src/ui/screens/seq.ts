@@ -116,6 +116,8 @@ export function drawSeqScreen(state: State, frame: Frame, rect: Rect): void {
   const lanes: Rect = { x: inside.x, y, columns: inside.columns, rows: inside.y + inside.rows - y };
   if (lanes.rows > 0) drawOverview(state, frame, lanes);
   drawOverlays(state, frame, inside);
+  // A locate while stopped changes no transport state the link reports: draw again once the engine answers.
+  if (!link.transportSettled) frame.animate();
 }
 
 /** Pad lanes over the sequence's length: each column the loudest hit in its span, the playhead highlighted. */
