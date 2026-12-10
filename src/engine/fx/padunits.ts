@@ -220,8 +220,8 @@ export class SweepFilter implements PressureUnit {
     for (let i = 0; i < n; i++) {
       const s = this.lfo.sine(hz);
       if ((i & 15) === 0) this.svf.set(clamp(base * Math.pow(2, this.range * 3 * s), 20, 20000), this.q);
-      l[i] = this.svf.left(l[i]);
-      r[i] = this.svf.right(r[i]);
+      l[i] = safeClip(this.svf.left(l[i]));
+      r[i] = safeClip(this.svf.right(r[i]));
     }
   }
   reset(): void {
@@ -461,12 +461,13 @@ export class BeatRepeat implements Unit {
   }
   process(l: Float32Array, r: Float32Array, n: number, ctx: FxContext): void {
     for (let i = 0; i < n; i++) {
-      this.cap.write(l[i], r[i]);
       if (this.start < 0) {
-        this.start = this.cap.pos - 1;
+        this.start = this.cap.pos;
         this.sliceLen = Math.max(32, Math.round(framesPerBeat(ctx.bpm) * this.beats));
         this.t = 0;
       }
+      // Only the first slice is kept, so a long hold never overwrites what it repeats.
+      if (this.t < this.sliceLen) this.cap.write(l[i], r[i]);
       const L = this.sliceLen;
       let p: number;
       if (this.t < L) p = this.start + this.t;
@@ -479,8 +480,8 @@ export class BeatRepeat implements Unit {
       let yl = this.reader.l;
       let yr = this.reader.r;
       if (this.res > 0) {
-        yl = this.svf.left(yl);
-        yr = this.svf.right(yr);
+        yl = safeClip(this.svf.left(yl));
+        yr = safeClip(this.svf.right(yr));
       }
       l[i] = yl;
       r[i] = yr;

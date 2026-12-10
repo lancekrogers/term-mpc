@@ -84,9 +84,9 @@ export class KnobFx implements FxSlot {
     this.specIndex = index;
     const defaults = defaultParams(KNOB_FX[index], KNOB_PARAMS);
     this.params = defaults.map((d, i) => unit01(params?.[i]) ?? d);
-    this.unit = makeUnit(name);
+    // Built on first use: some effects hold seconds of delay line.
+    this.unit = null;
     this.mix = mixIndex(KNOB_FX[index]);
-    this.apply();
     return true;
   }
 
@@ -108,8 +108,11 @@ export class KnobFx implements FxSlot {
 
   process(l: Float32Array, r: Float32Array, frames: number, ctx: FxContext): void {
     if (!this.active) return;
-    if (!this.unit) this.load(this.type, this.params);
-    const unit = this.unit!;
+    if (!this.unit) {
+      this.unit = makeUnit(this.type);
+      this.apply();
+    }
+    const unit = this.unit;
     const mix = this.mix >= 0 ? this.values[this.mix] / 100 : 1;
     if (mix <= 0) return;
     if (mix >= 1) {

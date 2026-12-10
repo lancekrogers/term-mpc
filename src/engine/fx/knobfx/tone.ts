@@ -16,8 +16,8 @@ export class Filter implements Unit {
   }
   process(l: Float32Array, r: Float32Array, n: number): void {
     for (let i = 0; i < n; i++) {
-      l[i] = this.svf.left(l[i]);
-      r[i] = this.svf.right(r[i]);
+      l[i] = safeClip(this.svf.left(l[i]));
+      r[i] = safeClip(this.svf.right(r[i]));
     }
   }
   reset(): void {

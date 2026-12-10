@@ -147,6 +147,14 @@ describe("Pad FX effects", () => {
     assert.ok(d < 1e-6, "reverse repeat");
   });
 
+  test("Beat Repeat held longer than its capture still repeats the same slice", () => {
+    const input = noise(8);
+    const out = engaged(12, input, { 0: choiceNorm(12, 0, "1/4"), 1: 0 });
+    const L = SR / 2;
+    const late = 14 * L;
+    assert.ok(maxDiff(out.l.subarray(late + 200, late + L - 200), out.l.subarray(L + 200, 2 * L - 200)) < 1e-6);
+  });
+
   test("Rev Stepper alternates forward and reverse slices", () => {
     const input = noise(2);
     const out = engaged(13, input, { 0: choiceNorm(13, 0, "1/8"), 1: paramNorm(PAD_FX[13].params[1]!, 4) });

@@ -370,12 +370,9 @@ export class Capture {
     this.outL = this.l[a] + f * (this.l[b] - this.l[a]);
     this.outR = this.r[a] + f * (this.r[b] - this.r[a]);
   }
+  /** Reads are clamped to frames written since, so old contents never need clearing. */
   reset(): void {
     this.pos = 0;
-    if (this.mask) {
-      this.l.fill(0);
-      this.r.fill(0);
-    }
   }
 }
 

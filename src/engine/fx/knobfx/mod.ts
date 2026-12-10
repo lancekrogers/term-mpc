@@ -201,8 +201,8 @@ export class AutoWah implements Unit {
     for (let i = 0; i < n; i++) {
       const e = this.env.process(Math.max(Math.abs(l[i]), Math.abs(r[i])));
       if ((i & 7) === 0) this.svf.set(clamp(this.centre * Math.pow(2, this.sens * 5 * Math.min(1, e * 3)), 40, 18000), this.q);
-      l[i] = this.svf.left(l[i]);
-      r[i] = this.svf.right(r[i]);
+      l[i] = safeClip(this.svf.left(l[i]));
+      r[i] = safeClip(this.svf.right(r[i]));
     }
   }
   reset(): void {
