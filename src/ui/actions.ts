@@ -29,6 +29,8 @@ import { armed, clearMods, consume } from "./modifiers.ts";
 import { currentScreen, setScreen } from "./screens/index.ts";
 import { placeholder } from "./screens/placeholder.ts";
 import { openPicker, testInput } from "./screens/record.ts";
+import { openFrom, toggleWarpMode, trim } from "./screens/sample-edits.ts";
+import { recall, sampleRecordButton, stopStream, stopTake } from "./screens/sample-record.ts";
 import { type ScreenId, type State, BANK_NAMES } from "./state.ts";
 import { play, playStop, seqRecall, setNoteRepeat, setRepeatDivision, shiftRepeatWindow, stopTransport, toggleSeqRecord } from "./transport.ts";
 
@@ -64,7 +66,7 @@ export const ACTIONS: Record<ActionName, ActionFn> = {
     }
     setScreen(state, "sample");
   },
-  inputConfig: (state) => openPicker(state, "choose"),
+  inputConfig: (state) => openFrom(state, "inputconfig"),
   modeSeq: open("seq"),
   stepEdit: open("stepedit"),
   padFx: open("padfx"),
@@ -81,14 +83,17 @@ export const ACTIONS: Record<ActionName, ActionFn> = {
   unmuteAll,
   sixteenLevels: toggleSixteen,
   sixteenType: (state) => cycleSixteenType(state),
-  sampleRecord: (state) => setScreen(state, state.mode === "record" ? "sample" : "record"),
-  sampleRecall: later("SAMPLE RECALL", "the Sample Record screen"),
+  sampleRecord: sampleRecordButton,
+  sampleRecall: recall,
   seqRecord: toggleSeqRecord,
   seqRecall,
   play: (state) => play(state, false),
   continue: (state) => play(state, true),
   playStop,
-  stop: stopTransport,
+  stop: (state) => {
+    stopTake(state);
+    stopTransport(state);
+  },
   erase: (state) => {
     state.status = armed(state, "erase")
       ? state.mode === "seq"
@@ -107,7 +112,7 @@ export const ACTIONS: Record<ActionName, ActionFn> = {
   bankNext: (state) => switchBank(state, 1),
   bankPrev: (state) => switchBank(state, -1),
   sampleSelect: openBrowser,
-  saveSample: later("SAVE SAMPLE", "the project and browser screens"),
+  saveSample: (state) => openFrom(state, "savesample"),
   tapTempo,
   metro: cycleMetronome,
   shift: (state) => {
@@ -132,13 +137,13 @@ export const ACTIONS: Record<ActionName, ActionFn> = {
   halfSpeed: seqEdit("HALF SPEED", "halfSpeed"),
   doubleSpeed: seqEdit("DOUBLE SPEED", "doubleSpeed"),
   midiConfig: open("midiconfig"),
-  faderMenu: open("fader"),
+  faderMenu: (state) => openFrom(state, "fader"),
   recQuantize: toggleRecQuantize,
-  resample: later("RESAMPLE", "the Sample Record screen"),
+  resample: (state) => openFrom(state, "resample"),
   song: open("song"),
-  trimSample: later("TRIM SAMPLE", "the Sample screens"),
+  trimSample: trim,
   timeCorrect: open("timecorrect"),
-  warp: later("WARP stretch/pitch", "the Sample screens"),
+  warp: toggleWarpMode,
   project: open("project"),
   help: (state) => {
     state.help = true;
@@ -174,6 +179,7 @@ export function quitApp(state: State): void {
     state.sampling.cancel();
     state.sampling = null;
   }
+  stopStream(state);
   saveState(state);
   // Close the engine first so the sink gets EOF rather than SIGKILL.
   link.stopAll();

@@ -40,7 +40,7 @@ export interface Screen {
   /** SHIFT+B1-B3. */
   shiftButtons?: (state: State) => (ButtonDef | null)[];
   encoder?: { label: string; turn: (state: State, dir: number, shift: boolean) => void };
-  push?: { label: string; press: (state: State) => void };
+  push?: { label: string; press: (state: State, shift?: boolean) => void };
   /** -/+ (SHIFT gives UNDO/REDO before this is asked). */
   minusPlus?: { label: string; press: (state: State, dir: number) => void };
   /** A pad press with no modifier armed. Return false to let the pad play. */

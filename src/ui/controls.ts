@@ -67,7 +67,7 @@ export function pressControl(state: State, id: string, o: PressOpts = {}): void 
       if (state.copy) finishCopy(state);
       else {
         const push = currentScreen(state).push;
-        if (push) push.press(state);
+        if (push) push.press(state, useShift);
         else state.status = `the encoder does nothing on ${currentScreen(state).title}`;
       }
       return;
