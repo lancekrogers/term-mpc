@@ -216,7 +216,10 @@ export const chopScreen: Screen = {
     { label: "SPLIT", press: () => split(state) },
     { label: "MERGE", press: () => merge(state) },
   ],
-  ...paramControls,
+  // Not spread: sample.ts and this file import each other.
+  encoder: (...args) => paramControls.encoder?.(...args),
+  push: (...args) => paramControls.push?.(...args),
+  minusPlus: (...args) => paramControls.minusPlus?.(...args),
   pad: (state, local, hit) => {
     const p = sourcePad(state);
     if (marking(state)) {

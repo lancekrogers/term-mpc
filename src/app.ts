@@ -11,6 +11,7 @@ import { SMOKE, link, rt } from "./ui/ctx.ts";
 import { loadState, syncEngine } from "./ui/edit.ts";
 import { onKey } from "./ui/keys.ts";
 import { smoke } from "./ui/smoke.ts";
+import { startAutoSave } from "./ui/session.ts";
 import { makeState } from "./ui/state.ts";
 import { playClick, watchMeters } from "./ui/transport.ts";
 import { view } from "./ui/view.ts";
@@ -33,6 +34,7 @@ async function main(): Promise<void> {
   };
   link.onClick = playClick;
   const loaded = loadState(state);
+  startAutoSave(state, (message) => (state.status = message));
   await link.start();
   syncEngine(state);
   if (link.fallback) {
@@ -45,7 +47,7 @@ async function main(): Promise<void> {
   } else if (!rt.backend.ffmpeg) {
     state.status = "note: ffmpeg not found — recording and non-WAV files need it";
   } else if (loaded) {
-    state.status = "loaded state.json — F2 SEQ · tab then r SONG · ? help";
+    state.status = `loaded ${state.project.name} — F2 SEQ · SHIFT+PAD 16 PROJECT · ? help`;
   }
   state.intro = !state.introSeen;
   rt.appRef = runApp({

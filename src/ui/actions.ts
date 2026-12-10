@@ -161,11 +161,11 @@ export const ACTIONS: Record<ActionName, ActionFn> = {
   quit: quitApp,
   save: (state) => {
     saveState(state);
-    state.status = "saved state.json";
+    state.status = `saved ${state.project.name}`;
   },
   load: (state) => {
     loadState(state);
-    state.status = "loaded state.json";
+    state.status = `reloaded ${state.project.name}`;
   },
   inputTest: testInput,
   inputPick: (state) => openPicker(state, "choose"),

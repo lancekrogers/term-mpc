@@ -1,10 +1,10 @@
 import { type Frame, type Key } from "tui";
 import { quitApp } from "./actions.ts";
 import { KEY_INDEX, type KeyHit } from "./bindings.ts";
-import { handleBrowseKey } from "./browser.ts";
 import { pressControl, turnControl } from "./controls.ts";
 import { automateChanges, syncEngine } from "./edit.ts";
 import { handleMouse } from "./mouse.ts";
+import { handleNameKey } from "./nameentry.ts";
 import { handlePickerKey } from "./screens/record.ts";
 import { type State, globalPad } from "./state.ts";
 
@@ -46,7 +46,7 @@ export function handleKey(state: State, key: Key): boolean {
     return true;
   }
   if (state.picking) return handlePickerKey(state, key);
-  if (state.browsing) return handleBrowseKey(state, key);
+  if (state.mode === "nameentry" && handleNameKey(state, key)) return true;
   if (state.help) {
     if (HELP_NEXT.has(id) || (key.name === "char" && HELP_NEXT.has(key.text))) state.helpPage++;
     else if (HELP_PREV.has(id) || (key.name === "char" && HELP_PREV.has(key.text))) state.helpPage = Math.max(0, state.helpPage - 1);

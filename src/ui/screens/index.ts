@@ -1,11 +1,14 @@
 // The screen registry. A new screen is a `Screen` (types.ts) added to
-// SCREENS under its id; the actions that open it call `setScreen`.
+// the registry under its id; the actions that open it call `setScreen`.
 import { type ScreenId, type State } from "../state.ts";
 import { chopScreen } from "./chop.ts";
+import { browserScreen } from "../browser.ts";
+import { nameEntryScreen } from "../nameentry.ts";
 import { placeholderScreen } from "./placeholder.ts";
 import { recordScreen } from "./sample-record.ts";
 import { resampleScreen, saveSampleScreen } from "./sample-edits.ts";
 import { faderScreen, inputConfigScreen } from "./sample-menus.ts";
+import { projectScreen } from "./project.ts";
 import { sampleScreen } from "./sample.ts";
 import { seqScreen } from "./seq.ts";
 import { songScreen } from "./song.ts";
@@ -16,7 +19,10 @@ import type { Screen } from "./types.ts";
 const EFFECTS = "the effects screens";
 const MENUS = "the menu screens";
 
-export const SCREENS: Record<ScreenId, Screen> = {
+// Built on first use: screens and the registry import each other.
+let registry: Record<ScreenId, Screen> | null = null;
+
+const build = (): Record<ScreenId, Screen> => ({
   sample: sampleScreen,
   chop: chopScreen,
   record: recordScreen,
@@ -31,25 +37,31 @@ export const SCREENS: Record<ScreenId, Screen> = {
   stepedit: stepEditScreen,
   fader: faderScreen,
   midiconfig: placeholderScreen("midiconfig", "MIDI CONFIG", MENUS, "Takeover settings and the two resets."),
-  project: placeholderScreen("project", "PROJECT", "the project screens", "Load, save and start projects."),
+  project: projectScreen(),
   inputconfig: inputConfigScreen,
   savesample: saveSampleScreen,
   resample: resampleScreen,
-};
+  browser: browserScreen(),
+  nameentry: nameEntryScreen,
+});
+
+export function screens(): Record<ScreenId, Screen> {
+  return (registry ??= build());
+}
 
 export function currentScreen(state: State): Screen {
-  return SCREENS[state.mode];
+  return screens()[state.mode];
 }
 
 export function setScreen(state: State, id: ScreenId): void {
   if (state.mode === id) return;
   state.project.sixteenLevels.on = false; // 16 Levels is a SAMPLE-mode pad behaviour
-  SCREENS[state.mode].leave?.(state);
+  screens()[state.mode].leave?.(state);
   state.seqUi.confirm = null;
   state.mode = id;
   state.knobPage = 0;
   state.knobSel = 0;
-  const screen = SCREENS[id];
+  const screen = screens()[id];
   if (screen.enter) screen.enter(state);
   else state.status = screen.title;
 }

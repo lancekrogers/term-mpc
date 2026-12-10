@@ -2,7 +2,7 @@ import { center, drawBox, paint, text, type Frame } from "tui";
 import { relative } from "node:path";
 import { PROJECT_ROOT, RECORD_DIR, SAMPLE_DIR, STATE_PATH, link } from "./ctx.ts";
 import { isSystemName } from "./screens/record.ts";
-import { C, type State, padName } from "./state.ts";
+import { C, type State } from "./state.ts";
 
 export function drawIntro(state: State, frame: Frame): void {
   const lines: string[] = [
@@ -27,42 +27,6 @@ export function drawIntro(state: State, frame: Frame): void {
   });
   lines.forEach((line, i) => text(frame, inner.x, inner.y + i, line, { fg: C.text }, inner));
   text(frame, inner.x, inner.y + inner.rows - 1, "press any key to start", { fg: C.faint }, inner);
-}
-
-export function drawBrowser(state: State, frame: Frame): void {
-  const maxList = Math.max(3, frame.rect.rows - 8);
-  const rows = Math.min(Math.max(1, state.browseFiles.length), maxList);
-  const width = Math.min(60, frame.rect.columns - 4);
-  const box = center(frame.rect, width, rows + 4);
-  paint(frame, box, { bg: C.bg });
-  const inner = drawBox(frame.cells, box, {
-    border: "double",
-    style: frame.styles.style({ fg: C.accent }),
-    title: ` LOAD SAMPLE into pad ${padName(state, state.cursor)} `,
-    titleStyle: frame.styles.style({ fg: C.accent, bold: true }),
-  });
-  if (state.browseFiles.length === 0) {
-    text(frame, inner.x, inner.y, "no .wav files in samples/ or recordings/", { fg: C.muted }, inner);
-    return;
-  }
-  const start = Math.max(0, Math.min(state.browseCursor - Math.floor(rows / 2), state.browseFiles.length - rows));
-  for (let i = 0; i < rows; i++) {
-    const entry = state.browseFiles[start + i];
-    if (!entry) break;
-    const selected = start + i === state.browseCursor;
-    const label = `${selected ? "▸" : " "} ${entry.label.padEnd(22)} ${entry.where}/`;
-    text(
-      frame,
-      inner.x,
-      inner.y + i,
-      label.slice(0, width - 2),
-      selected ? { fg: "#000000", bg: C.accent, bold: true } : { fg: C.text },
-      inner,
-    );
-  }
-  if (rows < inner.rows) {
-    text(frame, inner.x, inner.y + inner.rows - 1, "↑↓ choose   enter load   esc cancel", { fg: C.faint }, inner);
-  }
 }
 
 export function drawPicker(state: State, frame: Frame): void {

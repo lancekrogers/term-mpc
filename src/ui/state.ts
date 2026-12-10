@@ -37,7 +37,9 @@ export type ScreenId =
   | "project"
   | "inputconfig"
   | "savesample"
-  | "resample";
+  | "resample"
+  | "browser"
+  | "nameentry";
 
 export const SAMPLE_COLORS: Record<string, number> = {
   "kick.wav": 9,
@@ -68,12 +70,6 @@ export const clampI = (v: number, hi: number) => Math.min(hi, Math.max(0, v));
 export interface Control {
   id: string;
   rect: Rect;
-}
-
-export interface BrowseEntry {
-  path: string;
-  label: string;
-  where: string;
 }
 
 export interface State extends ModHost {
@@ -156,10 +152,8 @@ export interface State extends ModHost {
   intro: boolean;
   introSeen: boolean;
   audioError: string | null;
-  // sample browser
+  /** The SAMPLE SELECT browser is open. */
   browsing: boolean;
-  browseFiles: BrowseEntry[];
-  browseCursor: number;
   // ---- sequence screens (sequi.ts) ----
   seqUi: SeqUi;
 }
@@ -231,8 +225,6 @@ export function makeState(clock: () => number = () => performance.now()): State 
     introSeen: false,
     audioError: null,
     browsing: false,
-    browseFiles: [],
-    browseCursor: 0,
     seqUi: newSeqUi(),
     mods: newMods(),
     releases: false,

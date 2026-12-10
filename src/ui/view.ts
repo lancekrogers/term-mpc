@@ -7,7 +7,7 @@ import { link } from "./ctx.ts";
 import { faderView } from "./edit.ts";
 import { drawHelp, legendLine } from "./legend.ts";
 import { armed, tickMods } from "./modifiers.ts";
-import { drawBrowser, drawIntro, drawPicker } from "./overlays.ts";
+import { drawIntro, drawPicker } from "./overlays.ts";
 import { currentScreen } from "./screens/index.ts";
 import { padsPlaySamples, tempoText } from "./screens/seqtools.ts";
 import { BANK_NAMES, C, PADS, type State, colorOf, globalPad, padAt, padUsed, sampleOf, sixteenOn } from "./state.ts";
@@ -150,6 +150,5 @@ export function view(state: State, frame: Frame): void {
 
   if (state.help) drawHelp(state, frame);
   if (state.picking) drawPicker(state, frame);
-  if (state.browsing) drawBrowser(state, frame);
   if (state.intro) drawIntro(state, frame);
 }

@@ -1,0 +1,246 @@
+// Headless checks for the sample browser, the name entry and the Project
+// menu. Everything written goes to the scratch (or temp) folders the session
+// resolved: TERM_MPC_PROJECTS_DIR, TERM_MPC_SAMPLES_DIR, TERM_MPC_RECORD_DIR.
+import { createTestApp } from "tui";
+import { spawnSync } from "node:child_process";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { basename, join, resolve } from "node:path";
+import { browserView } from "./browser.ts";
+import { pressControl } from "./controls.ts";
+import { PROJECT_ROOT, RECORD_DIR, SAMPLE_DIR, link } from "./ctx.ts";
+import { syncEngine } from "./edit.ts";
+import { onKey } from "./keys.ts";
+import { nameEntryText } from "./nameentry.ts";
+import { projectView } from "./screens/project.ts";
+import { LAYOUT, USER_SAMPLES_DIR } from "./session.ts";
+import { type State, makeState } from "./state.ts";
+import { view } from "./view.ts";
+
+const BIG = 600;
+
+async function until(cond: () => boolean, ms = 4000): Promise<boolean> {
+  for (let t = 0; t < ms && !cond(); t += 20) await new Promise((r) => setTimeout(r, 20));
+  return cond();
+}
+
+/** The user tree's test content: a drums folder (a WAV and an AIFF) and a folder of BIG files. */
+function prepareUserSamples(): boolean {
+  const drums = join(USER_SAMPLES_DIR, "drums");
+  mkdirSync(drums, { recursive: true });
+  copyFileSync(join(SAMPLE_DIR, "clap.wav"), join(drums, "my clap.wav"));
+  const big = join(USER_SAMPLES_DIR, "big");
+  mkdirSync(big, { recursive: true });
+  for (let i = 1; i <= BIG; i++) {
+    const f = join(big, `s${String(i).padStart(4, "0")}.wav`);
+    if (!existsSync(f)) writeFileSync(f, "");
+  }
+  const aiff = join(drums, "tone.aiff");
+  if (existsSync(aiff)) return true;
+  const r = spawnSync("ffmpeg", ["-y", "-hide_banner", "-loglevel", "error", "-i", join(SAMPLE_DIR, "kick.wav"), "-ar", "48000", aiff]);
+  return r.status === 0;
+}
+
+/** Each pad's file and settings, independent of library ids. */
+function assignments(state: State): string[] {
+  const lib = new Map(state.project.library.map((e) => [e.id, resolve(PROJECT_ROOT, e.path)]));
+  return state.project.pads.map((p) => JSON.stringify({ ...p, sample: p.sample ? lib.get(p.sample) : null }));
+}
+
+export async function projectChecks(cols: number, rows: number): Promise<Record<string, boolean>> {
+  const state = makeState();
+  syncEngine(state);
+  const app = createTestApp({
+    view: (frame) => view(state, frame),
+    keys: (key, frame) => onKey(state, key, frame),
+    mouse: true,
+    heldKeys: true,
+    columns: cols,
+    rows,
+  });
+  state.clock = () => app.frame.time;
+  app.settle();
+  const host = link.host!;
+  const log: Record<string, unknown> = {};
+  const screen = () => (app.settle(), app.screen().join("\n"));
+  const press = (...keys: string[]) => keys.forEach((k) => app.press(k));
+  const moveTo = (index: number, cursor: () => number) => {
+    for (let guard = 0; cursor() !== index && guard < 200; guard++) app.press(cursor() < index ? "right" : "left");
+  };
+  const haveAiff = prepareUserSamples();
+
+  // ---- SAMPLE SELECT: built-in tree, auto-preview through the engine, load to the pad ----
+  link.stopAll();
+  host.render(4096);
+  press(";");
+  const opened = state.mode === "browser" && state.browsing && browserView(state).rows.some((r) => r.name === "kick.wav");
+  const shown = screen().includes("SAMPLE SELECT");
+  press("right");
+  await new Promise((r) => setTimeout(r, 250));
+  host.render(512);
+  const preview = host.status.voices > 0 && browserView(state).preview;
+  const picked = browserView(state).rows[browserView(state).cursor]?.name;
+  press("enter");
+  const padFile = () => {
+    const id = state.project.pads[state.cursor].sample;
+    return state.project.library.find((e) => e.id === id)?.path ?? "";
+  };
+  const browserLoad = state.mode === "browser" && picked === "hihat.wav" && basename(padFile()) === "hihat.wav";
+  log.browser = { opened, shown, preview, picked, file: padFile() };
+
+  // ---- the user tree: folders, a large folder read in the background, back, import ----
+  press("9"); // B3: preview off
+  const previewOff = !browserView(state).preview;
+  press("8"); // B2: USER
+  const roots = browserView(state).rows.map((r) => r.name);
+  const userTree = browserView(state).tree === "user" && roots.includes("User samples") && screen().includes("USER");
+  moveTo(roots.indexOf("User samples"), () => browserView(state).cursor);
+  press("enter");
+  await until(() => !browserView(state).loading);
+  const folders = browserView(state).rows.map((r) => r.name);
+  moveTo(folders.indexOf("big"), () => browserView(state).cursor);
+  press("enter");
+  const background = browserView(state).loading;
+  await until(() => !browserView(state).loading);
+  for (let i = 0; i < 30; i++) app.press("right");
+  const bigScreen = screen();
+  const libBefore = state.project.library.length;
+  const padBefore = state.project.pads[state.cursor].sample;
+  press("enter"); // s0031.wav is empty: nothing to load
+  await until(() => /could not/.test(state.status));
+  const refused = /could not import s0031/.test(state.status) && state.project.library.length === libBefore && state.project.pads[state.cursor].sample === padBefore;
+  const bigFolder = background && refused && browserView(state).rows.length === BIG && bigScreen.includes("s0031.wav") && bigScreen.includes(`31/${BIG}`);
+  log.big = { background, refused, status: state.status, count: browserView(state).rows.length, cursor: browserView(state).cursor };
+  press("7"); // B1: back to the user samples folder, on the folder that was opened
+  await until(() => !browserView(state).loading);
+  const backTo = browserView(state).rows[browserView(state).cursor]?.name;
+  press("7", "7"); // to the top, then nothing above it
+  const folderNav = backTo === "big" && browserView(state).folder === "USER";
+  press("8", "8"); // INTERNAL and back to USER: the tree keeps its place
+  moveTo(browserView(state).rows.findIndex((r) => r.name === "User samples"), () => browserView(state).cursor);
+  press("enter");
+  await until(() => !browserView(state).loading);
+  moveTo(browserView(state).rows.findIndex((r) => r.name === "drums"), () => browserView(state).cursor);
+  press("enter");
+  await until(() => !browserView(state).loading);
+  const drumRows = browserView(state).rows.map((r) => r.name);
+  let importAif = !haveAiff;
+  if (haveAiff) {
+    moveTo(drumRows.indexOf("tone.aiff"), () => browserView(state).cursor);
+    press("enter");
+    await until(() => /imported|could not/.test(state.status), 8000);
+    const file = resolve(PROJECT_ROOT, padFile());
+    importAif = /^tone(-\d+)?\.wav$/.test(basename(file)) && file.startsWith(resolve(RECORD_DIR)) && existsSync(file) && state.project.pads[0].sample !== null;
+    log.import = { status: state.status, file };
+  }
+  press("x"); // pad 2 becomes the target
+  moveTo(drumRows.indexOf("my clap.wav"), () => browserView(state).cursor);
+  press("enter");
+  const userLoad = state.cursor === 1 && padFile() === join(USER_SAMPLES_DIR, "drums", "my clap.wav");
+  press(";"); // SAMPLE SELECT again closes it
+  const closed = state.mode === "sample" && !state.browsing;
+  log.user = { previewOff, userTree, roots, folders, folderNav, drumRows, userLoad, closed };
+
+  // ---- Project menu: Save Project through the name entry ----
+  press("$"); // SHIFT+PAD 16
+  const menu = state.mode === "project" && screen().includes("Load Project");
+  press("right", "enter"); // Save Project
+  const initial = nameEntryText(state);
+  app.type("Q"); // typing over the untouched initial name replaces it, a capital too
+  const replaced = nameEntryText(state) === "Q";
+  press("ctrl+u");
+  const cleared = nameEntryText(state) === "";
+  app.type("abc");
+  press("tab");
+  pressControl(state, "b2"); // SHIFT+B2 clears
+  const shiftClear = nameEntryText(state) === "";
+  app.type("smoke beat 7=x");
+  const typed = nameEntryText(state) === "smoke beat 7=x" && state.mode === "nameentry";
+  pressControl(state, "b2"); // B2 erases the character at the cursor (the last)
+  press("backspace");
+  press("tab", "up"); // SHIFT + encoder: a capital
+  const capital = nameEntryText(state) === "smoke beat 7A";
+  press("delete"); // the character under the cursor (the encoder's new one)
+  const nameScreen = screen();
+  const nameEntry = initial === "Untitled" && replaced && cleared && shiftClear && typed && capital && nameEntryText(state) === "smoke beat 7" && nameScreen.includes("SAVE PROJECT");
+  log.name = { initial, replaced, cleared, shiftClear, typed, capital, text: nameEntryText(state) };
+  const before = assignments(state);
+  press("enter"); // Do It
+  if (projectView(state).page === "confirmReplace") press("9"); // a rerun replaces the last run's save
+  const dir = join(LAYOUT.projectsDir, "smoke beat 7");
+  const saved = state.mode === "project" && existsSync(join(dir, "project.json")) && existsSync(join(dir, "samples", "my clap.wav")) && state.project.name === "smoke beat 7";
+  const afterSave = assignments(state);
+  log.save = { status: state.status, dir };
+
+  // ---- New Project behind a confirm: B1 cancels, B3 clears ----
+  moveTo(2, () => projectView(state).cursor);
+  press("enter");
+  const confirm = projectView(state).page === "confirmNew";
+  press("7");
+  const cancelled = projectView(state).page === "menu" && state.project.name === "smoke beat 7";
+  press("enter", "9");
+  const newProject = confirm && cancelled && state.mode === "sample" && state.project.pads.every((p) => !p.sample) && state.project.name === "Untitled";
+
+  // ---- Load Project > User: the saved project comes back with the same pads ----
+  press("$");
+  moveTo(0, () => projectView(state).cursor);
+  press("enter"); // Load Project
+  moveTo(2, () => projectView(state).cursor);
+  press("enter"); // User
+  const userItems = projectView(state).items;
+  moveTo(userItems.indexOf("smoke beat 7"), () => projectView(state).cursor);
+  press("enter");
+  const after = assignments(state);
+  const samePads = after.every((p, i) => p === afterSave[i]);
+  const sameFiles = before.every((p, i) => {
+    const a = JSON.parse(p).sample;
+    const b = JSON.parse(after[i]).sample;
+    return a === b || (!!a && !!b && readFileSync(a).equals(readFileSync(b)));
+  });
+  const roundTrip = state.mode === "sample" && state.project.name === "smoke beat 7" && samePads && sameFiles && state.project.pads[1].sample !== null;
+  log.load = { userItems, samePads, sameFiles, status: state.status };
+
+  // ---- Demos, Kits (push: kit with sequences; B3: samples only) ----
+  press("$");
+  moveTo(0, () => projectView(state).cursor);
+  press("enter");
+  moveTo(0, () => projectView(state).cursor);
+  press("enter"); // Demos
+  const demos = projectView(state).items;
+  press("enter");
+  const demo = demos.includes("Starter Beat") && state.project.name === "Starter Beat" && state.project.sequences.filter((s) => s.events.length > 0).length >= 4;
+  const seqs = JSON.stringify(state.project.sequences);
+  press("$", "enter");
+  moveTo(1, () => projectView(state).cursor);
+  press("enter"); // Kits
+  const kits = projectView(state).items;
+  moveTo(kits.indexOf("Dusty Kit"), () => projectView(state).cursor);
+  const kitScreen = screen();
+  press("9"); // LOAD KIT
+  const kitOnly =
+    kitScreen.includes("LOAD KIT") && state.project.name === "Starter Beat" && JSON.stringify(state.project.sequences) === seqs && state.project.pads[0].filterType === "lpf2";
+  press("ctrl+z");
+  const kitUndo = state.project.pads[0].filterType === "off";
+  press("$", "enter");
+  moveTo(1, () => projectView(state).cursor);
+  press("enter");
+  moveTo(kits.indexOf("Basic Kit"), () => projectView(state).cursor);
+  press("enter");
+  const kitFull = state.project.name === "Basic Kit" && state.project.bpm === 120 && state.project.sequences.filter((s) => s.events.length > 0).length === 4;
+  log.content = { demos, kits, demo, kitOnly, kitUndo, kitFull };
+  link.stopAll();
+
+  const result = {
+    browser: opened && shown && browserLoad && closed,
+    preview: preview && previewOff,
+    userTree: userTree && userLoad,
+    bigFolder,
+    folderNav,
+    importAif,
+    nameEntry,
+    projectMenu: menu && saved && newProject,
+    roundTrip,
+    content: demo && kitOnly && kitUndo && kitFull,
+  };
+  if (!Object.values(result).every(Boolean)) console.log("projects:", JSON.stringify(log));
+  return result;
+}

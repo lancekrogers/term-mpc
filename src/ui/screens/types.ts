@@ -51,6 +51,8 @@ export interface Screen {
   fader?: (state: State, dir: number, shift: boolean) => void;
   /** What a pad shows instead of its sample (a sequence, a selection), or null. */
   padLook?: (state: State, local: number) => PadLook | null;
+  /** Replaces the generated bottom line (a page where the keys do something else, like typing). */
+  legend?: (state: State) => string;
 }
 
 export interface PadLook {
