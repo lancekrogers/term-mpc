@@ -19,7 +19,7 @@ export type { HostStatus } from "./runner.ts";
 
 export interface HostOptions {
   mode?: "worker" | "inline";
-  /** auto | native | ffmpeg | null (default: TERM_MPC_SINK, else auto). */
+  /** auto | native | ffmpeg | null | file:<path> (default: TERM_MPC_SINK, else auto). */
   sink?: string;
   /** Target lead in frames (default: TERM_MPC_LEAD_FRAMES, else 1024). */
   lead?: number;
@@ -73,7 +73,7 @@ export class EngineHost {
   }
 
   private static async startInline(pref: string, lead: number, manual: boolean): Promise<EngineHost> {
-    const sink = await openSink(pref);
+    const sink = await openSink(pref, lead);
     const host = new EngineHost("inline", sink.kind, sink.error, lead);
     const engine = new Engine();
     const fx = installFx(engine);

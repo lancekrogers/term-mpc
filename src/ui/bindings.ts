@@ -76,10 +76,10 @@ export const SHIFT_PADS: [string, string, ActionName][] = [
 
 export const BINDINGS: Binding[] = [
   // ---- Mode ----
-  { id: "sample", group: "mode", label: "SAMPLE", shiftLabel: "INPUT CONFIG", keys: ["f1"], shiftKeys: ["shift+f1"], action: "modeSample", shiftAction: "inputConfig", modifier: "sample", panel: true, help: "Sample Mode; hold + pad selects without playing" },
-  { id: "seq", group: "mode", label: "SEQ", shiftLabel: "STEP EDIT", keys: ["f2"], shiftKeys: ["shift+f2"], action: "modeSeq", shiftAction: "stepEdit", modifier: "seq", panel: true, help: "Sequence Mode" },
-  { id: "padfx", group: "mode", label: "PAD FX", shiftLabel: "FLEX BEAT", keys: ["f3"], shiftKeys: ["shift+f3"], action: "padFx", shiftAction: "flexBeat", panel: true },
-  { id: "knobfx", group: "mode", label: "KNOB FX", shiftLabel: "FX SELECT", keys: ["f4"], shiftKeys: ["shift+f4"], action: "knobFx", shiftAction: "fxSelect", panel: true },
+  { id: "sample", group: "mode", label: "SAMPLE", shiftLabel: "INPUT CONFIG", keys: ["f1", "ctrl+a"], shiftKeys: ["shift+f1"], action: "modeSample", shiftAction: "inputConfig", modifier: "sample", panel: true, help: "Sample Mode; hold + pad selects without playing" },
+  { id: "seq", group: "mode", label: "SEQ", shiftLabel: "STEP EDIT", keys: ["f2", "ctrl+w"], shiftKeys: ["shift+f2"], action: "modeSeq", shiftAction: "stepEdit", modifier: "seq", panel: true, help: "Sequence Mode" },
+  { id: "padfx", group: "mode", label: "PAD FX", shiftLabel: "FLEX BEAT", keys: ["f3", "ctrl+p"], shiftKeys: ["shift+f3"], action: "padFx", shiftAction: "flexBeat", panel: true },
+  { id: "knobfx", group: "mode", label: "KNOB FX", shiftLabel: "FX SELECT", keys: ["f4", "ctrl+k"], shiftKeys: ["shift+f4"], action: "knobFx", shiftAction: "fxSelect", panel: true },
   // ---- Pad play ----
   { id: "chop", group: "padplay", label: "CHOP", shiftLabel: "NOTE ON", keys: ["5", "f5"], shiftKeys: ["%", "shift+f5"], action: "chop", shiftAction: "noteOn", panel: true, help: "chop the selected pad / back to trim" },
   { id: "loop", group: "padplay", label: "LOOP", shiftLabel: "REVERSE", keys: ["g", "f6"], shiftKeys: ["G", "shift+f6"], action: "loop", shiftAction: "reverse", panel: true, help: "loop the selected pad" },

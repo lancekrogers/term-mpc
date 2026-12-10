@@ -9,6 +9,27 @@ sequencer itself, so a hit costs no process start.
 `PARITY.md` goes through the user guide behaviour by behaviour: what matches,
 what is approximated and how, and what proves each one.
 
+## Demo
+
+![term-mpc playing the Starter Beat, sweeping a Knob FX filter](demos/term-mpc.gif)
+
+[The full demo with sound](demos/term-mpc.mp4) (47 s): a few pads, the
+Starter Beat, a Knob FX low-pass sweep, a latched Pad FX Beat Repeat, four
+claps recorded into the sequence and played back, and CHOP.
+
+`npm run demo` records it again (it needs `vhs`, `ttyd`, `ffmpeg`, `perl` and
+the JetBrainsMono Nerd Font). VHS types the keys of `demos/term-mpc.tape` into
+the real app in a real terminal, and the engine writes what it plays to a file
+instead of a device. The run then puts that audio under the video and checks
+it: the screens the tape expects appeared, the audio has the hits and the
+filter sweep, the saved project holds the recorded claps, the app quit
+cleanly, and pads light with their sound from start to end. If any check
+fails, it exits 1 and leaves `demos/` untouched. Everything it writes is under
+`/tmp/term-mpc-demo`, and nothing plays through the speakers.
+
+The video proves the engine rendered that audio in real time from those
+keystrokes. It does not prove CoreAudio output or latency.
+
 ## Requirements
 
 - macOS and Node 24. Node runs the TypeScript directly; there is no build step.
@@ -25,6 +46,7 @@ npm install
 npm start                                                    # the device
 npm test                                                     # engine, model and interface tests
 npm run test:pty                                             # launch, quit and signal handling in a real pty
+npm run demo                                                 # record and check the demo video (see Demo)
 TERM_MPC_SMOKE=1 node --experimental-strip-types src/app.ts  # headless smoke: drives every screen, prints the checks
 ```
 
@@ -74,10 +96,10 @@ checks this table against it):
 
 | Control | Key | SHIFT | SHIFT key |
 | --- | --- | --- | --- |
-| SAMPLE | `f1` | INPUT CONFIG | `shift+f1` |
-| SEQ | `f2` | STEP EDIT | `shift+f2` |
-| PAD FX | `f3` | FLEX BEAT | `shift+f3` |
-| KNOB FX | `f4` | FX SELECT | `shift+f4` |
+| SAMPLE | `f1` `ctrl+a` | INPUT CONFIG | `shift+f1` |
+| SEQ | `f2` `ctrl+w` | STEP EDIT | `shift+f2` |
+| PAD FX | `f3` `ctrl+p` | FLEX BEAT | `shift+f3` |
+| KNOB FX | `f4` `ctrl+k` | FX SELECT | `shift+f4` |
 | CHOP | `5` `f5` | NOTE ON | `%` `shift+f5` |
 | LOOP | `g` `f6` | REVERSE | `G` `shift+f6` |
 | MUTE | `m` `f7` | UNMUTE ALL | `M` `shift+f7` |
@@ -102,6 +124,9 @@ checks this table against it):
 | FADER (up / down) | `o` / `l` | | |
 | ENCODER (turn / push) | `→` / `←` · `enter` | | `shift+→` / `shift+←` · `shift+enter` |
 | MAIN VOLUME (up / down) | `]` / `[` | | |
+
+The `ctrl` keys beside `f1`-`f4` are for keyboards whose function keys are
+media keys.
 
 The pads, numbered as on the hardware (pad 1 bottom-left), with the function
 printed under each:
@@ -148,18 +173,18 @@ directly.
 
 | Screen | Open with | What it does |
 | --- | --- | --- |
-| SAMPLE | `f1` | waveform with Start/End/Loop markers; B1 Trim/Mix/Amp Env, B2 Tune/Play, B3 Filter/Filt Env pages; SHIFT+B1 Loop Lock, SHIFT+B2 Normalize |
+| SAMPLE | `f1` `ctrl+a` | waveform with Start/End/Loop markers; B1 Trim/Mix/Amp Env, B2 Tune/Play, B3 Filter/Filt Env pages; SHIFT+B1 Loop Lock, SHIFT+B2 Normalize |
 | CHOP | `5` | Threshold, Regions 4/8/16 or Manual; pads play slices; SHIFT+B1 Extract, B2 Split, B3 Merge |
 | SAMPLE RECORD | `f9` | Source, Rec Length (Free/Seq), Threshold, Monitor; tap a pad to record |
 | INPUT CONFIG | `shift+f1` | source, threshold, monitor, Rec Input Effects |
 | SAMPLE SELECT | `;` | browse `samples/` and the USER tree; B3 auto-preview |
-| SEQ | `f2` | pads pick sequences; length, Q, swing, BPM window, SEQ/GBL tempo, Rec Quantize |
+| SEQ | `f2` `ctrl+w` | pads pick sequences; length, Q, swing, BPM window, SEQ/GBL tempo, Rec Quantize |
 | STEP EDIT | `shift+f2` | step at Q, pick an event, fader nudges it, K3 velocity |
 | TIME CORRECT | `@` | quantize, shift and swing chosen pads |
 | SONG | `R` | a list of sequences; play it, export it as audio or as one sequence |
-| PAD FX | `f3` | 16 performance effects on the pads, B1 Latch, up to four at once |
+| PAD FX | `f3` `ctrl+p` | 16 performance effects on the pads, B1 Latch, up to four at once |
 | FLEX BEAT | `shift+f3` | 15 time effects on the playing sequence, pad 1 Empty |
-| KNOB FX / FX SELECT | `f4` / `shift+f4` | the guide's 26 effects (28 entries: three reverb sizes) on K1-K3; pick the effect and the pads it affects |
+| KNOB FX / FX SELECT | `f4` `ctrl+k` / `shift+f4` | the guide's 26 effects (28 entries: three reverb sizes) on K1-K3; pick the effect and the pads it affects |
 | COMPRESSOR | `A` | Attack, Release, Amount, In Boost, Color, Bypass |
 | FADER | `Q` | pick what the fader controls, or turn it off |
 | RESAMPLE | `E` | render the current sequence onto a pad |
@@ -311,7 +336,7 @@ termination signal kills the rest. `npm run test:pty` checks that SIGTERM and
 
 | Variable | Default | Effect |
 | --- | --- | --- |
-| `TERM_MPC_SINK` | `auto` | `native`, `ffmpeg` or `null` to force a sink |
+| `TERM_MPC_SINK` | `auto` | `native`, `ffmpeg` or `null` to force a sink; `file:<path>` writes the stream to a file (s16le, 44.1 kHz stereo, paced by the clock) with its start time in `<path>.json` |
 | `TERM_MPC_SINK_BIN` | | an already-built helper to use instead of compiling one |
 | `TERM_MPC_CACHE_DIR` | `~/Library/Caches/term-mpc` | where the compiled helper is kept |
 | `TERM_MPC_LEAD_FRAMES` | `1024` | frames queued ahead of the device (latency vs dropouts) |
@@ -372,6 +397,7 @@ terminal, so these are unverified until someone listens. Exact steps are in
 | `native/sink.c` | The CoreAudio output helper |
 | `samples/`, `content/` | Synthesized one-shots; read-only demo project and kits |
 | `scripts/lifecycle-pty.py` | The pty lifecycle test |
+| `demos/` | The demo tape, its launcher (`bin/term-mpc`), the recording and checking script, and the video and GIF |
 
 ## Reference Documents
 

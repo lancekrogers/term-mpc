@@ -21,7 +21,7 @@ const { sink: pref, lead } = workerData as { sink: string; lead: number };
 const engine = new Engine();
 const fx = installFx(engine);
 installRecorder(engine).inputFx = fx.inputFx;
-const sink = await openSink(pref);
+const sink = await openSink(pref, lead);
 const post = (msg: FromWorker) => port.postMessage(msg);
 if (sink.pid !== null) {
   const pid = sink.pid;
