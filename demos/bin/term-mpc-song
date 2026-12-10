@@ -1,0 +1,51 @@
+#!/bin/bash
+# The only way the first-song tape starts term-mpc. Every path the app writes
+# or reads is pinned under /tmp/term-mpc-demo-song, audio goes nowhere, and the
+# run refuses to start if anything is off.
+set -u
+
+refuse() {
+  echo "term-mpc song demo: refusing to start: $*" >&2
+  exit 2
+}
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)" || refuse "no app root"
+[ -f "$ROOT/src/app.ts" ] || refuse "no src/app.ts under the app root"
+[ -e "$ROOT/state.json" ] && refuse "$ROOT/state.json exists and would be imported"
+
+unset TERM_MPC_STATE TERM_MPC_SINK_BIN TERM_MPC_INPUT TERM_MPC_ENGINE TERM_MPC_SMOKE TERM_MPC_COLS TERM_MPC_ROWS
+export TERM_MPC_RECORD_DIR=/tmp/term-mpc-demo-song/recordings
+export TERM_MPC_PROJECTS_DIR=/tmp/term-mpc-demo-song/projects
+export TERM_MPC_SAMPLES_DIR=/tmp/term-mpc-demo-song/samples
+export TERM_MPC_CACHE_DIR=/tmp/term-mpc-demo-song/cache
+export TERM_MPC_SINK=null
+export TERM_MPC_AFPLAY=/usr/bin/true
+export TERM_MPC_FFMPEG=/tmp/term-mpc-demo-song/bin/ffmpeg
+
+[ -d /tmp/term-mpc-demo-song ] && [ ! -L /tmp/term-mpc-demo-song ] || refuse "/tmp/term-mpc-demo-song is not a plain directory"
+for path in "$TERM_MPC_RECORD_DIR" "$TERM_MPC_PROJECTS_DIR" "$TERM_MPC_SAMPLES_DIR" "$TERM_MPC_CACHE_DIR" "$TERM_MPC_FFMPEG"; do
+  case "$path" in
+    /tmp/term-mpc-demo-song/*) ;;
+    *) refuse "$path is outside /tmp/term-mpc-demo-song" ;;
+  esac
+done
+[ "$TERM_MPC_SINK" = null ] || refuse "the sink could reach a device"
+[ "$TERM_MPC_AFPLAY" = /usr/bin/true ] || refuse "the afplay fallback could reach the speakers"
+for dir in "$TERM_MPC_RECORD_DIR" "$TERM_MPC_PROJECTS_DIR" "$TERM_MPC_SAMPLES_DIR" "$TERM_MPC_CACHE_DIR"; do
+  [ -d "$dir" ] || refuse "$dir is missing (run npm run demo:song)"
+done
+
+# Nothing may open an input device or convert files: ffmpeg is a stub that
+# records the attempt and fails.
+mkdir -p /tmp/term-mpc-demo-song/bin || refuse "cannot create the ffmpeg stub"
+printf '#!/bin/sh\necho "$*" >> /tmp/term-mpc-demo-song/ffmpeg-calls.log\nexit 1\n' > /tmp/term-mpc-demo-song/bin/ffmpeg
+chmod 755 /tmp/term-mpc-demo-song/bin/ffmpeg
+
+# Each launch gets its own numbered pid, stderr and exit files.
+n=1
+while [ -e "/tmp/term-mpc-demo-song/run$n.pid" ]; do n=$((n + 1)); done
+cd "$ROOT" || refuse "cannot enter the app root"
+bash -c "echo \$\$ > /tmp/term-mpc-demo-song/run$n.pid; exec node --experimental-strip-types src/app.ts" 2>"/tmp/term-mpc-demo-song/run$n.stderr"
+code=$?
+echo "$code" > "/tmp/term-mpc-demo-song/run$n.exit"
+exit "$code"

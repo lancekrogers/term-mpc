@@ -8,7 +8,8 @@
     "build": "scriptc src/app.ts -o term-mpc",
     "test": "node --test \"src/**/*.test.ts\"",
     "test:pty": "python3 scripts/lifecycle-pty.py",
-    "demo": "node --experimental-strip-types demos/run.ts"
+    "demo": "node --experimental-strip-types demos/run.ts",
+    "demo:song": "node --experimental-strip-types demos/song.ts"
   },
   "dependencies": {
     "tui": "^0.2.0"
