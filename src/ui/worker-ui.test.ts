@@ -113,3 +113,18 @@ test("worker: a Sample Record take from synthetic input lands on its pad as a 24
   const audio = link.buffers.get(padAt(state, 1).sample!);
   assert.ok(audio && audio.frames > 4410, `${audio?.frames} frames`);
 });
+
+test("worker: Flex Beat starts on PAD 1 (Empty) each time it is entered", async () => {
+  press("padfx", true);
+  assert.strictEqual(state.mode, "flexbeat");
+  turnControl(state, "k1", 10); // Loop: the effect stays until another pad is chosen
+  assert.strictEqual(state.project.flexBeat.mode, "loop");
+  press("pad5");
+  await until("the effect pad", () => link.fxEcho.flexPad === 4);
+  await sleep(300);
+  assert.strictEqual(link.fxEcho.flexPad, 4);
+  press("sample");
+  press("padfx", true);
+  await until("Empty on entry", () => link.fxEcho.flexPad === 0);
+  press("sample");
+});
