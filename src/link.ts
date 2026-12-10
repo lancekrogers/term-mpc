@@ -7,7 +7,7 @@ import { decodeFile, readWav, type Audio } from "./audiofile.ts";
 import { playFile, triggerSample, type PadSound } from "./audio.ts";
 import type { EngineCommand, EngineEvent } from "./engine/engine.ts";
 import { EngineHost, type HostOptions, type HostStatus } from "./engine/host.ts";
-import { renderInWorker, type Progress, type RenderOptions, type RenderResult } from "./engine/render.ts";
+import { exportSong, renderInWorker, type Progress, type RenderOptions, type RenderResult } from "./engine/render.ts";
 import { seqConfigOf } from "./engine/seq.ts";
 import { SR } from "./engine/dsp.ts";
 import {
@@ -372,6 +372,11 @@ export class EngineLink {
   /** Renders a sequence or the song in a worker with the loaded samples. */
   render(project: Project, opts: RenderOptions, onProgress?: Progress): Promise<RenderResult> {
     return renderInWorker(project, this.buffers, opts, onProgress);
+  }
+
+  /** Song audio mixdown into `dir` as `<name>.wav` (never replacing a file). Resolves to the path. */
+  exportSong(project: Project, name: string, dir: string, onProgress?: Progress): Promise<string> {
+    return exportSong(project, this.buffers, name, dir, { onProgress });
   }
 
   stopAll(): void {

@@ -46,6 +46,9 @@ import {
   readProject,
   saveProject,
   setBars,
+  songInsert as songInsertAt,
+  songRemove as songRemoveAt,
+  songToSequence,
   stepBars,
   ticksPerBar,
   type ChopType,
@@ -820,23 +823,54 @@ function finishSample(state: State, then?: () => void): void {
 // Song
 // ---------------------------------------------------------------------------
 
+/** B3: the picked sequence goes in after the highlighted entry. */
 function songInsert(state: State): void {
-  const song = state.project.song;
-  if (song.length >= 16) {
-    state.status = "song is full (16 parts)";
-    return;
-  }
-  song.splice(state.songCursor, 0, state.curSeq);
-  state.songCursor++;
-  state.status = `song: ${song.map((s) => s + 1).join(" → ")}`;
+  pushUndo(state);
+  const r = songInsertAt(state.project.song, state.songCursor, state.seqSel);
+  state.project.song = r.song;
+  state.songCursor = r.cursor;
+  state.status = `song: ${r.song.map((s) => s + 1).join(" → ")}`;
 }
 
+/** B2: removes the highlighted entry. */
 function songRemove(state: State): void {
-  const song = state.project.song;
-  if (song.length === 0) return;
-  song.splice(state.songCursor, 1);
-  state.songCursor = clampI(state.songCursor, Math.max(0, song.length - 1));
-  state.status = `song: ${song.length} parts`;
+  if (state.project.song.length === 0) return;
+  pushUndo(state);
+  const r = songRemoveAt(state.project.song, state.songCursor);
+  state.project.song = r.song;
+  state.songCursor = r.cursor;
+  state.status = `song: ${r.song.length} parts`;
+}
+
+/** B1 then B2: the song as an audio mixdown, a 24-bit WAV in the recordings folder. */
+function exportSongAudio(state: State): void {
+  if (state.project.song.length === 0) {
+    state.status = "song is empty — nothing to export";
+    return;
+  }
+  const name = `song-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}`;
+  state.status = "exporting song… 0%";
+  link
+    .exportSong(state.project, name, RECORD_DIR, (done, total) => {
+      state.status = `exporting song… ${Math.round((100 * done) / Math.max(1, total))}%`;
+      appRef?.redraw();
+    })
+    .then((path) => (state.status = `song exported to ${relative(PROJECT_ROOT, path)}`))
+    .catch((err: Error) => (state.status = `export failed: ${err.message}`))
+    .finally(() => appRef?.redraw());
+}
+
+/** B1 then B3: the song joined into a new sequence in the next free slot. */
+function exportSongSequence(state: State): void {
+  const out = songToSequence(state.project);
+  if (!out) {
+    state.status = state.project.song.length === 0 ? "song is empty — nothing to export" : "no free sequence slot";
+    return;
+  }
+  pushUndo(state);
+  state.project = out.project;
+  const bars = out.project.sequences[out.index].bars;
+  state.status = `song → SEQ ${out.index + 1} (${bars} bars${bars > 128 ? ", length fixed" : ""})`;
 }
 
 function seqHasNotes(state: State, seq: number): boolean {
@@ -1548,6 +1582,8 @@ function handleKey(state: State, key: Key): boolean {
   if (matchesShortcut(key, "ctrl+o")) return (loadState(state), (state.status = "loaded state.json"), true);
   if (matchesShortcut(key, "ctrl+z")) return (doUndo(state), true);
   if (matchesShortcut(key, "ctrl+y")) return (doRedo(state), true);
+  if (state.mode === "song" && matchesShortcut(key, "ctrl+x")) return (exportSongAudio(state), true);
+  if (state.mode === "song" && matchesShortcut(key, "ctrl+n")) return (exportSongSequence(state), true);
 
   // Pads: z x c v (1-4) / a s d f / q w e r / 1 2 3 4 (13-16).
   if (key.name === "char" && !key.ctrl && !key.alt && !key.shift) {
@@ -1861,7 +1897,7 @@ const MODE_HINTS: Record<Mode, string> = {
   chop: "tap pads = slices · F1 back to your kit · l = how many slices",
   record: "tap a pad to record · i = input · ctrl+t = test it · F1 back",
   seq: "space play · ctrl+r record taps · enter add a hit · F1 back",
-  song: "arrows pick · enter add · space play song · F1 back",
+  song: "arrows pick · enter add · space play (tab+space from here) · ctrl+x WAV · ctrl+n to a sequence",
 };
 
 function view(state: State, frame: Frame): void {
@@ -2276,7 +2312,7 @@ function drawSongScreen(state: State, frame: Frame, rect: Rect): void {
   const lineY = right.y + 2;
   let x = right.x;
   if (song.length === 0) {
-    text(frame, right.x, right.y + 1, "empty — enter adds SEQ " + (state.curSeq + 1), { fg: C.faint }, right);
+    text(frame, right.x, right.y + 1, "empty — enter adds SEQ " + (state.seqSel + 1), { fg: C.faint }, right);
   } else {
     for (let i = 0; i < song.length; i++) {
       const on = i === state.songCursor;
@@ -2683,8 +2719,17 @@ async function smoke(): Promise<void> {
   const transport = armed && playhead && recorded && !state.playing && !host.status.playing;
   if (!transport) console.log("transport:", { armed, playhead, recorded, step: state.step });
   app.press("f5"); // SONG
-  app.press("enter"); // add sequence
+  app.press("right"); // pick SEQ 2, which now holds the recorded hit
+  app.press("enter"); // add it
+  app.press("enter"); // and again, after it
   const songScreen = app.screen().join("\n");
+  app.press("ctrl+n"); // export the song as a new sequence
+  const free = state.project.sequences.findIndex((s, i) => i > 1 && s.events.length > 0);
+  const songSeq = state.project.song.join() === "1,1" && free >= 0 && state.project.sequences[free].bars === 2 * state.project.sequences[1].bars;
+  app.press("ctrl+x"); // export the song as audio (offline render in a worker)
+  for (let i = 0; i < 100 && !/exported|failed/.test(state.status); i++) await new Promise((r) => setTimeout(r, 50));
+  const exported = /song exported to .*\.wav/.test(state.status) && readdirSync(RECORD_DIR).some((f) => f.startsWith("song-"));
+  if (!songSeq || !exported) console.log("song export:", { songSeq, exported, status: state.status });
   app.press("f3"); // RECORD
   app.press("ctrl+t"); // input self-test (no-op in smoke)
   app.press("i"); // input picker — first row is SYSTEM AUDIO
@@ -2823,7 +2868,7 @@ async function smoke(): Promise<void> {
     waveform: chopScreen.includes("slices"),
     seq: seqScreen.includes("steps") && stepEvent,
     transport,
-    song: songScreen.includes("parts"),
+    song: songScreen.includes("parts") && songSeq && exported,
     record: recScreen.includes("record"),
     system: recScreen.includes("system"),
     noteOn: noteOnFlag,
