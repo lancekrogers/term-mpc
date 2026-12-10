@@ -74,6 +74,14 @@ export class EngineLink {
     if (this.loaded.delete(id)) this.host?.send({ type: "freeSample", id });
   }
 
+  /** Drops every loaded sample and resends the whole project on the next sync (a file was reloaded). */
+  reset(): void {
+    for (const id of this.loaded) this.host?.send({ type: "freeSample", id });
+    this.loaded.clear();
+    this.display.clear();
+    this.padKeys = [];
+  }
+
   /** Brings the engine up to date with the project. Cheap when nothing changed. */
   sync(project: Project): void {
     this.loadSamples(project);
@@ -154,7 +162,9 @@ export class EngineLink {
     const p = project.pads[pad];
     const sample = this.sample(project, p?.sample ?? null);
     if (!p || !sample || p.mute) return;
-    const child = triggerSample(sample, padSound(p, slice), () => this.onChange());
+    const snd = padSound(p, slice);
+    snd.level *= project.mainVolume * project.mainVolume * dbToGain(project.kitVolumeDb);
+    const child = triggerSample(sample, snd, () => this.onChange());
     if (p.noteOn) {
       this.held.get(pad)?.kill("SIGKILL");
       this.held.set(pad, child);

@@ -1,0 +1,185 @@
+import assert from "node:assert/strict";
+import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, test } from "node:test";
+
+// audio.ts reads these at load, so they are set before link.ts is imported.
+const dir = mkdtempSync(join(tmpdir(), "term-mpc-link-"));
+const fake = join(dir, "afplay");
+const pidsFile = join(dir, "pids");
+writeFileSync(fake, '#!/bin/sh\nprintf "%s\\n" "$$" >> "$TERM_MPC_TEST_PIDS"\nexec sleep 600\n');
+chmodSync(fake, 0o755);
+writeFileSync(pidsFile, "");
+process.env.TERM_MPC_AFPLAY = fake;
+process.env.TERM_MPC_TEST_PIDS = pidsFile;
+
+const { EngineLink, padSound } = await import("./link.ts");
+const { cloneProject, defaultPad, newProject, readProject, saveProject } = await import("./model.ts");
+const { stopAllChildren } = await import("./proc.ts");
+
+const ROOT = join(import.meta.dirname, "..");
+
+function kitProject() {
+  const p = newProject("link test");
+  p.library.push({ id: "kick", path: "samples/kick.wav" });
+  p.pads[0].sample = "kick";
+  p.pads[1].sample = "kick";
+  return p;
+}
+
+/** Renders `frames` and returns the peak seen since the last read. */
+function peakAfter(link: InstanceType<typeof EngineLink>, frames: number): number {
+  link.host!.render(frames);
+  const s = link.host!.status;
+  return Math.max(s.peakL, s.peakR);
+}
+
+async function started() {
+  const link = new EngineLink({ root: ROOT });
+  await link.start({ mode: "inline", sink: "null", manual: true });
+  return link;
+}
+
+after(() => stopAllChildren());
+
+test("pad edits reach the engine through sync", async () => {
+  const link = await started();
+  const p = kitProject();
+  link.sync(p);
+  assert.equal(link.fallback, false);
+
+  link.padDown(p, 0, 127);
+  assert.ok(peakAfter(link, 1024) > 0.05, "a loaded pad sounds");
+
+  link.stopAll();
+  peakAfter(link, 2048);
+  p.pads[0].mute = true;
+  link.sync(p);
+  link.padDown(p, 0, 127);
+  assert.equal(peakAfter(link, 1024), 0, "a muted pad is silent");
+  assert.equal(link.host!.status.voices, 0);
+
+  p.pads[0].mute = false;
+  p.pads[0].volumeDb = -Infinity;
+  link.sync(p);
+  link.padDown(p, 0, 127);
+  assert.equal(peakAfter(link, 1024), 0, "-INF level is silent");
+  link.stopAll();
+  peakAfter(link, 2048);
+
+  // Undo swaps in a whole cloned project; the per-pad diff still applies it.
+  const restored = cloneProject(p);
+  restored.pads[0].volumeDb = 0;
+  link.sync(restored);
+  link.padDown(restored, 0, 127);
+  assert.ok(peakAfter(link, 1024) > 0.05, "the swapped-in project is live");
+  await link.close();
+});
+
+test("kit-level settings are sent when they change", async () => {
+  const link = await started();
+  const p = kitProject();
+  link.sync(p);
+  link.padDown(p, 0, 127);
+  const loud = peakAfter(link, 1024);
+  link.stopAll();
+  peakAfter(link, 2048);
+
+  p.mainVolume = 0;
+  link.sync(p);
+  peakAfter(link, 512); // the output gain ramps over one block
+  link.padDown(p, 0, 127);
+  assert.equal(peakAfter(link, 1024), 0, "main volume 0 mutes the output");
+  assert.ok(loud > 0.05);
+  await link.close();
+});
+
+test("Note On pads stop on padUp; one-shots ignore it", async () => {
+  const link = await started();
+  const p = kitProject();
+  p.pads[0].noteOn = true;
+  link.sync(p);
+  link.padDown(p, 0, 127);
+  link.padDown(p, 1, 127);
+  link.host!.render(512);
+  assert.equal(link.host!.status.voices, 2);
+  link.padUp(0);
+  link.padUp(1);
+  link.host!.render(4096);
+  assert.equal(link.host!.status.voices, 1, "only the one-shot (pad 2) is still sounding");
+  await link.close();
+});
+
+test("a chopped pad still plays its whole region without a slice", async () => {
+  const link = await started();
+  const p = kitProject();
+  p.pads[0].chop = { on: true, type: "regions4", threshold: 50, points: [0, 0.25, 0.5, 0.75] };
+  link.sync(p);
+  link.padDown(p, 0, 127, 3);
+  link.host!.render(8192);
+  const sliceVoices = link.host!.status.voices;
+  link.stopAll();
+  link.host!.render(2048);
+  link.padDown(p, 0, 127);
+  link.host!.render(8192);
+  assert.equal(link.host!.status.voices, 1, "the whole 0.45 s kick is still playing after 8192 frames");
+  assert.equal(sliceVoices, 0, "its last quarter (the quiet tail) has already ended");
+  const path = join(dir, "chop.json");
+  saveProject(path, p);
+  assert.equal(readProject(path).project.pads[0].chop.type, "regions4", "the chop type survives a save");
+  await link.close();
+});
+
+test("non-WAV files load through ffmpeg", async () => {
+  const link = await started();
+  const p = newProject();
+  // samples/ only holds WAVs; an AIFF copy of the kick is made with ffmpeg.
+  const aiff = join(dir, "kick.aiff");
+  const { spawnSync } = await import("node:child_process");
+  const made = spawnSync("ffmpeg", ["-v", "error", "-y", "-i", join(ROOT, "samples/kick.wav"), aiff]);
+  if (made.status !== 0) return; // no ffmpeg on this machine
+  p.library.push({ id: "aiff", path: aiff });
+  p.pads[0].sample = "aiff";
+  link.sync(p);
+  for (let i = 0; i < 100 && link.host!.status.voices === 0; i++) {
+    await new Promise((r) => setTimeout(r, 50));
+    link.sync(p);
+    link.padDown(p, 0, 127);
+    link.host!.render(256);
+  }
+  assert.ok(link.host!.status.voices > 0, "the AIFF pad sounds once decoded");
+  await link.close();
+});
+
+test("with no sink, pads fall back to afplay and Note On kills it on release", async () => {
+  const link = new EngineLink({ root: ROOT });
+  process.env.TERM_MPC_SINK_BIN = join(dir, "no-such-sink");
+  await link.start({ mode: "inline", sink: "native" });
+  delete process.env.TERM_MPC_SINK_BIN;
+  assert.equal(link.fallback, true);
+  const p = kitProject();
+  p.pads[0].noteOn = true;
+  link.sync(p);
+  link.padDown(p, 0, 100);
+  const pids = () => readFileSync(pidsFile, "utf8").split("\n").filter(Boolean).map(Number);
+  for (let i = 0; i < 40 && pids().length === 0; i++) await new Promise((r) => setTimeout(r, 50));
+  const [pid] = pids();
+  assert.ok(pid, "afplay was spawned");
+  link.padUp(0);
+  await new Promise((r) => setTimeout(r, 200));
+  assert.throws(() => process.kill(pid, 0), "the held afplay is gone after release");
+  await link.close();
+});
+
+test("padSound maps the pad onto afplay's controls", () => {
+  const pad = { ...defaultPad(), start: 0.2, end: 0.6, semi: 12, volumeDb: -6, filterType: "lpf2" as const, cutoff: 64 };
+  const s = padSound(pad);
+  assert.equal(s.tune, 1);
+  assert.ok(Math.abs(s.level - 0.501) < 0.01);
+  assert.ok(Math.abs(s.filter - 64 / 127) < 1e-9);
+  pad.chop = { on: true, type: "regions4", threshold: 50, points: [0, 0.5] };
+  const slice = padSound(pad, 1);
+  assert.ok(Math.abs(slice.start - 0.4) < 1e-9 && Math.abs(slice.end - 0.6) < 1e-9);
+  assert.equal(padSound({ ...defaultPad() }).filter, 1, "filter off is fully open");
+});

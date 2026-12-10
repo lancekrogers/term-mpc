@@ -37,7 +37,7 @@ test("24-bit WAV round trip, read directly into shared buffers", () => {
   const path = join(dir, "rt.wav");
   writeWav24(path, l, r);
   const back = readWav(path);
-  assert.ok(back);
+  if (!back) throw new Error("the written file did not read back");
   assert.equal(back.frames, n);
   assert.ok(back.l.buffer instanceof SharedArrayBuffer);
   for (let i = 0; i < n; i++) {
@@ -48,7 +48,8 @@ test("24-bit WAV round trip, read directly into shared buffers", () => {
 
 test("a mono 16-bit 44.1 kHz WAV is read directly with both channels filled", () => {
   const kick = readWav(join(import.meta.dirname, "..", "samples", "kick.wav"));
-  assert.ok(kick && kick.frames > 1000);
+  if (!kick) throw new Error("kick.wav did not read");
+  assert.ok(kick.frames > 1000);
   assert.deepEqual(kick.l, kick.r);
 });
 

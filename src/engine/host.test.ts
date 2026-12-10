@@ -214,7 +214,7 @@ test("the CoreAudio helper builds once and exits within 1 s of EOF", { skip: pro
   process.env.TERM_MPC_CACHE_DIR = join(dir, "cache");
   try {
     const built = buildHelper();
-    assert.ok("bin" in built, "error" in built ? built.error : "");
+    if (!("bin" in built)) throw new Error(built.error);
     const mtime = statSync(built.bin).mtimeMs;
     const again = buildHelper();
     assert.ok("bin" in again && again.bin === built.bin && statSync(again.bin).mtimeMs === mtime, "reused by hash");

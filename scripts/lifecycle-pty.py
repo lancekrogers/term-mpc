@@ -4,13 +4,14 @@
 Runs the actual app (tui, the engine worker and src/proc.ts together) with
 stand-ins that record their PIDs, so no audio hardware is touched:
 
-  - a fake output sink (TERM_MPC_SINK_BIN) that prints the helper's ready
-    line and then reads stdin until EOF, and
+  - a fake output sink (TERM_MPC_SINK_BIN) that speaks the helper's protocol
+    at 44.1 kHz and records the loudest sample it is sent, and
   - a fake afplay for the fallback used when no sink starts.
 
   A: SIGTERM   - exit 143, terminal restored, the sink reaped.
-  B: ctrl+c    - exit 0, the sink reaped, a version 2 state.json saved back
-                 as version 3 (with the app settings kept).
+  B: ctrl+c    - a pad hit reaches the sink as PCM; exit 0, the sink reaped,
+                 a version 2 state.json saved back as version 3 (with the app
+                 settings kept).
   C: no sink   - the sink binary is missing, so pads fall back to afplay;
                  ctrl+c reaps the afplay children.
 
@@ -42,26 +43,48 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-FAKE_SINK = """#!/bin/sh
-printf "%s\\n" "$$" >> "$TERM_MPC_TEST_PIDS"
-echo "ready 256"
-exec cat > /dev/null
+# Speaks the CoreAudio helper's protocol: "ready <frames>", then the running
+# count of frames consumed, paced at 44.1 kHz. It records the loudest s16
+# sample it was sent in $TERM_MPC_TEST_PIDS.peak.
+FAKE_SINK = """#!/usr/bin/env python3
+import os, struct, sys, time
+pids = os.environ["TERM_MPC_TEST_PIDS"]
+open(pids, "a").write(f"{os.getpid()}\\n")
+print("ready 256", flush=True)
+start = time.monotonic()
+consumed = 0
+peak = 0
+while True:
+    data = sys.stdin.buffer.read1(4096)
+    if not data:
+        break
+    n = len(data) // 2
+    samples = struct.unpack(f"<{n}h", data[: n * 2])
+    loud = max(abs(x) for x in samples)
+    if loud > peak:
+        peak = loud
+        open(pids + ".peak", "w").write(str(peak))
+    consumed += n // 2
+    ahead = consumed / 44100 - (time.monotonic() - start)
+    if ahead > 0:
+        time.sleep(ahead)
+    print(consumed, flush=True)
 """
 FAKE_AFPLAY = """#!/bin/sh
 printf "%s\\n" "$$" >> "$TERM_MPC_TEST_PIDS"
 exec sleep 600
 """
 
-# What the version 2 app saved: the kick on every pad.
+# What the version 2 app saved: the kick on its top-left pad, the snare elsewhere.
 V2_STATE = {
     "version": 2,
     "bpm": 100,
     "introSeen": True,
     "inputIndex": 3,
     "inputName": "pty test input",
-    "kit": {"pads": [0] * 16},
+    "kit": {"pads": [0] + [1] * 15},
     "patterns": [[[False] * 16 for _ in range(16)] for _ in range(8)],
-    "library": ["samples/kick.wav"],
+    "library": ["samples/kick.wav", "samples/snare.wav"],
 }
 
 
@@ -162,6 +185,13 @@ def reap(path):
             pass
 
 
+def peak(pids_file):
+    try:
+        return int(open(pids_file + ".peak").read() or 0)
+    except (OSError, ValueError):
+        return 0
+
+
 def run_case(name, tmp, sink_bin, afplay, seed, act, failures, want_code):
     case_dir = os.path.join(tmp, name)
     os.makedirs(case_dir)
@@ -220,18 +250,23 @@ def main():
 
         def act_b(proc, master, pids_file):
             wait_for(lambda: any(alive(p) for p in pids(pids_file)), 10, "B: sink started")
-            os.write(master, b"z")
-            time.sleep(0.2)
+            time.sleep(0.3)
+            silent = peak(pids_file)
+            os.write(master, b"z")  # pad 1: the kick reaches the sink as PCM
+            wait_for(lambda: peak(pids_file) > 1000, 3, "B: the pad hit reached the sink")
+            print(f"   sink peak before={silent} after={peak(pids_file)}")
+            if silent != 0:
+                failures.append(f"B: sink heard {silent} before any pad was hit")
             os.write(master, b"\x03")
 
         state_b = run_case("b", tmp, sink, afplay, V2_STATE, act_b, failures, 0)
         saved = json.load(open(state_b))
         app = saved.get("app", {})
-        print(f"   saved version={saved.get('version')} pad1={saved['pads'][0].get('sample')} app={app}")
+        print(f"   saved version={saved.get('version')} pad1={saved['pads'][0].get('sample')} pad13={saved['pads'][12].get('sample')} app={app}")
         if saved.get("version") != 3:
             failures.append(f"B: saved version {saved.get('version')}, want 3")
-        if saved["pads"][12].get("sample") != "kick":
-            failures.append("B: the v2 top-left kick is not on pad 13")
+        if saved["pads"][12].get("sample") != "kick" or saved["pads"][0].get("sample") != "snare":
+            failures.append("B: the v2 top-left kick is not on pad 13 (with the snare on pad 1)")
         if app.get("inputIndex") != 3 or app.get("introSeen") is not True:
             failures.append(f"B: app settings lost: {app}")
 

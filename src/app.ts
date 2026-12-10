@@ -439,7 +439,6 @@ function fireSlice(state: State, local: number, heldKey: string | null = null, v
 }
 
 function playClick(accent: boolean): void {
-  if (SMOKE) return;
   link.preview("__metronome", TICK_PATH, accent ? 0 : -5);
 }
 
@@ -1228,7 +1227,7 @@ function loadState(state: State): boolean {
   const { project, extra, loaded } = readProject(STATE_PATH);
   if (!loaded) return false;
   state.project = project;
-  link.display.clear();
+  link.reset();
   if (typeof extra.inputIndex === "number") state.inputIndex = extra.inputIndex;
   if (typeof extra.inputName === "string") state.inputName = extra.inputName;
   if (extra.introSeen === true) state.introSeen = true;
@@ -2602,7 +2601,8 @@ async function smoke(): Promise<void> {
   const zCursor = state.cursor;
   app.press("1"); // pad 13 (the kick in the default kit)
   const oneCursor = state.cursor;
-  const padRect = (i: number) => state.deviceHits.find((h) => h.id === `pad:${i}`)?.rect;
+  const padRect = (i: number): Rect | undefined =>
+    state.deviceHits.find((h) => h.id === `pad:${i}`)?.rect ?? state.padHits.find((h) => h.pad === i);
   const p1 = padRect(0);
   const p13 = padRect(12);
   const numbering = zCursor === 0 && oneCursor === 12 && !!p1 && !!p13 && p1.y > p13.y && p1.x === p13.x;
@@ -2712,8 +2712,51 @@ async function smoke(): Promise<void> {
   app.press("tab");
   app.press("]");
   app.press("6");
+  // Metronome while playing, chop by threshold, song erase, a browsed file.
+  app.press("f4");
+  app.press("space");
+  app.settle();
+  app.press("space");
+  app.press("f2");
+  app.press("]"); // K1 TYPE: regions -> threshold
+  app.press("tab");
+  app.press("]"); // K2: threshold up
+  const thresholdChop = state.chopType === "threshold";
+  app.press("f5");
+  app.press("enter");
+  app.press("backspace");
+  app.press("delete");
+  const songCleared = state.project.song.length === 0;
+  app.press("f1");
+  app.press("o");
+  app.press("down");
+  app.press("enter");
+  const browsed = padAt(state, state.cursor).sample !== null && state.project.library.length >= 4;
+  // The LEVEL fader and MAIN volume follow a drag.
+  let sliders = true;
+  for (const id of ["fader", "mainvolume"]) {
+    const r = state.deviceHits.find((h) => h.id === id)?.rect;
+    if (!r) continue; // the compact layout has no sliders
+    const before = id === "fader" ? padAt(state, state.cursor).volumeDb : state.project.mainVolume;
+    app.input(`\x1b[<0;${r.x + 2};${r.y + r.rows} M`);
+    app.input(`\x1b[<0;${r.x + 2};${r.y + r.rows} m`);
+    app.settle();
+    const now = id === "fader" ? padAt(state, state.cursor).volumeDb : state.project.mainVolume;
+    sliders &&= now !== before;
+  }
+  state.project.mainVolume = 1;
   host.render(512);
-  const extras = edited && cleared && undone && state.project.metronome === "on" && state.project.record.length === "seq";
+  const extras =
+    edited &&
+    cleared &&
+    undone &&
+    state.project.metronome === "on" &&
+    state.project.record.length === "seq" &&
+    thresholdChop &&
+    songCleared &&
+    browsed &&
+    sliders;
+  if (!extras) console.log("extras:", { edited, cleared, undone, thresholdChop, songCleared, browsed, sliders });
   const found = {
     title: joined.includes("term-mpc"),
     modes: joined.includes("SAMPLE") && joined.includes("SEQ") && joined.includes("CHOP"),
