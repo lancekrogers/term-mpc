@@ -282,6 +282,37 @@ describe("Sample Record", () => {
     assert.equal(e.status().rec?.state, "idle");
   });
 
+  test("malformed commands are ignored", () => {
+    const { e } = setup();
+    e.apply(cmd({ type: "input", l: [0.5, 0.5], r: null }));
+    e.apply(cmd({ type: "input", l: new Float32Array(4), r: new Float32Array(2) }));
+    e.apply(cmd({ type: "recPad", pad: "x" }));
+    e.apply(cmd({ type: "recPad", pad: -1 }));
+    e.apply(cmd({ type: "sampleRecall", pad: 1.5 }));
+    e.apply(cmd({ type: "chopPlay", pad: 999 }));
+    e.apply(cmd({ type: "chopMark", latency: "soon" }));
+    e.apply(cmd({ type: "recConfig", thresholdDb: "loud", monitor: "maybe", length: 3 }));
+    run(e, 2);
+    assert.equal(e.status().rec?.state, "idle");
+    assert.equal(e.status().inputPeak, 0);
+    assert.deepEqual(e.drain().filter((ev) => ev.type !== "sampleRec"), []);
+    e.apply(cmd({ type: "recPad", pad: 0 }));
+    run(e, 1, () => 0.1);
+    e.apply(cmd({ type: "recStop", how: "explode" }));
+    assert.equal(captures(e.drain())[0].stop, "stop");
+  });
+
+  test("cancel discards the take and reports idle", () => {
+    const { e } = setup();
+    e.apply(cmd({ type: "recPad", pad: 0 }));
+    run(e, 2, () => 0.1);
+    e.drain();
+    e.apply(cmd({ type: "recCancel" }));
+    const evs = e.drain();
+    assert.equal(captures(evs).length, 0);
+    assert.equal((evs.at(-1) as { state?: string }).state, "idle");
+  });
+
   test("recConfigOf carries the project's settings", () => {
     const p = newProject();
     p.record = { source: "Mic", length: "seq", thresholdDb: -40, monitor: "on", inputFx: true };

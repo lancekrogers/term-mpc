@@ -22,6 +22,7 @@ export type RecLength = "free" | "seq";
 export type RecState = "idle" | "waiting" | "recording";
 /** How a take ended: the pad tapped again, STOP, SAMPLE RECORD, or its length ran out. */
 export type RecStop = "pad" | "stop" | "sampleRecord" | "length";
+const STOPS: RecStop[] = ["pad", "stop", "sampleRecord", "length"];
 
 export interface RecConfig {
   /** An input device name, or RESAMPLE_SOURCE for the engine's own output. */
@@ -227,7 +228,7 @@ export class Recorder {
     const c = cmd as RecCommand;
     switch (c.type) {
       case "input":
-        this.engine.feedInput(c.l, c.r);
+        if (c.l instanceof Float32Array && c.r instanceof Float32Array && c.r.length === c.l.length) this.engine.feedInput(c.l, c.r);
         return true;
       case "recConfig":
         this.configure(c);
@@ -242,10 +243,11 @@ export class Recorder {
         this.begin(c.pad, c.id);
         return true;
       case "recStop":
-        this.finish(c.how ?? "stop");
+        this.finish(STOPS.includes(c.how as RecStop) ? (c.how as RecStop) : "stop");
         return true;
       case "recCancel":
         this.reset();
+        this.publish();
         return true;
       case "recChop":
         this.chop();
@@ -358,6 +360,7 @@ export class Recorder {
   }
 
   private recall(pad: number, id?: string): void {
+    if (!Number.isInteger(pad) || pad < 0) return;
     const snap = this.ring().snapshot();
     if (snap.l.length === 0) {
       this.engine.emit({ type: "recallEmpty", pad });
