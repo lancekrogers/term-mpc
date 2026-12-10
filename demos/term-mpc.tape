@@ -114,12 +114,11 @@ Ctrl+R
 Wait+Screen /record off/
 Sleep 300ms
 
-# Back to SAMPLE: the pads light as the next loop plays the claps back.
+# The next loop plays the claps back, over SAMPLE and then CHOP, which cuts
+# the clap into eight regions.
 Ctrl+A
 Wait+Screen /B1 TRIM/
-Sleep 5s
-
-# CHOP: the clap cut into eight regions.
+Sleep 1.8s
 Type "5"
 Wait+Screen /CHOP TYPE/
 Sleep 800ms

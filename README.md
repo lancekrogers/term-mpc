@@ -13,7 +13,7 @@ what is approximated and how, and what proves each one.
 
 ![term-mpc playing the Starter Beat, sweeping a Knob FX filter](demos/term-mpc.gif)
 
-[The full demo with sound](demos/term-mpc.mp4) (50 s): a few pads, the
+[The full demo with sound](demos/term-mpc.mp4) (47 s): a few pads, the
 Starter Beat, a Knob FX low-pass sweep, a latched Pad FX Beat Repeat, four
 claps recorded into the sequence and played back, and CHOP.
 
