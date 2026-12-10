@@ -1907,7 +1907,7 @@ function drawModeBar(state: State, frame: Frame, rect: Rect): void {
     if (x > rect.columns - 30) break;
   }
 
-  const indicators: [string, string][] = [];
+  const indicators: [string, (typeof C)[keyof typeof C]][] = [];
   if (state.audioError) indicators.push(["! AUDIO", C.rec]);
   if (state.sampling) indicators.push(["● SMP", C.rec]);
   if (state.seqRecord) indicators.push(["● REC", C.rec]);
