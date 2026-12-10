@@ -1,11 +1,11 @@
 // The command line: what to open, and the commands that print and exit
-// without starting the interface (--list, config, --help, --version).
+// without starting the interface (list, config, help, version).
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
-import { SETTINGS, holdsProjects, template, type Config, type Key } from "./config.ts";
+import { join, resolve } from "node:path";
+import { SETTINGS, holdsProjects, template, typedValue, writeSetting, type Config, type Key } from "./config.ts";
 import { newProject } from "./model.ts";
-import { copyProjects, recentFirst, summarize } from "./projectops.ts";
+import { copyProjects, copyProjectsFolder, recentFirst, summarize } from "./projectops.ts";
 import { PROJECT_FILE, layoutFor, listProjects, safeName, writeTo } from "./projects.ts";
 import type { Os } from "./platform.ts";
 
@@ -15,37 +15,60 @@ export type Command =
   | { kind: "help" }
   | { kind: "version" }
   | { kind: "config"; action: "show" | "init" | "move-projects" }
+  | { kind: "config"; action: "set"; name: string; words: string[] }
+  | { kind: "config"; action: "unset"; name: string }
+  | { kind: "config"; action: "move"; to: string }
   | { kind: "error"; message: string };
 
-export const USAGE = `usage: term-mpc [<project> | --new <name> | --list | config [init|move-projects] | --help | --version]
+export const USAGE = `usage: term-mpc [<project> | new <name> | list | config ... | help | version]
 
   term-mpc                 open the last project
   term-mpc <name>          open that project (offers to create it)
-  term-mpc --new <name>    create a new project and open it
-  term-mpc --list          list projects, most recent first, with length
+  term-mpc new <name>      create a new project and open it (also --new)
+  term-mpc list            list projects, most recent first, with length (also --list)
   term-mpc config          print the settings in effect and where each came from
   term-mpc config init     write a commented config file (never replaces one)
+  term-mpc config set <setting> <value>
+                           change a setting in the config file (sampleDirs takes several)
+  term-mpc config unset <setting>
+                           put a setting back to its default
+  term-mpc config move <folder>
+                           copy every project to <folder>, check the copy, then use it
+                           (the old folder is left as it was)
   term-mpc config move-projects
-                           copy the projects in the app folder to the default folder
-  term-mpc --help | --version`;
+                           copy an older checkout's projects/ to the default folder
+  term-mpc -- <name>       open a project named like a command (list, new, config ...)
+  term-mpc help | version`;
+
+const WORDS: Record<string, string> = { list: "--list", new: "--new", help: "--help", version: "--version" };
 
 /** Arguments to a command; a mistake is a one-line error. */
 export function parseArgs(argv: string[]): Command {
   const err = (message: string): Command => ({ kind: "error", message });
   if (argv.length === 0) return { kind: "run" };
-  const [first, ...rest] = argv;
-  if (first === "-h" || first === "--help") return rest.length ? err(`${first} takes nothing after it`) : { kind: "help" };
-  if (first === "-V" || first === "--version") return rest.length ? err(`${first} takes nothing after it`) : { kind: "version" };
-  if (first === "--list" || first === "-l") return rest.length ? err(`${first} takes nothing after it`) : { kind: "list" };
+  const [word, ...rest] = argv;
+  if (word === "--") {
+    if (rest.length !== 1) return err("-- takes one project name (quote a name with spaces)");
+    if (!safeName(rest[0])) return err(`"${rest[0]}" has no letters or digits to name a project`);
+    return { kind: "run", open: rest[0] };
+  }
+  const first = WORDS[word] ?? word;
+  if (first === "-h" || first === "--help") return rest.length ? err(`${word} takes nothing after it`) : { kind: "help" };
+  if (first === "-V" || first === "--version") return rest.length ? err(`${word} takes nothing after it`) : { kind: "version" };
+  if (first === "--list" || first === "-l") return rest.length ? err(`${word} takes nothing after it`) : { kind: "list" };
   if (first === "config") {
-    if (rest.length === 0 || (rest.length === 1 && (rest[0] === "--show" || rest[0] === "show"))) return { kind: "config", action: "show" };
-    if (rest.length === 1 && rest[0] === "init") return { kind: "config", action: "init" };
-    if (rest.length === 1 && rest[0] === "move-projects") return { kind: "config", action: "move-projects" };
-    return err(`unknown config command: ${rest.join(" ")} (config, config init, config move-projects)`);
+    const [action, ...args] = rest;
+    if (rest.length === 0 || (rest.length === 1 && (action === "--show" || action === "show"))) return { kind: "config", action: "show" };
+    if (rest.length === 1 && action === "init") return { kind: "config", action: "init" };
+    if (rest.length === 1 && action === "move-projects") return { kind: "config", action: "move-projects" };
+    if (action === "set") return args.length >= 2 ? { kind: "config", action: "set", name: args[0], words: args.slice(1) } : err("config set needs a setting and a value (term-mpc config lists the settings)");
+    if (action === "unset") return args.length === 1 ? { kind: "config", action: "unset", name: args[0] } : err("config unset takes one setting");
+    if (action === "move") return args.length === 1 && args[0].trim() ? { kind: "config", action: "move", to: args[0] } : err("config move takes one folder (quote a path with spaces)");
+    return err(`unknown config command: ${rest.join(" ")} (config, config init, config set, config unset, config move, config move-projects)`);
   }
   if (first === "--new") {
-    if (rest.length === 0) return err("--new needs a project name");
-    if (rest.length > 1) return err(`--new takes one name (quote a name with spaces): ${rest.join(" ")}`);
+    if (rest.length === 0) return err(`${word} needs a project name`);
+    if (rest.length > 1) return err(`${word} takes one name (quote a name with spaces): ${rest.join(" ")}`);
     if (!safeName(rest[0])) return err(`"${rest[0]}" has no letters or digits to name a project`);
     return { kind: "run", open: rest[0], create: true };
   }
@@ -83,6 +106,7 @@ export function printList(c: Config, io: Io, now = Date.now()): number {
   const dir = c.projectsDir.value;
   const names = recentFirst(dir);
   io.out(`projects in ${tilde(dir)}${c.legacy ? " (the app folder)" : ""}`);
+  if (c.appFolderProjects) io.err(`note: ${tilde(c.appFolderProjects)} (an older checkout's folder) also holds projects; term-mpc config tells more`);
   if (names.length === 0) {
     io.out("  (none yet: term-mpc --new <name> starts one)");
     return 0;
@@ -130,6 +154,12 @@ export function printConfig(c: Config, io: Io): number {
     io.out(`note: using the projects in the app folder (${tilde(c.legacy)}) because ${tilde(c.defaultProjectsDir)} has none.`);
     io.out(`      term-mpc config move-projects copies them there; nothing is moved or deleted.`);
   }
+  if (c.appFolderProjects) {
+    io.out("");
+    io.out(`note: ${tilde(c.appFolderProjects)} (where an older checkout kept projects) also holds projects; they are not shown.`);
+    if (c.projectsDir.source === "default") io.out(`      term-mpc config move-projects copies them in (a name that is taken stops it; nothing is replaced).`);
+    else io.out(`      Open them with TERM_MPC_PROJECTS_DIR="${c.appFolderProjects}" term-mpc, or copy the ones you want into ${tilde(c.projectsDir.value)}.`);
+  }
   for (const p of c.problems) io.err(p);
   return 0;
 }
@@ -157,12 +187,73 @@ export function moveProjects(c: Config, appRoot: string, io: Io): number {
     io.out(`no projects in the app folder (${tilde(from)}); nothing to move`);
     return 0;
   }
-  const r = copyProjects(from, to);
+  let r: ReturnType<typeof copyProjects>;
+  try {
+    r = copyProjects(from, to);
+  } catch (err) {
+    io.err(`not copied: ${(err as Error).message}. Nothing in ${tilde(to)} was changed and the originals are untouched.`);
+    return 1;
+  }
   if (r.clashes.length) {
     io.err(`not copied: ${tilde(to)} already has ${r.clashes.join(", ")}. Rename or remove those first; nothing was changed.`);
     return 1;
   }
   io.out(`copied ${r.copied.length} project${r.copied.length === 1 ? "" : "s"} to ${tilde(to)}${r.settings ? " (with settings.json)" : ""}: ${r.copied.join(", ")}`);
+  io.out(`the originals are still in ${tilde(from)}; remove them yourself once you are happy.`);
+  return 0;
+}
+
+/** config set / unset: one setting in the config file. */
+export function setConfig(c: Config, name: string, words: string[] | null, cwd: string, io: Io): number {
+  const def = SETTINGS.find((d) => d.name === name);
+  if (!def) {
+    io.err(`no setting named ${name} (${SETTINGS.map((d) => d.name).join(", ")})`);
+    return 2;
+  }
+  let value: unknown = null;
+  try {
+    if (words) value = typedValue(name, words, cwd, homedir());
+    writeSetting(c.file, name, value);
+  } catch (err) {
+    io.err((err as Error).message);
+    return 1;
+  }
+  io.out(words ? `${name} = ${JSON.stringify(value)} in ${tilde(c.file)}` : `${name} is back to its default (${tilde(c.file)})`);
+  if (c[def.key].source === "env") io.err(`note: ${def.env} is set and still wins over the file`);
+  if (def.key === "projectsDir" && words && holdsProjects(c.projectsDir.value) && !holdsProjects(String(value).replace(/^~(?=\/|$)/, homedir()))) {
+    io.err(`note: your projects stay in ${tilde(c.projectsDir.value)}; term-mpc config move <folder> copies them over and switches in one step`);
+  }
+  return 0;
+}
+
+/** config move: copy every project to `to`, check the copy, then name it in the config file. The old folder is left alone. */
+export function moveFolder(c: Config, to: string, cwd: string, io: Io): number {
+  if (c.projectsDir.source === "env") {
+    io.err(`TERM_MPC_PROJECTS_DIR sets the projects folder (${tilde(c.projectsDir.value)}); change or unset it instead`);
+    return 1;
+  }
+  const from = c.projectsDir.value;
+  const dest = to === "~" || to.startsWith("~/") ? join(homedir(), to.slice(2)) : resolve(cwd, to);
+  let r: ReturnType<typeof copyProjectsFolder>;
+  try {
+    r = copyProjectsFolder(from, dest);
+  } catch (err) {
+    io.err(`not moved: ${(err as Error).message}. Nothing was changed; your projects are in ${tilde(from)}.`);
+    return 1;
+  }
+  if (r.clashes.length) {
+    io.err(`not moved: ${tilde(dest)} already has ${r.clashes.join(", ")}. Nothing was copied; your projects are in ${tilde(from)}.`);
+    return 1;
+  }
+  try {
+    writeSetting(c.file, "projectsDir", dest);
+  } catch (err) {
+    io.err(`copied to ${tilde(dest)}, but the config file was not changed: ${(err as Error).message}`);
+    io.err(`your projects are still used from ${tilde(from)}`);
+    return 1;
+  }
+  io.out(`copied ${r.copied.length} item${r.copied.length === 1 ? "" : "s"} to ${tilde(dest)} and checked them: ${r.copied.join(", ") || "(none)"}`);
+  io.out(`projectsDir = ${tilde(dest)} in ${tilde(c.file)}`);
   io.out(`the originals are still in ${tilde(from)}; remove them yourself once you are happy.`);
   return 0;
 }

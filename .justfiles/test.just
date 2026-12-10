@@ -3,8 +3,8 @@
 set working-directory := '..'
 
 scratch := env("TERM_MPC_TEST_DIR", "/tmp/term-mpc-test")
-# XDG_* keep a real config file out of every run.
-env := "TERM_MPC_STATE=" + scratch + "/state.json TERM_MPC_RECORD_DIR=" + scratch + "/recordings TERM_MPC_PROJECTS_DIR=" + scratch + "/projects TERM_MPC_SAMPLES_DIR=" + scratch + "/samples TERM_MPC_SINK=null XDG_CONFIG_HOME=" + scratch + "/config XDG_DATA_HOME=" + scratch + "/data"
+# XDG_* keep a real config file out of every run; the cache and afplay are scratch too.
+env := "TERM_MPC_STATE=" + scratch + "/state.json TERM_MPC_RECORD_DIR=" + scratch + "/recordings TERM_MPC_PROJECTS_DIR=" + scratch + "/projects TERM_MPC_SAMPLES_DIR=" + scratch + "/samples TERM_MPC_SINK=null XDG_CONFIG_HOME=" + scratch + "/config XDG_DATA_HOME=" + scratch + "/data TERM_MPC_CACHE_DIR=" + scratch + "/cache TERM_MPC_AFPLAY=/usr/bin/true"
 
 # Unit tests, both smoke sizes and the pty lifecycle
 [private]

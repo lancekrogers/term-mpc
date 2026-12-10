@@ -13,7 +13,7 @@ import { syncEngine } from "./edit.ts";
 import { onKey } from "./keys.ts";
 import { nameEntryText } from "./nameentry.ts";
 import { projectView } from "./screens/project.ts";
-import { CONFIG, LAYOUT, USER_SAMPLES_DIR, currentName, pendingProjectsFolder, sampleDirs } from "./session.ts";
+import { CONFIG, LAYOUT, USER_SAMPLES_DIR, currentName, sampleDirs } from "./session.ts";
 import { type State, makeState } from "./state.ts";
 import { view } from "./view.ts";
 
@@ -326,19 +326,38 @@ export async function projectChecks(cols: number, rows: number): Promise<Record<
   const removeShown = screen().includes("REMOVE");
   press("8"); // B2 REMOVE
   const removed = !sampleDirs().includes(extra) && existsSync(join(extra, "extra snare.wav"));
+  // The projects folder: refused while TERM_MPC_PROJECTS_DIR sets it; otherwise every project is copied, checked and used at once.
+  const before2 = LAYOUT.projectsDir;
+  const later = join(tmpdir(), `term-mpc-smoke-later-${run}`);
+  const moveTo2 = () => {
+    moveTo(0, () => projectView(state).cursor);
+    press("enter");
+    retype(later);
+  };
+  moveTo2();
+  const envRefused = CONFIG.projectsDir.source !== "env" || (/TERM_MPC_PROJECTS_DIR/.test(state.status) && LAYOUT.projectsDir === before2 && !existsSync(later));
+  CONFIG.projectsDir = { value: before2, source: "default" };
+  menuItem(8);
+  moveTo2();
+  const restart =
+    envRefused &&
+    configText().includes(JSON.stringify(later)) &&
+    LAYOUT.projectsDir === later &&
+    existsSync(join(later, renamed, "project.json")) &&
+    existsSync(join(before2, renamed, "project.json")) &&
+    existsSync(join(later, ".trash")) &&
+    /in use; the originals stay/.test(state.status);
+  menuItem(8);
   moveTo(0, () => projectView(state).cursor);
   press("enter");
-  const before2 = LAYOUT.projectsDir;
-  retype(join(tmpdir(), `term-mpc-smoke-later-${run}`));
-  const later = configText().includes(JSON.stringify(join(tmpdir(), `term-mpc-smoke-later-${run}`)));
-  const restart =
-    later &&
-    LAYOUT.projectsDir === before2 &&
-    (CONFIG.projectsDir.source === "env"
-      ? /still wins/.test(state.status) && pendingProjectsFolder() === null
-      : /restart to apply/.test(state.status) && pendingProjectsFolder() !== null && screen().includes("at restart"));
+  retype(join(later, "inside"));
+  const nested = /not moved: .*inside/.test(state.status) && LAYOUT.projectsDir === later;
+  log.move = { envRefused, restart, nested, status: state.status };
+  // Later checks (RESET DATA) use the folder TERM_MPC_PROJECTS_DIR names.
+  LAYOUT.projectsDir = before2;
+  CONFIG.projectsDir = { value: before2, source: "env" };
   const storage =
-    storeScreen.includes("STORAGE") && storeScreen.includes("Projects") && storeScreen.includes("Samples 1") && pathEntry && added && shownRoot && removeShown && removed && restart;
+    storeScreen.includes("STORAGE") && storeScreen.includes("Projects") && storeScreen.includes("Samples 1") && pathEntry && added && shownRoot && removeShown && removed && restart && nested;
   log.storage = { pathEntry, added, shownRoot, userRoots, removeShown, removed, restart, file: CONFIG.file, status: state.status };
   press("7", "7");
 

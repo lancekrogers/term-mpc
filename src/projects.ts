@@ -53,14 +53,15 @@ export function userSamplesDir(env: Record<string, string | undefined>, home: st
   return env.TERM_MPC_SAMPLES_DIR || join(home, "Music", "term-mpc");
 }
 
-/** A project name usable as a folder name, or "" when nothing usable is left. */
+/** A project name usable as a folder name (letters of any script kept), or "" when it holds no letter or digit. */
 export function safeName(name: string): string {
-  return name
+  const s = name
+    .normalize("NFC")
     .trim()
-    .replace(/[^A-Za-z0-9 _.-]+/g, "-")
-    .replace(/^[.\s]+/, "")
-    .slice(0, 48)
-    .trim();
+    .replace(/[^\p{L}\p{N} _.-]+/gu, "-")
+    .replace(/^[.\s]+/, "");
+  const out = Array.from(s).slice(0, 48).join("").trim();
+  return /[\p{L}\p{N}]/u.test(out) ? out : "";
 }
 
 export function isInside(path: string, dir: string): boolean {

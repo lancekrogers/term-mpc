@@ -13,7 +13,7 @@ import { loadState, syncEngine } from "./edit.ts";
 import { offerGuide } from "./guide.ts";
 import { onKey } from "./keys.ts";
 import { smoke } from "./smoke.ts";
-import { CONFIG, openAtStart, startAutoSave } from "./session.ts";
+import { CONFIG, openAtStart, readOnlyReason, startAutoSave } from "./session.ts";
 import { makeState } from "./state.ts";
 import { playClick, watchMeters } from "./transport.ts";
 import { view } from "./view.ts";
@@ -58,11 +58,13 @@ export async function main(open?: string): Promise<void> {
   state.intro = !state.introSeen;
   const offer = offerGuide(state);
   if (offer && !link.fallback) state.status = `empty project · ${offer}`;
-  if (!link.fallback && rt.backend.ffmpeg) {
-    const problems = CONFIG.problems;
-    if (problems.length) state.status = `${problems[0]}${problems.length > 1 ? ` (+${problems.length - 1} more: term-mpc config)` : ""}`;
-    else if (CONFIG.legacy) state.status = `projects: using the app folder's ${shownPath(CONFIG.legacy)} · term-mpc config move-projects copies them to ${shownPath(CONFIG.defaultProjectsDir)}`;
-  }
+  // Settings and storage notes come before the audio ones: a config file that did not parse means the folders are the defaults.
+  const problems = CONFIG.problems;
+  const readOnly = readOnlyReason();
+  if (readOnly) state.status = `${state.project.name}: ${readOnly}`;
+  else if (problems.length) state.status = `${problems[0]}${problems.length > 1 ? ` (+${problems.length - 1} more: term-mpc config)` : ""}`;
+  else if (CONFIG.legacy) state.status = `projects: using the app folder's ${shownPath(CONFIG.legacy)} · term-mpc config move-projects copies them to ${shownPath(CONFIG.defaultProjectsDir)}`;
+  else if (CONFIG.appFolderProjects) state.status = `note: ${shownPath(CONFIG.appFolderProjects)} also holds projects (an older checkout's) · term-mpc config`;
   rt.appRef = runApp({
     view: (frame) => view(state, frame),
     keys: (key, frame) => onKey(state, key, frame),

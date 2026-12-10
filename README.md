@@ -95,7 +95,7 @@ From the checkout, `just` lists everything. The groups:
 ```sh
 just setup            # npm ci
 just run              # the device, from this checkout
-just run --list       # any term-mpc arguments (see Command line)
+just run list         # any term-mpc arguments (see Command line)
 just test             # unit tests, the smoke at both layouts, the pty lifecycle (scratch paths, no audio device)
 just test smoke 80 24 # one smoke size
 just demo             # record and check the demo video (see Demo)
@@ -105,7 +105,7 @@ The same things without `just`:
 
 ```sh
 npm install
-npm start                                                    # the device (npm start -- --list passes arguments)
+npm start                                                    # the device (npm start -- list passes arguments)
 npm test                                                     # engine, model and interface tests
 npm run test:pty                                             # launch, quit and signal handling in a real pty
 npm run demo                                                 # record and check the demo video (see Demo)
@@ -382,14 +382,32 @@ Then the ones a terminal has room for:
   for the name. Renaming the open project keeps it playing (its undo history
   starts over).
 - **Delete** picks a project and asks again; only B3 goes ahead. The folder
-  moves into `.trash/` in the projects folder, so nothing is erased. Delete
-  the open project and the most recent other one opens.
+  moves into `.trash/` in the projects folder, so nothing is erased; move it
+  back out to get it back. Deleting the same name again keeps both
+  (`Beat`, `Beat (2)`). Delete the open project and its latest changes go into
+  the trash with it, and the most recent other project opens.
 - **Storage** shows the projects folder, the sample folders, and where takes,
   exports and the config file are. Push on a folder to type a new one; B2
-  REMOVE drops a sample folder from the list (the folder itself stays). Sample
-  folders apply at once. A new projects folder applies at the next start.
+  REMOVE drops a sample folder from the list (the folder itself stays).
+  Changes are written to the config file and apply at once. A new projects
+  folder works like `term-mpc config move`: every project is copied there and
+  checked first, and the old folder is left as it was.
 
 Switching projects saves the current one first and stops the transport.
+
+Names: a project is a folder, so a name keeps letters (any script), digits,
+spaces, `-`, `_` and `.`; anything else becomes `-`, leading dots go, and it
+is cut at 48 characters. A name needs at least one letter or digit. Names
+that differ only in case are the same project: Save Project asks before
+replacing it, and Save As, Rename and Duplicate refuse it, as they refuse a
+name already used by any file in the projects folder.
+
+One project, one running term-mpc. A project open in another term-mpc (a
+`.term-mpc.lock` file in its folder names the process) cannot be opened,
+renamed or deleted from a second one, and `term-mpc <name>` says so and
+exits. If the second one starts on it anyway (it was the last project), it
+opens without saving and the status line says so; Save As keeps a copy. A
+lock left by a term-mpc that crashed is taken over.
 
 Saving copies every sample the project uses from outside the shipped
 `samples/` and `content/` into its folder. Demos and kits ship read-only in
@@ -398,22 +416,50 @@ Saving copies every sample the project uses from outside the shipped
 ### Command line
 
 ```
-term-mpc                     open the last project
-term-mpc "My Beat"           open that project (asks before creating it)
-term-mpc --new "My Beat"     create a new project and open it
-term-mpc --list              projects, most recent first, with length
-term-mpc config              the settings in effect and where each came from
-term-mpc config init         write a commented config file (never replaces one)
-term-mpc config move-projects  copy the app folder's projects/ to the default folder
-term-mpc --help | --version
+term-mpc                           open the last project
+term-mpc "My Beat"                 open that project (asks before creating it)
+term-mpc new "My Beat"             create a new project and open it (also --new)
+term-mpc list                      projects, most recent first, with length (also --list)
+term-mpc config                    the settings in effect and where each came from
+term-mpc config init               write a commented config file (never replaces one)
+term-mpc config set <setting> <value>   change one setting in the config file
+term-mpc config unset <setting>    put one setting back to its default
+term-mpc config move <folder>      copy every project to <folder>, check it, then use it
+term-mpc config move-projects      copy an older checkout's projects/ to the default folder
+term-mpc -- list                   open a project whose name is a command word
+term-mpc help | version            (also --help, --version)
 ```
 
-From a checkout: `just run --list` or `npm start -- --list`. A mistake in
+From a checkout: `just run list` or `npm start -- list`. A mistake in
 the arguments prints one line and exits with status 2; the interface does
-not start.
+not start. `term-mpc <name>` exits with status 1, opening nothing, when the
+project's `project.json` cannot be read or the project is open in another
+term-mpc.
+
+`config set` checks the value the way the file is read and refuses a bad one
+(`term-mpc config set audio.latencyMs 40`, `term-mpc config set projectsDir
+~/beats`, `term-mpc config set sampleDirs ~/Samples ~/Breaks`). It only
+changes the setting: projects already in the old folder stay there, and it
+says so. To take them along, use `config move`.
+
+`config move <folder>` moves the projects folder safely:
+1. It refuses, changing nothing, when the folder is the same one, inside the
+   current one (or the other way round), a file, or holds a project with the
+   same name; or when a project is open in a running term-mpc.
+2. It copies every project, `.working/`, `.trash/` and `settings.json` into
+   a staging folder inside the target, and compares every file byte for byte.
+   If the target already has a `settings.json`, that one is kept; if it
+   already has a `.trash/`, this one goes inside it as a folder.
+3. Only then does it move the copies into place and write `projectsDir` to
+   the config file.
+
+A failure or an interruption at any point leaves your projects where they
+were and in use; a leftover `.term-mpc-copying` folder in the target is a
+partial copy and is replaced by the next attempt. The old folder is never
+deleted: remove it yourself once you are happy.
 
 ```
-$ term-mpc --list
+$ term-mpc list
 projects in ~/Library/Application Support/term-mpc/projects
   Old Beat   2026-12-10 15:15  just now    0:41  song, 8 parts
   My Beat    2026-12-10 15:14  just now       -  empty
@@ -453,16 +499,28 @@ MIDI CONFIG (SHIFT+PAD 8, `F`) has two resets, each behind B3 YES / B1 NO:
 ## Configuration
 
 Every setting is optional. An environment variable wins over the config
-file, which wins over the default. `term-mpc config` prints each setting in
-effect, the folder it resolved to, and where it came from (env, file,
-default). `term-mpc config init` writes a commented template.
+file, which wins over the default, setting by setting. `term-mpc config`
+prints each setting in effect, the folder it resolved to, and where it came
+from (env, file, default). `term-mpc config init` writes a commented
+template; `term-mpc config set` and `unset` change one setting.
 
 The file is `$XDG_CONFIG_HOME/term-mpc/config.json`, else
 `~/.config/term-mpc/config.json`, on macOS and Linux alike. It is JSON that
-may hold `//` and `/* */` comments. A missing file is normal; an unknown key or
-a bad value gets one line in the status line (and from `term-mpc config`) and
-is ignored. Paths may start with `~`; a relative path in the file is taken
-from the home folder, one in a variable from the current folder.
+may hold `//` and `/* */` comments and trailing commas. A setting that is
+missing or `null` takes its default. Paths may start with `~`; a relative
+path in the file is taken from the home folder, one in a variable from the
+current folder.
+
+Mistakes never stop the app and never cost you the file:
+- An unknown key or a bad value gets one line in the status line (and from
+  `term-mpc config`) and is ignored; the rest of the file still applies.
+- A file that is not valid JSON (say, half-written by an editor) is reported
+  the same way and the defaults are used until it is fixed. Nothing in
+  term-mpc writes over it: `config set`, `config move` and the Storage page
+  refuse until it parses, and `config init` never replaces a file.
+- term-mpc writes the file through a temporary file, so it is never left
+  half-written, and keeps your comments, your other settings and any keys it
+  does not know.
 
 ```jsonc
 {
@@ -481,6 +539,7 @@ from the home folder, one in a variable from the current folder.
 | `sampleDirs` | `TERM_MPC_SAMPLES_DIR` (several: `:`-separated) | `~/Music/term-mpc` | `~/Music/term-mpc` | your sample folders, each a root of SAMPLE SELECT's USER tree |
 | `exportDir` | `TERM_MPC_EXPORT_DIR` | where the takes go | where the takes go | song and sequence exports (mixdowns) |
 | `recordingsDir` | `TERM_MPC_RECORD_DIR` | `~/Library/Application Support/term-mpc/recordings` | `$XDG_DATA_HOME/term-mpc-data/recordings` | takes when no project folder is in use (`TERM_MPC_STATE`). A project's takes go in its `samples/`; the variable redirects those too |
+| `cacheDir` | `TERM_MPC_CACHE_DIR` | `~/Library/Caches/term-mpc` | `$XDG_CACHE_HOME/term-mpc` (`~/.cache/term-mpc`) | the compiled audio helper; safe to delete |
 | `audio.sink` | `TERM_MPC_SINK` (`audio.sink`) | `auto` | `auto` | the output (see [Audio](#audio)) |
 | `audio.latencyMs` | `TERM_MPC_SINK_LATENCY_MS` | `30` | `30` | the buffer the Linux players are asked for |
 | `audio.leadFrames` | `TERM_MPC_LEAD_FRAMES` | `1024` | `1024` | frames queued ahead of the device |
@@ -488,14 +547,50 @@ from the home folder, one in a variable from the current folder.
 | `autoSave` | `TERM_MPC_AUTOSAVE` (`on`/`off`) | `true` | `true` | background saving (quit and project switches always save) |
 | `autoSaveSeconds` | `TERM_MPC_AUTOSAVE_SEC` | `1` | `1` | how often the project is checked for changes |
 
-**Projects in an older checkout.** Before this setting existed, a checkout
-kept projects in `projects/` inside the app folder. If that folder holds
-projects, nothing sets `projectsDir`, and the default folder has none, the
-app keeps using it and says so in the status line and in `term-mpc config`.
-`term-mpc config move-projects` copies them (with `.working/` and
-`settings.json`) to the default folder and leaves the originals; it refuses,
-copying nothing, if a name is already taken there. From then on the default
-folder is used. Nothing is moved or deleted automatically.
+### Storage layout
+
+```
+~/.config/term-mpc/config.json            settings (XDG_CONFIG_HOME)
+<projectsDir>/                            default: the data folder's projects/
+  settings.json                           the last-opened project, app settings
+  <name>/project.json                     one project (song) per folder
+  <name>/samples/                         the samples it uses, its takes
+  <name>/.term-mpc.lock                   while a term-mpc has it open
+  .working/                               unsaved work (New Project, a demo, a kit)
+  .trash/<name>/                          deleted projects; move one back to restore it
+<sampleDirs>                              your own samples (read, never written)
+<recordingsDir>                           takes when TERM_MPC_STATE is in use
+<cacheDir>                                the compiled audio helper
+```
+
+The data folder is `~/Library/Application Support/term-mpc` on macOS and
+`$XDG_DATA_HOME/term-mpc-data` (`~/.local/share/term-mpc-data`) on Linux.
+
+**Upgrading: where your projects are.** An installed term-mpc always kept
+projects in the data folder's `projects/`, which is still the default, so
+nothing changes. A checkout used to keep them in `projects/` inside the app
+folder:
+- If that folder holds projects, nothing sets `projectsDir`, and the default
+  folder has none, the app keeps using it and says so in the status line and
+  in `term-mpc config`.
+- If the default folder has projects too, the default folder is used, and the
+  status line, `term-mpc list` and `term-mpc config` name the app folder and
+  what to do, until every project in it is also in the folder in use.
+- `term-mpc config move-projects` copies the app folder's projects (with
+  `.working/` and `settings.json` when the default folder has none) to the
+  default folder, checked the same way as `config move`, and leaves the
+  originals. It refuses, copying nothing, if a project name is already taken
+  there.
+
+Nothing is moved or deleted automatically.
+
+**Tests and demos never see your settings.** `just test` points every folder
+and `XDG_CONFIG_HOME` at a scratch folder (`TERM_MPC_TEST_DIR`, default
+`/tmp/term-mpc-test`). A headless run (`TERM_MPC_SMOKE=1`) goes further: any
+folder setting outside a temp folder is replaced with a fresh temp folder,
+no config file outside one is read, and the null sink is used unless one is
+named. The demo launchers pin every folder under their `/tmp` folder and
+refuse to start otherwise.
 
 ## Audio
 
@@ -544,7 +639,7 @@ termination signal kills the rest. `npm run test:pty` checks that SIGTERM and
 | --- | --- | --- |
 | `TERM_MPC_SINK` (`audio.sink`) | `auto` | `native`, `ffmpeg` or `null` to force a sink (on Linux also `pw-cat`, `pacat`, `paplay`, `ffmpeg-pulse`, `ffmpeg-alsa`, `aplay`; there `ffmpeg` means pulse then alsa); `file:<path>` writes the stream to a file (s16le, 44.1 kHz stereo, paced by the clock) with its start time in `<path>.json` |
 | `TERM_MPC_SINK_BIN` | | an already-built helper to use instead of compiling one |
-| `TERM_MPC_CACHE_DIR` | `~/Library/Caches/term-mpc`; Linux `$XDG_CACHE_HOME/term-mpc` or `~/.cache/term-mpc` | where the compiled helper is kept |
+| `TERM_MPC_CACHE_DIR` (`cacheDir`) | `~/Library/Caches/term-mpc`; Linux `$XDG_CACHE_HOME/term-mpc` or `~/.cache/term-mpc` | where the compiled helper is kept |
 | `TERM_MPC_SINK_LATENCY_MS` | `30` | the buffer the Linux players are asked for |
 | `TERM_MPC_PACTL` | on `PATH` | the `pactl` that lists Linux input sources |
 | `TERM_MPC_PLATFORM` | | `darwin` or `linux` to take that side's audio choices (for tests) |

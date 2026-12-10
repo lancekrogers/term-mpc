@@ -62,6 +62,19 @@ test("safeName keeps letters, digits, space, - _ . and drops leading dots", () =
   assert.strictEqual(safeName("   "), "");
 });
 
+test("safeName keeps letters of any script, needs one letter or digit, and cuts at 48 characters", () => {
+  assert.strictEqual(safeName("Café Noir"), "Café Noir");
+  assert.strictEqual(safeName("Cafe\u0301"), "Café", "one spelling of an accent (NFC)");
+  assert.strictEqual(safeName("日本のビート"), "日本のビート");
+  assert.strictEqual(safeName("🎵🎵"), "", "symbols alone name nothing");
+  assert.strictEqual(safeName("---"), "");
+  assert.strictEqual(safeName(".hidden"), "hidden");
+  assert.strictEqual(safeName("..\\.."), "");
+  const long = "ä".repeat(60);
+  assert.strictEqual(safeName(long), "ä".repeat(48));
+  assert.strictEqual(safeName("😀".repeat(10) + "a"), "-a", "never cuts a character in half");
+});
+
 test("first run imports state.json once, leaves it in place, and remembers it", () => {
   const root = appRoot();
   const legacy = join(root, "state.json");

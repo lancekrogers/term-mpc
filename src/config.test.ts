@@ -3,7 +3,8 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
-import { audioEnv, loadConfig, parseJsonc, resolveConfig, template, writeSetting, type ConfigInput } from "./config.ts";
+import { spawnSync } from "node:child_process";
+import { audioEnv, loadConfig, parseJsonc, resolveConfig, template, typedValue, writeSetting, type ConfigInput } from "./config.ts";
 import { configFile, dataDir } from "./platform.ts";
 
 const scratch = mkdtempSync(join(tmpdir(), "term-mpc-config-"));
@@ -162,5 +163,81 @@ describe("the config file", () => {
     writeFileSync(file, "{ broken");
     assert.throws(() => writeSetting(file, "projectsDir", "/q"), /has an error/);
     assert.equal(readFileSync(file, "utf8"), "{ broken");
+  });
+
+  test("writeSetting reaches into audio, keeps unknown keys, and null puts the default back", () => {
+    const file = join(fresh(), "config.json");
+    writeFileSync(file, `{\n  // mine\n  "future": 1,\n  "audio": { "sink": "null" }\n}\n`);
+    writeSetting(file, "audio.latencyMs", 40);
+    writeSetting(file, "audio.sink", null);
+    writeSetting(file, "autoSave", false);
+    writeSetting(file, "autoSave", null);
+    const text = readFileSync(file, "utf8");
+    assert.ok(text.includes("// mine"));
+    assert.deepEqual(parseJsonc(text), { future: 1, audio: { latencyMs: 40 }, autoSave: null });
+    const c = resolveConfig(input(text));
+    assert.equal(c.latencyMs.value, 40);
+    assert.equal(c.autoSave.source, "default");
+    assert.deepEqual(c.problems, ['config: unknown key "future" (ignored)']);
+  });
+
+  test("typedValue checks a value the way the file is read", () => {
+    assert.equal(typedValue("audio.latencyMs", ["40"], "/w", "/h"), 40);
+    assert.equal(typedValue("autoSave", ["off"], "/w", "/h"), false);
+    assert.equal(typedValue("projectsDir", ["beats"], "/w", "/h"), "/w/beats");
+    assert.equal(typedValue("projectsDir", ["~/beats"], "/w", "/h"), "~/beats");
+    assert.deepEqual(typedValue("sampleDirs", ["a", "/b"], "/w", "/h"), ["/w/a", "/b"]);
+    assert.throws(() => typedValue("audio.latencyMs", ["4"], "/w", "/h"), /from 5 to 1000/);
+    assert.throws(() => typedValue("audio.sink", ["speakers"], "/w", "/h"), /not a sink/);
+    assert.throws(() => typedValue("projectDir", ["/x"], "/w", "/h"), /no setting named projectDir/);
+    assert.throws(() => typedValue("projectsDir", ["/a", "/b"], "/w", "/h"), /one value/);
+  });
+
+  test("a config file that cannot be read is reported, and loading never writes it", () => {
+    const dir = fresh();
+    const file = join(dir, "config.json");
+    mkdirSync(file);
+    const c = loadConfig({}, { home: dir, os: "linux", appRoot: fresh(), cwd: dir, file });
+    assert.match(c.problems[0], /cannot be read/);
+    const half = join(dir, "half.json");
+    writeFileSync(half, `{ "projectsDir": "/mine", "audio": { "sink": `);
+    const h = loadConfig({}, { home: dir, os: "linux", appRoot: fresh(), cwd: dir, file: half });
+    assert.match(h.problems[0], /not valid JSON/);
+    assert.equal(readFileSync(half, "utf8"), `{ "projectsDir": "/mine", "audio": { "sink": `);
+  });
+});
+
+describe("cache and the app folder", () => {
+  test("cacheDir: environment > file > the platform's cache folder", () => {
+    assert.equal(resolveConfig(input(null)).cacheDir.value, "/home/u/.cache/term-mpc");
+    assert.equal(resolveConfig(input(null, { os: "mac", home: "/Users/u" })).cacheDir.value, "/Users/u/Library/Caches/term-mpc");
+    assert.deepEqual(resolveConfig(input(`{"cacheDir": "~/c"}`)).cacheDir, { value: "/home/u/c", source: "file" });
+    assert.deepEqual(resolveConfig(input(`{"cacheDir": "~/c"}`, { env: { TERM_MPC_CACHE_DIR: "/e" } })).cacheDir, { value: "/e", source: "env" });
+  });
+
+  test("an older checkout's projects/ is named when another folder is in use", () => {
+    const appRoot = fresh();
+    const home = fresh();
+    for (const dir of [join(appRoot, "projects", "Old"), join(home, ".local/share/term-mpc-data/projects", "New")]) {
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "project.json"), "{}");
+    }
+    const c = resolveConfig(input(null, { appRoot, home }));
+    assert.equal(c.legacy, null);
+    assert.equal(c.appFolderProjects, join(appRoot, "projects"));
+    assert.equal(resolveConfig(input(null, { appRoot: fresh(), home })).appFolderProjects, null);
+  });
+});
+
+describe("headless runs", () => {
+  test("TERM_MPC_SMOKE pins every folder and the config file to temp folders, whatever HOME is", () => {
+    const script = `import("./src/config.ts").then(({ appConfig }) => { const c = appConfig(); console.log(JSON.stringify({ file: c.file, p: c.projectsDir.value, s: c.sampleDirs.value, r: c.recordingsDir.value, c: c.cacheDir.value, sink: c.sink.value, x: process.env.TERM_MPC_EXPORT_DIR ?? null })); })`;
+    const env = { PATH: process.env.PATH ?? "", HOME: "/nonexistent-term-mpc-home", TMPDIR: fresh(), TERM_MPC_SMOKE: "1", TERM_MPC_PROJECTS_DIR: "/nonexistent-term-mpc-home/p", TERM_MPC_SAMPLES_DIR: "/tmp/ok:/nonexistent-term-mpc-home/s" };
+    const r = spawnSync(process.execPath, ["--experimental-strip-types", "-e", script], { cwd: join(import.meta.dirname, ".."), env, encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+    const out = JSON.parse(r.stdout) as { file: string; p: string; s: string[]; r: string; c: string; sink: string; x: string | null };
+    for (const path of [out.file, out.p, ...out.s, out.r, out.c]) assert.ok(path.startsWith(env.TMPDIR) || path.startsWith("/private" + env.TMPDIR), path);
+    assert.equal(out.sink, "null");
+    assert.equal(out.x, null, "exports follow the takes");
   });
 });

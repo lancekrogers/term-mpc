@@ -1,6 +1,6 @@
 // The current project: where it is saved, auto-save, switching to another
 // project, a demo, a kit or a new one, and renaming, copying or trashing one.
-import { existsSync, mkdtempSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { History, newProject, readProject, saveProject, type LoadedProject, type Project } from "../model.ts";
@@ -24,14 +24,11 @@ import {
   type ResetPaths,
 } from "../projects.ts";
 import { appConfig, writeSetting } from "../config.ts";
-import { duplicateProject, recentFirst, relocate, renameProject, trashProject } from "../projectops.ts";
-import { PROJECT_ROOT, RECORD_DIR, SMOKE, link, setRecordDir } from "./ctx.ts";
+import { acquire, describe, heldBy, release, type Holder } from "../lock.ts";
+import { copyProjectsFolder, duplicateProject, freeName, recentFirst, relocate, renameProject, trashProject } from "../projectops.ts";
+import { PROJECT_ROOT, RECORD_DIR, SMOKE, link, setRecordDir, shownPath } from "./ctx.ts";
 import { type State } from "./state.ts";
 import { stopTransport } from "./transport.ts";
-
-// A headless run never writes into the real projects folder or reads the user's samples.
-if (SMOKE && !process.env.TERM_MPC_PROJECTS_DIR) process.env.TERM_MPC_PROJECTS_DIR = mkdtempSync(join(tmpdir(), "term-mpc-projects-"));
-if (SMOKE && !process.env.TERM_MPC_SAMPLES_DIR) process.env.TERM_MPC_SAMPLES_DIR = mkdtempSync(join(tmpdir(), "term-mpc-samples-"));
 
 export const CONFIG = appConfig();
 export const LAYOUT = layoutFor(PROJECT_ROOT, process.env, CONFIG.projectsDir.value);
@@ -70,9 +67,28 @@ export function overrideFile(): string | null {
   return LAYOUT.override;
 }
 
+/** Set when the current project is open in another term-mpc: nothing is written to it. */
+let heldElsewhere: Holder | null = null;
+
+/** Why the current project is not being saved, or null. */
+export function readOnlyReason(): string | null {
+  return heldElsewhere ? `open in ${describe(heldElsewhere)}: not saving here (Save As keeps a copy)` : null;
+}
+
+process.on("exit", () => {
+  if (!LAYOUT.override) release(projectDir(LAYOUT, current));
+});
+
 function setCurrent(name: string): void {
+  if (!LAYOUT.override) release(projectDir(LAYOUT, current));
   current = name;
+  heldElsewhere = LAYOUT.override ? null : acquire(projectDir(LAYOUT, name));
   if (!LAYOUT.override) setRecordDir(join(projectDir(LAYOUT, name), "samples"));
+}
+
+/** Another running term-mpc that has the saved project `name` open, or null. */
+export function projectHeld(name: string): Holder | null {
+  return LAYOUT.override || name === current ? null : heldBy(projectDir(LAYOUT, name));
 }
 
 /** The current project from disk: at startup, the one `openStartup` picks; later, the current one again. */
@@ -99,6 +115,7 @@ function appSettings(state: State): Record<string, unknown> {
 
 /** Writes the current project where it lives (auto-save, ctrl+s, quit). */
 export function saveCurrent(state: State): void {
+  if (heldElsewhere) return;
   if (LAYOUT.override) saveProject(LAYOUT.override, state.project, appSettings(state));
   else {
     writeTo(projectDir(LAYOUT, current), state.project, LAYOUT);
@@ -119,7 +136,6 @@ export function startAutoSave(state: State, onError: (message: string) => void):
 }
 
 function flush(state: State): void {
-  if (SMOKE) return;
   try {
     saveCurrent(state);
   } catch {
@@ -159,8 +175,10 @@ export function contentList(kind: ContentKind): string[] {
   return listContent(LAYOUT, kind);
 }
 
-export function projectExists(name: string): boolean {
-  return userProjects().includes(safeName(name));
+/** The saved project a typed name lands on (any case), or null. */
+export function projectExists(name: string): string | null {
+  const folder = safeName(name).toLowerCase();
+  return userProjects().find((p) => p.toLowerCase() === folder) ?? null;
 }
 
 /**
@@ -169,8 +187,13 @@ export function projectExists(name: string): boolean {
  * Returns the folder written.
  */
 export function saveAs(state: State, name: string): string {
-  const folder = safeName(name);
-  if (!folder) throw new Error("the name has no usable characters");
+  const typed = safeName(name);
+  if (!typed) throw new Error("that name has no letters or digits");
+  const folder = projectExists(name) ?? freeName(LAYOUT.projectsDir, name);
+  if (folder !== current) {
+    const h = projectHeld(folder);
+    if (h) throw new Error(`${folder} is open in ${describe(h)}`);
+  }
   const dir = projectDir(LAYOUT, folder);
   const named = { ...state.project, name: name.trim().slice(0, 64) || folder };
   state.project = writeTo(dir, named, LAYOUT, { copySamples: true });
@@ -180,6 +203,7 @@ export function saveAs(state: State, name: string): string {
 }
 
 export function loadUser(state: State, name: string): boolean {
+  if (projectHeld(name)) return false;
   const loaded = readFrom(projectDir(LAYOUT, name));
   if (!loaded.loaded) return false;
   flush(state);
@@ -240,7 +264,7 @@ export function recentProjects(): string[] {
 
 /** Save As: a copy under a new name (a taken name is refused), which becomes the current project. */
 export function saveCopyAs(state: State, name: string): string {
-  if (projectExists(name)) throw new Error(`a project named ${safeName(name)} already exists`);
+  freeName(LAYOUT.projectsDir, name);
   flush(state);
   return saveAs(state, name);
 }
@@ -272,7 +296,11 @@ export function duplicateSaved(state: State, from: string, to: string): string {
  * one) so nothing writes it back. Returns where it went.
  */
 export function trashSaved(state: State, name: string): string {
+  const h = projectHeld(name);
+  if (h) throw new Error(`${name} is open in ${describe(h)}`);
   if (name === current) {
+    // What was changed since the last save goes into the trash with it.
+    flush(state);
     const other = recentProjects().find((n) => n !== name);
     const next = other ? readFrom(projectDir(LAYOUT, other)) : readFrom(projectDir(LAYOUT, WORKING));
     apply(state, next.loaded ? next.project : newProject(UNTITLED));
@@ -289,18 +317,24 @@ export function typedFolder(text: string): string {
   return resolve(homedir(), v);
 }
 
-/** Writes the projects folder to the config file. It applies at the next start. */
-let pendingProjects: string | null = null;
-/** A projects folder saved this run that applies at the next start. */
-export function pendingProjectsFolder(): string | null {
-  return pendingProjects;
-}
-
-export function setProjectsFolder(dir: string): string {
+/**
+ * A new projects folder: every project (with the unsaved work, the trash and
+ * settings.json) is copied there and checked, then the config file names it
+ * and this run switches to it. The old folder is left as it was. Returns the
+ * status line.
+ */
+export function setProjectsFolder(state: State, dir: string): string {
+  if (CONFIG.projectsDir.source === "env") return "TERM_MPC_PROJECTS_DIR sets the projects folder: change or unset it instead";
+  const from = LAYOUT.projectsDir;
+  flush(state);
+  const r = copyProjectsFolder(from, dir);
+  if (r.clashes.length) return `not moved: ${r.clashes.join(", ")} already in ${shownPath(dir)}; nothing was copied`;
   writeSetting(CONFIG.file, "projectsDir", dir);
-  if (CONFIG.projectsDir.source === "env") return "saved to the config file, but TERM_MPC_PROJECTS_DIR still wins";
-  pendingProjects = dir === LAYOUT.projectsDir ? null : dir;
-  return `projects folder set: restart to apply${existsSync(dir) ? "" : " (it will be created)"}`;
+  release(projectDir(LAYOUT, current));
+  LAYOUT.projectsDir = dir;
+  CONFIG.projectsDir = { value: dir, source: "file" };
+  setCurrent(current);
+  return `projects copied to ${shownPath(dir)} and in use; the originals stay in ${shownPath(from)}`;
 }
 
 /** Writes the sample folders to the config file; the browser uses them at once unless TERM_MPC_SAMPLES_DIR is set. */

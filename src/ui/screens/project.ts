@@ -7,6 +7,7 @@ import { statSync } from "node:fs";
 import { join } from "node:path";
 import { text, type Frame, type Rect } from "tui";
 import { ago } from "../../cli.ts";
+import { describe } from "../../lock.ts";
 import { PROJECT_FILE, WORKING, safeName } from "../../projects.ts";
 import { shownPath } from "../ctx.ts";
 import { pushUndo } from "../edit.ts";
@@ -22,6 +23,7 @@ import {
   duplicateSaved,
   overrideFile,
   projectExists,
+  projectHeld,
   recentProjects,
   renameSaved,
   saveAs,
@@ -119,6 +121,11 @@ function pickPush(state: State): void {
   const m = menuOf(state);
   const name = m.items[m.item];
   if (!name) return;
+  const held = projectHeld(name);
+  if (held && m.pick !== "duplicate") {
+    state.status = `${name} is open in ${describe(held)}`;
+    return;
+  }
   if (m.pick === "open") {
     if (!loadUser(state, name)) {
       state.status = `could not read ${name}`;
@@ -158,7 +165,7 @@ function askSaveAs(state: State): void {
     onDone: (s, name) => {
       try {
         const dir = saveCopyAs(s, name);
-        s.status = `saved as ${safeName(name)} → ${shownPath(dir)}/ (now the current project)`;
+        s.status = `saved as ${currentName()} → ${shownPath(dir)}/ (now the current project)`;
       } catch (err) {
         s.status = `not saved: ${(err as Error).message}`;
       }
@@ -179,7 +186,7 @@ function push(state: State): void {
     else {
       m.page = "storage";
       m.store = 0;
-      state.status = "STORAGE: push changes a folder · B2 removes a sample folder · B1 back";
+      state.status = "STORAGE: push changes a folder (projects are copied over) · B2 removes a sample folder · B1 back";
     }
     return;
   }
@@ -209,6 +216,11 @@ function openItem(state: State): void {
   const name = m.items[m.item];
   if (!name) return;
   const cat = category(m);
+  const held = cat === "user" ? projectHeld(name) : null;
+  if (held) {
+    state.status = `${name} is open in ${describe(held)}`;
+    return;
+  }
   const ok = cat === "user" ? loadUser(state, name) : loadContent(state, cat, name);
   if (!ok) {
     state.status = `could not read ${name}`;
@@ -246,10 +258,11 @@ function askName(state: State): void {
         s.status = "that name has no letters or digits";
         return;
       }
-      if (projectExists(name) && safeName(name) !== currentName()) {
+      const existing = projectExists(name);
+      if (existing && existing !== currentName()) {
         m.pending = name;
         m.page = "confirmReplace";
-        s.status = `${safeName(name)} exists: B3 replaces it · B1 cancels`;
+        s.status = `${existing} exists: B3 replaces it · B1 cancels`;
         return;
       }
       save(s, name);
@@ -262,7 +275,7 @@ function save(state: State, name: string): void {
   m.page = "menu";
   try {
     const dir = saveAs(state, name);
-    state.status = `saved project ${safeName(name)} → ${shownPath(dir)}/`;
+    state.status = `saved project ${currentName()} → ${shownPath(dir)}/`;
   } catch (err) {
     state.status = `could not save: ${(err as Error).message}`;
   }
@@ -321,7 +334,7 @@ function draw(state: State, frame: Frame, rect: Rect): void {
       m.page === "confirmNew"
         ? ["NEW PROJECT", "Clears the current project and starts an empty one."]
         : m.page === "confirmReplace"
-          ? [`REPLACE ${safeName(m.pending)}?`, "A saved project has this name; saving replaces it."]
+          ? [`REPLACE ${projectExists(m.pending) ?? safeName(m.pending)}?`, "A saved project has this name; saving replaces it."]
           : [`DELETE ${m.pending}?`, `Moves it to ${shownPath(LAYOUT.projectsDir)}/.trash/ (nothing is erased).`];
     line(head, { fg: C.accent, bold: true });
     line(body, { fg: C.text });

@@ -5,7 +5,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
-import { configFile, dataDir, osOf, type Os } from "./platform.ts";
+import { cacheDir, configFile, dataDir, osOf, type Os } from "./platform.ts";
 
 type Env = Record<string, string | undefined>;
 export type Source = "env" | "file" | "default" | "app folder";
@@ -25,11 +25,14 @@ export interface Config {
   defaultProjectsDir: string;
   /** The app folder's own projects/, when it is in use because it holds projects and nothing else was chosen. */
   legacy: string | null;
+  /** The app folder's own projects/, when it holds projects but another folder is in use (an older checkout's). */
+  appFolderProjects: string | null;
   projectsDir: Setting<string>;
   sampleDirs: Setting<string[]>;
   /** null: exports go where the takes go. */
   exportDir: Setting<string | null>;
   recordingsDir: Setting<string>;
+  cacheDir: Setting<string>;
   sink: Setting<string>;
   latencyMs: Setting<number>;
   leadFrames: Setting<number>;
@@ -39,7 +42,7 @@ export interface Config {
   autoSaveSeconds: Setting<number>;
 }
 
-export type Key = Exclude<keyof Config, "file" | "fileFound" | "problems" | "dataDir" | "defaultProjectsDir" | "legacy">;
+export type Key = Exclude<keyof Config, "file" | "fileFound" | "problems" | "dataDir" | "defaultProjectsDir" | "legacy" | "appFolderProjects">;
 
 /** Every setting: its name in the file, its environment variable and how a value is read. */
 export const SETTINGS: { key: Key; name: string; env: string; kind: "path" | "paths" | "sink" | "int" | "number" | "input" | "bool"; min?: number; max?: number }[] = [
@@ -47,6 +50,7 @@ export const SETTINGS: { key: Key; name: string; env: string; kind: "path" | "pa
   { key: "sampleDirs", name: "sampleDirs", env: "TERM_MPC_SAMPLES_DIR", kind: "paths" },
   { key: "exportDir", name: "exportDir", env: "TERM_MPC_EXPORT_DIR", kind: "path" },
   { key: "recordingsDir", name: "recordingsDir", env: "TERM_MPC_RECORD_DIR", kind: "path" },
+  { key: "cacheDir", name: "cacheDir", env: "TERM_MPC_CACHE_DIR", kind: "path" },
   { key: "sink", name: "audio.sink", env: "TERM_MPC_SINK", kind: "sink" },
   { key: "latencyMs", name: "audio.latencyMs", env: "TERM_MPC_SINK_LATENCY_MS", kind: "int", min: 5, max: 1000 },
   { key: "leadFrames", name: "audio.leadFrames", env: "TERM_MPC_LEAD_FRAMES", kind: "int", min: 64, max: 16384 },
@@ -57,7 +61,7 @@ export const SETTINGS: { key: Key; name: string; env: string; kind: "path" | "pa
 
 const SINKS = ["auto", "native", "ffmpeg", "pw-cat", "pacat", "paplay", "ffmpeg-pulse", "ffmpeg-alsa", "aplay", "null"];
 const AUDIO_KEYS = new Set(["sink", "latencyMs", "leadFrames", "input"]);
-const TOP_KEYS = new Set(["projectsDir", "sampleDirs", "exportDir", "recordingsDir", "audio", "autoSave", "autoSaveSeconds"]);
+const TOP_KEYS = new Set(["projectsDir", "sampleDirs", "exportDir", "recordingsDir", "cacheDir", "audio", "autoSave", "autoSaveSeconds"]);
 
 // ---- reading JSON with comments ----
 
@@ -225,6 +229,7 @@ export function resolveConfig(input: ConfigInput): Config {
     sampleDirs: [join(home, "Music", "term-mpc")],
     exportDir: null,
     recordingsDir: join(data, "recordings"),
+    cacheDir: cacheDir(os, { ...env, TERM_MPC_CACHE_DIR: undefined }, home),
     sink: "auto",
     latencyMs: 30,
     leadFrames: 1024,
@@ -248,10 +253,16 @@ export function resolveConfig(input: ConfigInput): Config {
   }
   let legacy: string | null = null;
   const appProjects = join(input.appRoot, "projects");
-  if (out.projectsDir!.source === "default" && holdsProjects(appProjects) && !holdsProjects(defaults.projectsDir as string)) {
+  const appHolds = holdsProjects(appProjects);
+  if (out.projectsDir!.source === "default" && appHolds && !holdsProjects(defaults.projectsDir as string)) {
     legacy = appProjects;
     out.projectsDir = { value: appProjects, source: "app folder" };
   }
+  const missing = () => {
+    const inUse = out.projectsDir!.value as string;
+    return readdirSync(appProjects).some((n) => !n.startsWith(".") && existsSync(join(appProjects, n, "project.json")) && !existsSync(join(inUse, n, "project.json")));
+  };
+  const appFolderProjects = appHolds && !legacy && resolve(out.projectsDir!.value as string) !== resolve(appProjects) && missing() ? appProjects : null;
   return {
     file: input.file,
     fileFound: file.found,
@@ -259,6 +270,7 @@ export function resolveConfig(input: ConfigInput): Config {
     dataDir: data,
     defaultProjectsDir: defaults.projectsDir as string,
     legacy,
+    appFolderProjects,
     ...(out as Pick<Config, Key>),
   };
 }
@@ -342,11 +354,12 @@ function topMembers(text: string): { open: number; members: Member[] } {
 }
 
 /**
- * Sets one top-level setting in the config file, keeping everything else in
- * it (comments, other keys). Refuses a file that does not parse.
+ * Sets one setting in the config file (`audio.sink` style names reach into
+ * "audio"), keeping everything else in it: comments, other keys, unknown keys.
+ * `null` puts the default back. Refuses a file that does not parse, and
+ * writes through a temporary file so the file is never left half-written.
  */
-export function writeSetting(file: string, key: "projectsDir" | "sampleDirs", value: unknown): void {
-  const json = JSON.stringify(value);
+export function writeSetting(file: string, name: string, value: unknown): void {
   let text: string;
   try {
     text = readFileSync(file, "utf8");
@@ -354,24 +367,47 @@ export function writeSetting(file: string, key: "projectsDir" | "sampleDirs", va
     if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
     text = "";
   }
-  let next: string;
-  if (!text.trim()) next = `{\n  "${key}": ${json}\n}\n`;
-  else {
-    try {
-      const parsed = parseJsonc(text);
-      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) throw new Error("not a { … } object");
-    } catch (err) {
-      throw new Error(`the config file has an error, fix it first (${(err as Error).message})`);
-    }
-    const { open, members } = topMembers(text);
-    const at = members.find((m) => m.key === key);
-    if (at) next = text.slice(0, at.valueStart) + json + text.slice(at.valueEnd);
-    else next = `${text.slice(0, open + 1)}\n  "${key}": ${json}${members.length ? "," : ""}${text.slice(open + 1)}`;
+  if (!text.trim()) text = "{\n}\n";
+  let parsed: Record<string, unknown>;
+  try {
+    const raw = parseJsonc(text);
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) throw new Error("not a { … } object");
+    parsed = raw as Record<string, unknown>;
+  } catch (err) {
+    throw new Error(`the config file has an error, fix it first (${(err as Error).message}): ${file}`);
   }
+  let key = name;
+  let json = JSON.stringify(value);
+  if (name.startsWith("audio.")) {
+    key = "audio";
+    const audio = typeof parsed.audio === "object" && parsed.audio !== null && !Array.isArray(parsed.audio) ? { ...(parsed.audio as Record<string, unknown>) } : {};
+    if (value === null) delete audio[name.slice(6)];
+    else audio[name.slice(6)] = value;
+    json = JSON.stringify(audio, null, 2).replace(/\n/g, "\n  ");
+  }
+  const { open, members } = topMembers(text);
+  const at = members.find((m) => m.key === key);
+  let next: string;
+  if (at) next = text.slice(0, at.valueStart) + json + text.slice(at.valueEnd);
+  else next = `${text.slice(0, open + 1)}\n  "${key}": ${json}${members.length ? "," : ""}${text.slice(open + 1)}`;
   mkdirSync(dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.tmp`;
   writeFileSync(tmp, next);
   renameSync(tmp, file);
+}
+
+/** A value typed on the command line for setting `name`, as it goes into the file; an error says why it cannot. */
+export function typedValue(name: string, words: string[], cwd: string, home: string): unknown {
+  const def = SETTINGS.find((s) => s.name === name);
+  if (!def) throw new Error(`no setting named ${name} (${SETTINGS.map((s) => s.name).join(", ")})`);
+  if (words.length === 0) throw new Error(`${name} needs a value`);
+  if (def.kind !== "paths" && words.length > 1) throw new Error(`${name} takes one value (quote a path with spaces)`);
+  const abs = (p: string) => (p === "~" || p.startsWith("~/") || isAbsolute(p) ? p : resolve(cwd, p));
+  const raw = def.kind === "paths" ? words.map(abs) : def.kind === "path" ? abs(words[0]) : words[0];
+  const r = readValue(def, raw, home, cwd, false);
+  if (!r.ok) throw new Error(`${name}: ${r.why}`);
+  if (def.kind === "int" || def.kind === "number" || def.kind === "bool") return r.value;
+  return raw;
 }
 
 /** The commented template `config init` writes. */
@@ -381,6 +417,9 @@ export function template(os: Os): string {
 // one to set it. An environment variable (named on each) wins over this file.
 // \`term-mpc config\` prints what is in effect and where each value came from.
 // Paths may start with ~; relative paths are taken from your home folder.
+// A setting set to null is the default. Edit by hand or with
+// \`term-mpc config set <setting> <value>\`; \`term-mpc config move <folder>\`
+// moves the projects.
 {
   // Projects, one folder each. Default: ${where}/projects
   // TERM_MPC_PROJECTS_DIR
@@ -398,6 +437,10 @@ export function template(os: Os): string {
   // takes go into its own samples/. Default: ${where}/recordings
   // TERM_MPC_RECORD_DIR (which also redirects a project's takes)
   // "recordingsDir": "~/Music/term-mpc/recordings",
+
+  // The compiled audio helper. Default: ${os === "mac" ? "~/Library/Caches/term-mpc" : "$XDG_CACHE_HOME/term-mpc (~/.cache/term-mpc)"}
+  // TERM_MPC_CACHE_DIR
+  // "cacheDir": "~/.cache/term-mpc",
 
   // "audio": {
   //   // auto, native, ffmpeg, null, file:<path>; on Linux also pw-cat, pacat,
@@ -425,14 +468,32 @@ const APP_ROOT = join(import.meta.dirname, "..");
 const TEMP = [tmpdir(), "/tmp", "/private/tmp"].map((d) => resolve(d));
 let active: Config | null = null;
 
+const inTemp = (p: string | undefined) => !!p && TEMP.some((t) => resolve(p).startsWith(t + "/"));
+
 /**
- * The settings this run uses, read once. A headless smoke run reads and
- * writes a config file only under a temp folder.
+ * A headless smoke run (and the tests) must never reach your own folders:
+ * every folder setting outside a temp folder is replaced by a fresh temp
+ * folder, no config file outside one is read, and the null sink is used
+ * unless one is named.
  */
+function pinSmoke(): string {
+  for (const name of ["TERM_MPC_PROJECTS_DIR", "TERM_MPC_SAMPLES_DIR", "TERM_MPC_RECORD_DIR", "TERM_MPC_EXPORT_DIR", "TERM_MPC_CACHE_DIR"]) {
+    const v = process.env[name];
+    // Unset, exports follow the takes.
+    if (!v && name === "TERM_MPC_EXPORT_DIR") continue;
+    const ok = v && v.split(delimiter).every((p) => inTemp(p));
+    if (!ok) process.env[name] = mkdtempSync(join(tmpdir(), `term-mpc-smoke-${name.slice(9).toLowerCase()}-`));
+  }
+  if (process.env.TERM_MPC_STATE && !inTemp(process.env.TERM_MPC_STATE)) process.env.TERM_MPC_STATE = join(mkdtempSync(join(tmpdir(), "term-mpc-smoke-state-")), "state.json");
+  process.env.TERM_MPC_SINK ||= "null";
+  const file = configFile(process.env, homedir());
+  return inTemp(file) ? file : join(mkdtempSync(join(tmpdir(), "term-mpc-config-")), "config.json");
+}
+
+/** The settings this run uses, read once. */
 export function appConfig(): Config {
   if (active) return active;
-  let file = configFile(process.env, homedir());
-  if (process.env.TERM_MPC_SMOKE === "1" && !TEMP.some((t) => file.startsWith(t + "/"))) file = join(mkdtempSync(join(tmpdir(), "term-mpc-config-")), "config.json");
+  const file = process.env.TERM_MPC_SMOKE === "1" ? pinSmoke() : configFile(process.env, homedir());
   active = loadConfig(process.env, { appRoot: APP_ROOT, file });
   return active;
 }

@@ -143,7 +143,7 @@ launch reopens it. Its name stays on screen above the transport.
 Each project is one song, and you can keep as many as you like. Further down
 the same menu, **Projects** lists them (most recent first), and **Save As**,
 **Rename**, **Duplicate** and **Delete** manage them. From the shell,
-`term-mpc --list` lists them and `term-mpc "First Song"` opens this one.
+`term-mpc list` lists them and `term-mpc "First Song"` opens this one.
 
 ## Recipes
 

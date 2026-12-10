@@ -1,11 +1,12 @@
 // PROJECT › Storage: the folders in use and where each setting came from.
 // The projects folder and the sample folders can be changed here (typed with
-// the shared name entry, written to the config file). Sample folders apply at
-// once; the projects folder at the next start.
+// the shared name entry, written to the config file), and apply at once. A
+// new projects folder gets a checked copy of every project first; the old
+// folder is left as it was.
 import { text, type Frame, type Rect } from "tui";
 import { shownPath, exportDir, RECORD_DIR } from "../ctx.ts";
 import { openNameEntry } from "../nameentry.ts";
-import { CONFIG, LAYOUT, pendingProjectsFolder, sampleDirs, setProjectsFolder, setSampleFolders, typedFolder } from "../session.ts";
+import { CONFIG, LAYOUT, sampleDirs, setProjectsFolder, setSampleFolders, typedFolder } from "../session.ts";
 import { C, type State } from "../state.ts";
 
 export type StorageRow = { kind: "projects" } | { kind: "samples"; index: number } | { kind: "add" };
@@ -19,9 +20,7 @@ const from = (source: string) => (source === "env" ? "env" : source === "file" ?
 /** A row's label and value as shown. */
 export function storageLine(row: StorageRow): [string, string] {
   if (row.kind === "projects") {
-    const pending = pendingProjectsFolder();
-    const note = pending ? ` → ${shownPath(pending)} at restart` : ` (${from(CONFIG.projectsDir.source)})`;
-    return ["Projects", `${shownPath(LAYOUT.projectsDir)}${note}`];
+    return ["Projects", `${shownPath(LAYOUT.projectsDir)} (${from(CONFIG.projectsDir.source)})`];
   }
   if (row.kind === "samples") return [`Samples ${row.index + 1}`, `${shownPath(sampleDirs()[row.index])} (${from(CONFIG.sampleDirs.source)})`];
   return ["+", "add a sample folder"];
@@ -45,14 +44,14 @@ export function storagePush(state: State, row: StorageRow | undefined): void {
     initial: current,
     maxLength: 240,
     chars: "path",
-    hint: `saved in ${shownPath(CONFIG.file)}`,
+    hint: row.kind === "projects" ? "every project is copied there and checked; the old folder stays" : `saved in ${shownPath(CONFIG.file)}`,
     onDone: (s, typed) => {
       const dir = typedFolder(typed);
       if (row.kind === "projects") {
         try {
-          s.status = setProjectsFolder(dir);
+          s.status = setProjectsFolder(s, dir);
         } catch (err) {
-          s.status = `could not save: ${(err as Error).message}`;
+          s.status = `not moved: ${(err as Error).message}; nothing changed`;
         }
         return;
       }
@@ -95,6 +94,7 @@ export function drawStorage(frame: Frame, inside: Rect, cursor: number): void {
     ["Exports", shownPath(exportDir())],
     ["Config", shownPath(CONFIG.file)],
   ];
+  if (CONFIG.appFolderProjects) info.push(["Also", `${shownPath(CONFIG.appFolderProjects)} holds projects (term-mpc config)`]);
   const room = Math.max(1, bottom - y - Math.min(info.length, Math.max(0, bottom - y - rows.length)));
   const start = Math.max(0, Math.min(cursor - Math.floor(room / 2), rows.length - room));
   for (let i = start; i < rows.length && i - start < room; i++) {
