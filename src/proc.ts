@@ -9,6 +9,10 @@
 //      app on the machine.)
 //   3. Exit and every termination signal reap everything.
 //
+// Resident processes (the audio sink) have no stuck deadline. A sink spawned
+// by the engine's worker thread lives in that thread's copy of this module,
+// so its pid is also registered here with trackPid: workers get no signals.
+//
 // The kill is SIGKILL deliberately: some audio drivers block SIGTERM (see
 // sampler.ts), and these processes hold no state worth flushing.
 import { spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
@@ -24,14 +28,19 @@ export const STUCK_MS = envInt("TERM_MPC_STUCK_MS", 3000);
 export const MAX_PROCS = envInt("TERM_MPC_MAX_PROCS", 64);
 
 /** Live children in spawn order — the first key is the oldest. */
-const children = new Map<ChildProcess, ReturnType<typeof setTimeout>>();
+const children = new Map<ChildProcess, ReturnType<typeof setTimeout> | null>();
+/** The capped subset, in spawn order: only these are killed to make room. */
+const capped = new Set<ChildProcess>();
+/** Pids started elsewhere (another thread) that must die with this process. */
+const foreign = new Set<number>();
 
-function adopt(child: ChildProcess, stuckMs: number): ChildProcess {
-  const timer = setTimeout(() => child.kill("SIGKILL"), stuckMs);
+function adopt(child: ChildProcess, stuckMs: number | null): ChildProcess {
+  const timer = stuckMs === null ? null : setTimeout(() => child.kill("SIGKILL"), stuckMs);
   children.set(child, timer);
   const reap = () => {
-    clearTimeout(timer);
+    if (timer) clearTimeout(timer);
     children.delete(child);
+    capped.delete(child);
   };
   child.once("exit", reap);
   child.once("error", reap);
@@ -49,15 +58,18 @@ export function spawnTracked(
   args: string[],
   options: SpawnOptions = { stdio: "ignore" },
 ): ChildProcess {
-  while (children.size >= MAX_PROCS) {
-    const oldest = children.keys().next().value;
+  while (capped.size >= MAX_PROCS) {
+    const oldest = capped.values().next().value;
     if (oldest === undefined) break;
     const timer = children.get(oldest);
     if (timer) clearTimeout(timer);
     children.delete(oldest);
+    capped.delete(oldest);
     oldest.kill("SIGKILL");
   }
-  return adopt(spawn(command, args, options), stuckMs);
+  const child = adopt(spawn(command, args, options), stuckMs);
+  capped.add(child);
+  return child;
 }
 
 /**
@@ -74,13 +86,38 @@ export function spawnWatched(
   return adopt(spawn(command, args, options), stuckMs);
 }
 
+/**
+ * Spawns a long-lived child with no stuck deadline (the audio sink). It is
+ * outside the cap and dies only on shutdown or when its owner stops it.
+ */
+export function spawnResident(command: string, args: string[], options: SpawnOptions = { stdio: "ignore" }): ChildProcess {
+  return adopt(spawn(command, args, options), null);
+}
+
+/** Registers a pid spawned by another thread so shutdown kills it too. */
+export function trackPid(pid: number): void {
+  foreign.add(pid);
+}
+export function untrackPid(pid: number): void {
+  foreign.delete(pid);
+}
+
 /** Kills every tracked child now. Idempotent; safe from exit handlers. */
 export function stopAllChildren(): void {
   for (const [child, timer] of children) {
-    clearTimeout(timer);
+    if (timer) clearTimeout(timer);
     child.kill("SIGKILL");
   }
   children.clear();
+  capped.clear();
+  for (const pid of foreign) {
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {
+      /* already gone */
+    }
+  }
+  foreign.clear();
 }
 
 // The codes a shell expects when a signal kills a foreground job — the same
