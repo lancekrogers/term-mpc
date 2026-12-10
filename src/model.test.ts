@@ -17,6 +17,31 @@ import {
   saveProject,
   SEQUENCE_COUNT,
   ticksPerBar,
+  copyPad,
+  copySequence,
+  doubleSeq,
+  doubleSpeed,
+  eraseAutomation,
+  erasePad,
+  eraseRange,
+  eraseSequence,
+  eventsAtStep,
+  halfSeq,
+  halfSpeed,
+  History,
+  nudge,
+  removeEvent,
+  setBars,
+  setVelocity,
+  songInsert,
+  songRemove,
+  songToSequence,
+  stepBars,
+  stepCount,
+  timeCorrect,
+  type AutoEvent,
+  type NoteEvent,
+  type Sequence,
 } from "./model.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "term-mpc-model-"));
@@ -134,7 +159,7 @@ test("out-of-range and malformed fields are clamped or defaulted, never thrown",
     {
       bars: 1,
       bpm: 120,
-      events: [{ tick: 99999, pad: 1 }, { tick: 900, pad: 300, vel: 0 }, { pad: 1 }, null],
+      events: [{ tick: 999999, pad: 1 }, { tick: 900, pad: 300, vel: 0 }, { tick: 2000, pad: 2 }, { pad: 1 }, null],
       automation: [{ tick: 0, pad: 0, param: "bogus", value: 1 }],
     },
   ];
@@ -157,8 +182,9 @@ test("out-of-range and malformed fields are clamped or defaulted, never thrown",
   assert.equal(q.q, "1/16");
   assert.deepEqual(q.song, [1]);
   assert.equal(q.sequences.length, SEQUENCE_COUNT);
-  assert.equal(q.sequences[0].events.length, 1, "an event past the end (1 bar of 1/4) is dropped");
+  assert.equal(q.sequences[0].events.length, 2, "an event past 128 bars is dropped; one past the end is kept");
   assert.deepEqual(q.sequences[0].events[0], { tick: 900, pad: 127, vel: 1, dur: 240 });
+  assert.equal(q.sequences[0].events[1].tick, 2000);
   assert.equal(q.sequences[0].automation.length, 0);
   writeFileSync(path, "{not json");
   assert.equal(readProject(path).loaded, false);
@@ -212,4 +238,177 @@ test("a version 2 state.json migrates: rows flipped into bank A, grids to events
 test("migrateV2 tolerates junk", () => {
   assert.equal(migrateV2(null).version, 3);
   assert.equal(migrateV2({ kit: { pads: "x" }, patterns: [[["a"]]], library: [1, "a.wav"] }).library.length, 1);
+});
+
+// ---------------------------------------------------------------------------
+// Sequence edits, song edits and history
+// ---------------------------------------------------------------------------
+
+const TS: [number, number] = [4, 4];
+const note = (tick: number, pad = 0, vel = 100, dur = 240): NoteEvent => ({ tick, pad, vel, dur });
+function seqOf(bars: number, events: NoteEvent[], automation: AutoEvent[] = []): Sequence {
+  return { bars, bpm: 120, events, automation };
+}
+const ticks = (s: Sequence) => s.events.map((e) => e.tick);
+
+test("halfSeq halves the length and drops what was past the new end", () => {
+  const s = seqOf(4, [note(0), note(3840), note(7680), note(11520)], [{ tick: 9000, pad: 0, param: "pan", value: 10 }]);
+  const h = halfSeq(s, TS);
+  assert.equal(h.bars, 2);
+  assert.deepEqual(ticks(h), [0, 3840]);
+  assert.equal(h.automation.length, 0);
+  assert.equal(halfSeq(seqOf(1, [note(0)]), TS).bars, 1, "one bar cannot halve");
+  assert.equal(s.events.length, 4, "the input is untouched");
+});
+
+test("doubleSeq duplicates the events into the new second half; Half Seq undoes it", () => {
+  const s = seqOf(2, [note(0, 1), note(960, 2, 80), note(5000, 3)], [{ tick: 100, pad: 1, param: "volume", value: -6 }]);
+  const d = doubleSeq(s, TS);
+  assert.equal(d.bars, 4);
+  assert.deepEqual(ticks(d), [0, 960, 5000, 7680, 8640, 12680]);
+  assert.deepEqual(d.automation.map((a) => a.tick), [100, 7780]);
+  assert.deepEqual(halfSeq(d, TS), s);
+  assert.equal(doubleSeq(seqOf(128, []), TS).bars, 128, "no doubling past 128 bars");
+});
+
+test("halfSpeed doubles ticks, durations and bars; doubleSpeed halves them", () => {
+  const s = seqOf(2, [note(0), note(480, 1, 100, 120), note(7000)]);
+  const slow = halfSpeed(s, TS);
+  assert.equal(slow.bars, 4);
+  assert.deepEqual(ticks(slow), [0, 960, 14000]);
+  assert.equal(slow.events[1].dur, 240);
+  const fast = doubleSpeed(slow, TS);
+  assert.deepEqual(fast, s);
+  const one = doubleSpeed(seqOf(1, [note(960, 0, 100, 1)]), TS);
+  assert.equal(one.bars, 1, "never under one bar");
+  assert.deepEqual([one.events[0].tick, one.events[0].dur], [480, 1]);
+  assert.equal(halfSpeed(seqOf(128, [note(3840 * 100)]), TS).events.length, 0, "events pushed past 128 bars are dropped");
+});
+
+test("timeCorrect snaps selected pads to Q, swings, shifts and wraps", () => {
+  const s = seqOf(1, [note(10, 0), note(250, 0), note(470, 1), note(3830, 0)]);
+  const all = timeCorrect(s, null, "1/16", 0, 50, TS);
+  assert.deepEqual(ticks(all), [0, 0, 240, 480]);
+  const padOnly = timeCorrect(s, [0], "1/8", 0, 50, TS);
+  assert.deepEqual(padOnly.events.map((e) => [e.tick, e.pad]), [[0, 0], [0, 0], [470, 1], [480, 0]], "3830 rounds to 3840, the downbeat");
+  const swung = timeCorrect(seqOf(1, [note(240), note(480), note(720)]), null, "1/16", 0, 60, TS);
+  assert.deepEqual(ticks(swung), [288, 480, 768], "every second 16th moves by 10/50 of a 16th");
+  const shifted = timeCorrect(seqOf(1, [note(0), note(3840 - 240)]), null, "1/16", 30, 50, TS);
+  assert.deepEqual(ticks(shifted), [30, 3630]);
+  assert.deepEqual(ticks(timeCorrect(seqOf(1, [note(0)]), null, "1/16", -10, 50, TS)), [3830], "a negative shift wraps");
+  assert.deepEqual(ticks(timeCorrect(seqOf(1, [note(170)]), null, "1/8T", 0, 75, TS)), [320], "triplet Q is not swung");
+});
+
+test("erasePad, eraseRange, eraseSequence and eraseAutomation", () => {
+  const s = seqOf(1, [note(0, 0), note(240, 1), note(480, 0), note(720, 1)], [
+    { tick: 0, pad: 0, param: "pan", value: 5 },
+    { tick: 0, pad: 0, param: "volume", value: -3 },
+    { tick: 0, pad: 1, param: "pan", value: 5 },
+  ]);
+  assert.deepEqual(erasePad(s, 0).events.map((e) => e.pad), [1, 1]);
+  assert.deepEqual(ticks(eraseRange(s, 240, 720)), [0, 720]);
+  assert.deepEqual(ticks(eraseRange(s, 0, 500, 1)), [0, 480, 720]);
+  const empty = eraseSequence(s);
+  assert.deepEqual([empty.events.length, empty.automation.length, empty.bars], [0, 0, 1]);
+  assert.deepEqual(eraseAutomation(s, 0, "pan").automation.map((a) => [a.pad, a.param]), [[0, "volume"], [1, "pan"]]);
+});
+
+test("copySequence and copyPad copy onto each target, deep and without touching the source", () => {
+  const p = newProject();
+  p.sequences[2] = seqOf(4, [note(0, 5)]);
+  const q = copySequence(p, 2, [3, 7, 2]);
+  assert.deepEqual(q.sequences[3], p.sequences[2]);
+  assert.deepEqual(q.sequences[7], p.sequences[2]);
+  q.sequences[3].events.push(note(1));
+  assert.equal(p.sequences[2].events.length, 1);
+  assert.equal(p.sequences[3].events.length, 0, "the input project is untouched");
+  p.pads[0] = { ...defaultPad(), semi: 7, chop: { on: true, type: "manual", threshold: 50, points: [0, 0.5] } };
+  const r = copyPad(p, 0, [1, 20]);
+  assert.equal(r.pads[20].semi, 7);
+  assert.notEqual(r.pads[1].chop, p.pads[0].chop);
+  assert.equal(p.pads[1].semi, 0);
+});
+
+test("setBars keeps events past the new end; K1 steps 1, 2, 4 … 128", () => {
+  const s = seqOf(4, [note(0), note(10000)]);
+  const short = setBars(s, 1);
+  assert.equal(short.bars, 1);
+  assert.equal(short.events.length, 2);
+  assert.equal(setBars(s, 999).bars, 128);
+  assert.equal(setBars(seqOf(200, []), 4).bars, 200, "a song-made sequence over 128 bars is not editable");
+  assert.equal(stepBars(4, 1), 8);
+  assert.equal(stepBars(5, -1), 4);
+  assert.equal(stepBars(128, 1), 128);
+  assert.equal(stepBars(1, -1), 1);
+});
+
+test("step edit: eventsAtStep, nudge, setVelocity, removeEvent", () => {
+  const s = seqOf(1, [note(0, 2), note(0, 1), note(250, 3), note(480, 4)]);
+  assert.deepEqual(eventsAtStep(s, 0, "1/16"), [0, 1]);
+  assert.deepEqual(eventsAtStep(s, 1, "1/16"), [2]);
+  assert.deepEqual(eventsAtStep(s, 0, "1/8"), [0, 1, 2]);
+  assert.equal(stepCount(s, "1/16", TS), 16);
+  const moved = nudge(s, 2, 300, TS);
+  assert.equal(moved.seq.events[moved.index].tick, 550);
+  assert.equal(moved.seq.events[moved.index].pad, 3);
+  assert.deepEqual(ticks(moved.seq), [0, 0, 480, 550]);
+  const wrapped = nudge(s, 0, -10, TS);
+  assert.equal(wrapped.seq.events[wrapped.index].tick, 3830);
+  assert.equal(setVelocity(s, 3, 200).events[3].vel, 127);
+  assert.equal(setVelocity(s, 3, 0).events[3].vel, 1);
+  assert.deepEqual(removeEvent(s, 1).events.map((e) => e.pad), [2, 3, 4]);
+  assert.equal(removeEvent(s, 9), s);
+});
+
+test("song insert goes after the highlight; remove keeps the cursor in range", () => {
+  let r = songInsert([], 0, 4);
+  assert.deepEqual(r, { song: [4], cursor: 0 });
+  r = songInsert(r.song, r.cursor, 5);
+  r = songInsert(r.song, 0, 6);
+  assert.deepEqual(r, { song: [4, 6, 5], cursor: 1 });
+  assert.deepEqual(songRemove([4, 6, 5], 2), { song: [4, 6], cursor: 1 });
+  assert.deepEqual(songRemove([4], 0), { song: [], cursor: 0 });
+});
+
+test("songToSequence joins the song into the next free slot, over 128 bars if it must", () => {
+  const p = newProject();
+  p.sequences[0] = seqOf(2, [note(0, 0), note(8000, 9)], [{ tick: 10, pad: 0, param: "pan", value: 3 }]);
+  p.sequences[1] = { ...seqOf(1, [note(960, 1)]), bpm: 90 };
+  p.song = [0, 1, 0];
+  const out = songToSequence(p);
+  if (!out) throw new Error("no sequence made");
+  assert.equal(out.index, 2);
+  const s = out.project.sequences[2];
+  assert.equal(s.bars, 5);
+  assert.equal(s.bpm, 120, "the first entry's tempo");
+  assert.deepEqual(s.events.map((e) => [e.tick, e.pad]), [[0, 0], [7680 + 960, 1], [11520, 0]], "hidden events are not carried");
+  assert.deepEqual(s.automation.map((a) => a.tick), [10, 11530]);
+  assert.equal(p.sequences[2].events.length, 0, "the input project is untouched");
+  p.sequences[0].bars = 100;
+  p.song = [0, 0];
+  const long = songToSequence(p)!;
+  assert.equal(long.project.sequences[long.index].bars, 200);
+  const path = join(dir, "long.json");
+  saveProject(path, long.project);
+  assert.equal(loadProject(path).sequences[long.index].bars, 200, "a long song sequence survives a save");
+  assert.equal(songToSequence({ ...p, song: [] }), null);
+});
+
+test("History: undo/redo snapshots, one snapshot per recording take, slice edits are not undone", () => {
+  const h = new History(3);
+  const p = newProject();
+  assert.equal(h.undo(p), null);
+  h.push(p); // record armed: one snapshot
+  p.sequences[0].events.push(note(0), note(240), note(480)); // three recorded hits
+  p.pads[0].chop = { on: true, type: "manual", threshold: 50, points: [0, 0.3] }; // a slice edit
+  const undone = h.undo(p)!;
+  assert.equal(undone.sequences[0].events.length, 0, "one undo removes the whole take");
+  assert.deepEqual(undone.pads[0].chop.points, [0, 0.3], "the slice edit stays");
+  const redone = h.redo(undone)!;
+  assert.equal(redone.sequences[0].events.length, 3);
+  assert.equal(h.canRedo, false);
+  for (let i = 0; i < 5; i++) h.push(redone);
+  let n = 0;
+  while (h.undo(redone)) n++;
+  assert.equal(n, 3, "the history keeps at most `limit` steps");
 });

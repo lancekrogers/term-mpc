@@ -8,6 +8,8 @@ export const PADS_PER_BANK = 16;
 export const BANKS = 8;
 export const PAD_COUNT = PADS_PER_BANK * BANKS;
 export const SEQUENCE_COUNT = 128;
+/** Song export can join sequences past the 128 bars a sequence can be set to. */
+export const MAX_SEQUENCE_BARS = 2048;
 export const VOLUME_MIN_DB = -74;
 export const VOLUME_MAX_DB = 6;
 
@@ -405,8 +407,9 @@ const byTick = (a: { tick: number }, b: { tick: number }) => a.tick - b.tick;
 export function validSequence(raw: unknown, timeSig: [number, number]): Sequence {
   const d = defaultSequence();
   if (!isObj(raw)) return d;
-  const bars = int(raw.bars, d.bars, 1, 128);
-  const maxTick = bars * ticksPerBar(timeSig) - 1;
+  const bars = int(raw.bars, d.bars, 1, MAX_SEQUENCE_BARS);
+  // A shortened sequence keeps its later events (they do not play); anything past 128 bars has no place.
+  const maxTick = Math.max(bars, 128) * ticksPerBar(timeSig) - 1;
   const events = Array.isArray(raw.events)
     ? raw.events.map((e) => validNote(e, maxTick)).filter((e): e is NoteEvent => e !== null).sort(byTick)
     : [];
@@ -667,3 +670,6 @@ export function saveProject(path: string, project: Project, extra?: Raw): void {
 export function cloneProject(project: Project): Project {
   return structuredClone(project);
 }
+
+// Sequence edits, song edits and undo history live beside this file.
+export * from "./seqedit.ts";

@@ -34,7 +34,6 @@ import { audioBackend, setAudioErrorHandler } from "./audio.ts";
 import { drawDevice, type Control, type DeviceModel, type PadCell } from "./device.ts";
 import { EngineLink } from "./link.ts";
 import {
-  cloneProject,
   cutoffHz,
   dbToGain,
   defaultPad,
@@ -42,8 +41,12 @@ import {
   libraryId,
   newProject,
   PADS_PER_BANK,
+  BAR_STEPS,
+  History,
   readProject,
   saveProject,
+  setBars,
+  stepBars,
   ticksPerBar,
   type ChopType,
   type NoteEvent,
@@ -65,7 +68,6 @@ const ROWS = 4;
 const COLS = 4;
 const PADS = ROWS * COLS;
 const SEQS = 8;
-const BAR_CHOICES = [1, 2, 4, 8, 16, 32, 64, 128];
 /** A second STOP within this long stops all audio. */
 const DOUBLE_STOP_MS = 400;
 const STEP_TICKS = 240;
@@ -172,8 +174,7 @@ interface State {
   knobSel: number;
   help: boolean;
   status: string;
-  undo: Project[];
-  redo: Project[];
+  history: History;
   flash: Spring[];
   padHits: HitRect[];
   modeHits: HitRect[];
@@ -244,8 +245,7 @@ function makeState(): State {
     knobSel: 0,
     help: false,
     status: "F1-F5 switch modes · space play · ? help",
-    undo: [],
-    redo: [],
+    history: new History(),
     flash: Array.from({ length: PADS }, () => createSpring(0, { stiffness: 320, damping: 26 })),
     padHits: [],
     modeHits: [],
@@ -368,29 +368,25 @@ function padUsed(state: State, pad: number): boolean {
 // ---------------------------------------------------------------------------
 
 function pushUndo(state: State): void {
-  state.undo.push(cloneProject(state.project));
-  if (state.undo.length > 64) state.undo.shift();
-  state.redo = [];
+  state.history.push(state.project);
 }
 
 function doUndo(state: State): void {
-  const prev = state.undo.pop();
+  const prev = state.history.undo(state.project);
   if (!prev) {
     state.status = "nothing to undo";
     return;
   }
-  state.redo.push(cloneProject(state.project));
   state.project = prev;
   state.status = "undo";
 }
 
 function doRedo(state: State): void {
-  const next = state.redo.pop();
+  const next = state.history.redo(state.project);
   if (!next) {
     state.status = "nothing to redo";
     return;
   }
-  state.undo.push(cloneProject(state.project));
   state.project = next;
   state.status = "redo";
 }
@@ -952,10 +948,19 @@ function cyclePadSample(state: State): void {
 
 function cyclePatternLen(state: State): void {
   const seq = curSequence(state);
-  const i = BAR_CHOICES.indexOf(seq.bars);
-  seq.bars = BAR_CHOICES[(i + 1) % BAR_CHOICES.length];
+  setLength(state, seq.bars >= BAR_STEPS[BAR_STEPS.length - 1] ? 1 : stepBars(seq.bars, 1));
+}
+
+function setLength(state: State, bars: number): void {
+  const seq = curSequence(state);
+  const next = setBars(seq, bars);
+  if (next === seq) {
+    state.status = `SEQ ${state.curSeq + 1} is ${seq.bars} bars (from a song) — its length is fixed`;
+    return;
+  }
+  state.project.sequences[state.curSeq] = next;
   state.stepCursor = Math.min(state.stepCursor, patternLen(state) - 1);
-  state.status = `length ${patternLen(state)} steps`;
+  state.status = `length ${next.bars} bar${next.bars === 1 ? "" : "s"}`;
 }
 
 function cycleSwing(state: State): void {
@@ -1133,14 +1138,9 @@ function knobPages(state: State): KnobPage[] {
           },
           {
             label: "LENGTH",
-            display: `${patternLen(state)} steps`,
-            meter: BAR_CHOICES.indexOf(curSequence(state).bars) / Math.max(1, BAR_CHOICES.length - 1),
-            apply: (d) => {
-              const seq = curSequence(state);
-              seq.bars = BAR_CHOICES[clampI(BAR_CHOICES.indexOf(seq.bars) + (d > 0 ? 1 : -1), BAR_CHOICES.length - 1)];
-              state.stepCursor = Math.min(state.stepCursor, patternLen(state) - 1);
-              state.status = `length ${patternLen(state)} steps`;
-            },
+            display: `${curSequence(state).bars} bar${curSequence(state).bars === 1 ? "" : "s"}`,
+            meter: Math.log2(curSequence(state).bars) / 7,
+            apply: (d) => setLength(state, stepBars(curSequence(state).bars, d)),
           },
         ],
       },
