@@ -7,15 +7,20 @@ export function drawIntro(state: State, frame: Frame): void {
   const lines: string[] = [
     "term-mpc is a sampler — like an Akai MPC Sample, in your terminal.",
     "",
-    "  1.  Tap the pads to hear sounds (or click: higher = harder).",
-    "      pads 1-16: z x c v / a s d f / q w e r / 1 2 3 4",
-    "  2.  space plays the beat. F10 (or ctrl+r) records what you tap.",
-    "  3.  tab is SHIFT: tab then a pad runs the function under it.",
-    "      y/h u/j i/k turn K1-K3; 7 8 9 are B1-B3; F1/^A SAMPLE, F2/^W SEQ.",
-    "  4.  ctrl+g shows a step-by-step guide to a first song.",
+    "Two modes to learn first:",
+    "  SAMPLE ^A  your sound palette: load or record a sound onto each pad,",
+    "             then trim, tune, filter or chop it.",
+    "  SEQ ^W     patterns of those sounds: each pad picks a sequence;",
+    "             ^R arms, space plays and records what you tap, . stops.",
+    "  SONG R     chains the sequences into a song and exports it.",
+    "",
+    "Pads: z x c v / a s d f / q w e r / 1 2 3 4 (pad 1 bottom-left).",
+    "tab is SHIFT: tab then a pad runs the red function under it.",
+    "ctrl+g shows a step-by-step guide to a first song.",
     "",
     "  esc goes back · ? lists every key · ctrl+c quits",
   ];
+
   const width = Math.min(76, frame.rect.columns - 4);
   const box = center(frame.rect, width, lines.length + 3);
   paint(frame, box, { bg: C.bg });

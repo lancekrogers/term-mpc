@@ -16,7 +16,8 @@ const { PROJECT_ROOT, libraryPath, shownPath } = await import("./ctx.ts");
 const { stopTransport, syncTransport, toggleSeqRecord } = await import("./transport.ts");
 const { newProject } = await import("../model.ts");
 const { projectView } = await import("./screens/project.ts");
-const { setScreen } = await import("./screens/index.ts");
+const setScreenRegistry = await import("./screens/index.ts");
+const { setScreen } = setScreenRegistry;
 
 type S = ReturnType<typeof makeState>;
 const char = (c: string, ctrl = false): Key => ({ name: "char", text: c, base: c.toLowerCase(), ctrl, alt: false, shift: c !== c.toLowerCase() }) as Key;
@@ -105,8 +106,15 @@ test("the guide ticks steps off from the project and moves on by itself", () => 
   state.project.pads[0].sample = state.project.library[0]?.id ?? "kick";
   assert.strictEqual(at(), "beat");
   state.project.sequences[0].events = [note(0, 0)];
+  assert.strictEqual(at(), "take");
+  assert.match(guideSteps(state)[2].how.join(" "), /\^E SAMPLE REC.*tap a pad; tap it to stop.*no mic\? E then x/);
+  state.project.library.push({ id: "loaded", path: "/tmp/x/loop.wav" });
+  state.project.pads[1].sample = "loaded";
+  assert.strictEqual(at(), "take", "a loaded file is not a recorded sample");
+  state.project.library.push({ id: "take", path: "/tmp/x/resample-seq1.wav" });
+  state.project.pads[1].sample = "take";
   assert.strictEqual(at(), "second");
-  assert.match(guideSteps(state)[2].line, /x picks SEQ 2/);
+  assert.match(guideSteps(state)[3].line, /x picks SEQ 2/);
   state.project.sequences[1].events = [note(0, 1)];
   assert.strictEqual(at(), "song");
   state.project.song = [0, 1];
@@ -120,9 +128,11 @@ test("the song step names the sequences that hold notes", () => {
   state.project.pads[0].sample = "kick";
   state.project.sequences[3].events = [note(0, 0)];
   state.project.sequences[7].events = [note(0, 0)];
+  state.project.library.push({ id: "take", path: "/tmp/x/rec-A2.wav" });
+  state.project.pads[1].sample = "take";
   const steps = guideSteps(state);
   assert.strictEqual(steps[guideCurrent(steps)].id, "song");
-  assert.match(steps[3].line, /v 9 adds SEQ 4 · f 9 adds SEQ 8/);
+  assert.match(steps[4].line, /v 9 adds SEQ 4 · f 9 adds SEQ 8/);
 });
 
 test("every guide text fits its place: titles 23, panel lines 25, the compact line 62", () => {
@@ -146,13 +156,13 @@ test("the guide draws beside the pads at 100x40 and 88x36, and above the screen 
   state.guide.open = true;
   for (const [cols, rows] of [[100, 40], [88, 36]]) {
     const text = screen(state, cols, rows).join("\n");
-    assert.ok(text.includes("FIRST SONG  1/6"), `${cols}x${rows}`);
+    assert.ok(text.includes("FIRST SONG 1/7 · SAMPLE"), `${cols}x${rows}`);
     assert.ok(text.includes("▸ Sounds on the pads"));
     assert.ok(text.includes("^G hides this guide"), `${cols}x${rows}: the footer fits`);
     assert.ok(text.includes("SAMPLE"), "the screen is still there");
   }
   const compact = screen(state, 80, 24);
-  assert.match(compact[1], /FIRST SONG 1\/6 ▸····· Sounds on the pads/);
+  assert.match(compact[1], /FIRST SONG 1\/7 ▸······ SAMPLE: Sounds on the pads/);
   assert.ok(compact[2].trim() === guideSteps(state)[0].line, compact[2]);
   state.guide.open = false;
   assert.ok(!screen(state, 80, 24).join("\n").includes("FIRST SONG"));
@@ -217,4 +227,49 @@ test("files outside the app are stored absolute and shown without ../ climbs", (
   assert.strictEqual(shownPath("/tmp/x/take.wav"), "/tmp/x/take.wav");
   assert.strictEqual(shownPath(join(homedir(), "Music", "a.wav")), "~/Music/a.wav");
   assert.strictEqual(shownPath(join(PROJECT_ROOT, "recordings", "a.wav")), join("recordings", "a.wav"));
+});
+
+test("with the guide open every screen still draws, at 100x40 and 80x24", () => {
+  const { screens } = setScreenRegistry;
+  for (const [cols, rows] of [[100, 40], [80, 24]]) {
+    for (const id of Object.keys(screens())) {
+      const state = empty();
+      state.guide.open = true;
+      state.mode = id as S["mode"];
+      const shown = screen(state, cols, rows).join("\n");
+      assert.ok(shown.includes("FIRST SONG"), `${id} at ${cols}x${rows}`);
+    }
+  }
+});
+
+test("at 80x24 with the guide open, the export popup, the name entry and the PROJECT menu fit", () => {
+  const state = empty();
+  state.guide.open = true;
+  state.project.pads[0].sample = "kick";
+  state.project.sequences[0].events = [note(0, 0)];
+  state.project.sequences[1].events = [note(0, 0)];
+  state.project.song = [0, 1];
+  setScreen(state, "song");
+  const at = () => screen(state, 80, 24).join("\n");
+  pressControl(state, "b1");
+  assert.ok(at().includes("B2 audio mixdown (WAV)") && at().includes("B3 new sequence · B1 cancel"), at());
+  pressControl(state, "b2");
+  keys(state, [..."mix"].map((c) => char(c)));
+  assert.ok(at().includes("EXPORT SONG") && at().includes("mix"), at());
+  handleKey(state, named("escape"));
+  pressControl(state, "pad16", { shift: true });
+  for (const item of ["▸ Load Project", "Save Project", "New Project"]) assert.ok(at().includes(item), `${item}\n${at()}`);
+  handleKey(state, named("right"));
+  assert.ok(at().includes("▸ Save Project"));
+  pressControl(state, "encoder");
+  keys(state, [..."Tune"].map((c) => char(c)));
+  assert.ok(at().includes("SAVE PROJECT") && at().includes("Tune"), at());
+});
+
+test("an empty pad's SAMPLE screen says how to load it, unclipped", () => {
+  const state = empty();
+  for (const [cols, rows] of [[100, 40], [80, 24]]) {
+    const shown = screen(state, cols, rows).join("\n");
+    assert.ok(shown.includes("SAMPLE SELECT (;)") && shown.includes("SAMPLE REC (F9)"), `${cols}x${rows}\n${shown}`);
+  }
 });

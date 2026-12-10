@@ -1,80 +1,139 @@
 # Your first song
 
-term-mpc follows the MPC Sample's own workflow: put sounds on the pads, record
-a sequence, record another, chain them in Song, export the song as audio, and
-save the project. This page walks that path from an empty project. Press
-`ctrl+g` in the app to see the same steps beside the pads. The guide ticks each
-step off as the project changes, and it never takes a key from the device.
+This page explains how term-mpc thinks first, then walks a first song from an
+empty project. Press `ctrl+g` in the app to see the same steps beside the pads.
+The guide shows which mode each step happens in and ticks the step off when
+the project changes. It never takes a key from the device.
 
 ![A first song from an empty project, following the in-app guide](../demos/first-song.gif)
 
-Keys you will use:
-- The pads are `z x c v` (pads 1-4), `a s d f`, `q w e r` and `1 2 3 4`.
-- `$` is SHIFT+PAD 16 (PROJECT) and `R` is SHIFT+PAD 12 (SONG). A capital
-  letter is SHIFT and that pad, or tap `tab` and then the pad.
-- `7 8 9` are B1-B3, the buttons over the screen.
+## Two modes to learn first
+
+Like the MPC Sample, term-mpc has two modes, and almost everything happens in
+one of them.
+
+**SAMPLE mode (`ctrl+a`) is your sound palette.**
+- Each of the 16 pads (times 8 banks) holds one sound.
+- You load sounds onto pads, or record them: from a microphone, from system
+  audio, or from the device itself (resampling).
+- Then you shape each sound: trim its start and end, tune it, filter it, chop
+  it into slices, spread it across 16 Levels, or mute it.
+- Tapping a pad plays it and selects it for editing.
+
+**SEQ mode (`ctrl+w`) arranges that palette into patterns.**
+- Here each pad is a *sequence*: a loop of a set number of bars.
+- You pick a sequence with its pad, set the tempo, the length in bars, Rec
+  Quantize and swing, then record by tapping the sound pads while it loops.
+- A song usually spreads its parts across sequences: the hook on sequence 1,
+  the verse on 2, a hook variation on 3, a verse variation on 4.
+
+**SONG (`R`, SHIFT+PAD 12) chains sequences in order.** It plays them back as
+one song and exports that song as audio.
+
+So the order of work is: sounds onto pads (SAMPLE), patterns from them (SEQ),
+patterns into a song (SONG).
+
+## Keys you will use
+
+- The pads are `z x c v` (pads 1-4, the bottom row), `a s d f`, `q w e r` and
+  `1 2 3 4`.
+- A capital letter is SHIFT plus that pad, so `$` is SHIFT+PAD 16 (PROJECT),
+  `R` is SHIFT+PAD 12 (SONG) and `E` is SHIFT+PAD 11 (RESAMPLE). You can also
+  tap `tab` and then the pad. The red label under each pad names its SHIFT
+  function.
+- `7 8 9` are B1-B3, the buttons over the screen. `y/h`, `u/j` and `i/k` turn
+  K1-K3, the knobs under it.
 - `enter` pushes the encoder, and `←`/`→` turn it.
-- `ctrl+w` is SEQ, `ctrl+a` is SAMPLE and `ctrl+r` is SEQ REC. `f2`, `f1` and
-  `f10` do the same where your function keys work.
-- `space` plays and stops. `.` is STOP.
+- `ctrl+a` is SAMPLE, `ctrl+w` is SEQ, `ctrl+e` is SAMPLE REC and `ctrl+r` is
+  SEQ REC. `f1`, `f2`, `f9` and `f10` do the same where your function keys
+  work.
+- `space` plays and stops, and `.` is STOP.
 
 ## Start empty
 
 `$` opens PROJECT. Turn to **New Project** with `→ →`, push with `enter`, then
-press `9` (B3) to clear the project. Only B3 clears it. A second `enter` does
+press `9` (B3) to clear the project. Only B3 clears it; a second `enter` does
 nothing. An empty project opens the guide by itself.
 
-## 1. Put sounds on the pads
+## 1. Put sounds on the pads (SAMPLE)
 
 `$` PROJECT, `enter` on **Load Project**, `→` to **Kits**, `enter`, then `9`
 (B3 **LOAD KIT**). That puts the kit's sixteen sounds on bank A and leaves your
-sequences alone. (`enter` on a kit instead loads it with its own sequences.)
-Tap `z x c v` to hear them.
+sequences alone. (`enter` on a kit instead loads it together with its own
+sequences.) Tap `z x c v` to hear them.
 
 For one sound at a time, select a pad, press `;` (SAMPLE SELECT), move with
 `↑`/`↓` and press `enter` to load the highlighted file onto that pad. Tapping an
 empty pad tells you it is empty.
 
-## 2. Record a beat into SEQ 1
+## 2. Record a beat into SEQ 1 (SEQ)
 
 `ctrl+w` opens SEQ. Its pads now pick sequences, and the screen shows the
-sequence's notes as lanes. Then:
+current sequence's notes as lanes. Then:
 1. `ctrl+r` arms recording, and the pads play sounds again.
 2. `space` starts playing and recording.
-3. Tap a beat. The lanes fill as you play, and the sequence loops, so the next
-   pass adds to it.
+3. Tap a beat. The lanes fill as you play. The sequence loops, so the next pass
+   adds to it.
 4. `.` stops.
 
 The status line says how many notes went in, for example `■ stop · 16 notes
 recorded into SEQ 1 (16 in it)`.
 
-`9` (B3, REC QNT) turns record quantize on, so your hits snap to the grid.
-SHIFT+PAD 14 (`@`, TIME CORRECT) fixes timing afterwards. `ctrl+z` undoes a
+`9` (B3, REC QNT) turns Rec Quantize on, so your hits snap to the grid. K1
+(`y`/`h`) sets the length in bars, B1 opens the tempo, and K3 sets the swing.
+SHIFT+PAD 14 (`@`, TIME CORRECT) fixes timing afterwards, and `ctrl+z` undoes a
 take.
 
-## 3. Record a second sequence
+## 3. Record a sample onto a pad (SAMPLE RECORD)
 
-Still in SEQ, `x` (pad 2) picks SEQ 2. Then `ctrl+r`, `space`, a different
-pattern, and `.`, as before.
+This is how your own sounds get onto pads.
+1. `ctrl+e` (or `f9`) opens SAMPLE RECORD.
+2. Turn K1 (`y`/`h`) to choose the **source**:
+   - a microphone or another Mac input
+   - system audio, which is whatever the computer is playing
+   - **Resample**, which is term-mpc's own output.
 
-## 4. Chain them in Song
+   `ctrl+d` opens the device picker. `ctrl+t` plays a test sound and reports
+   whether the input heard it.
+3. K3 (`i`/`k`) sets the threshold. Recording starts when the input gets louder
+   than it, and −96 dB starts at once. B1 sets monitoring.
+4. **Tap a pad to start recording into it, and tap the same pad again to
+   stop.** The take is saved as a 24-bit WAV on that pad. Tapping other pads
+   while recording drops chop points.
+5. `ctrl+a` goes back to SAMPLE mode. Tap the pad to hear the take, then trim
+   it with K1/K2 (start and end).
+
+macOS asks for microphone permission the first time. System audio needs the
+output routed through a loopback device; see "Sampling" in the README.
+
+**No microphone? Resample.** `E` (SHIFT+PAD 11), then a pad, renders the
+current sequence offline onto that pad and selects it. The guide names a free
+pad, or pad 16 when the bank is full. The recorded demo uses this, because it
+may not open an input device.
+
+## 4. Record a second sequence (SEQ)
+
+`ctrl+w`, then `x` (pad 2) picks SEQ 2. Record as before, with `ctrl+r`,
+`space`, your pads (the new sample too) and `.`. Make it the verse to SEQ 1's
+hook.
+
+## 5. Chain them in Song (SONG)
 
 `R` opens SONG. A pad picks a sequence and `9` (B3) inserts it after the
-highlighted entry. So `z 9` adds SEQ 1 and `x 9` adds SEQ 2, and the status
-says how long the song is now (`song: 2 parts, 4 bars`). `p` plays the song
-from the top, `P` plays from the highlighted entry, and `.` stops. `8` (B2)
-removes the highlighted entry.
+highlighted entry, so `z 9` adds SEQ 1 and `x 9` adds SEQ 2. The status line
+says how long the song is now (`song: 2 parts, 4 bars`).
+- `p` plays the song from the top, `P` from the highlighted entry, and `.`
+  stops.
+- `8` (B2) removes the highlighted entry.
+- The pads pick sequences in the current bank, so in bank B `z` picks SEQ 17.
 
-The pads pick sequences in the current bank, so in bank B `z` picks SEQ 17.
-
-## 5. Export a mixdown
+## 6. Export a mixdown (SONG)
 
 In SONG, press `7` (B1 EXPORT), then `8` (B2 AUDIO). Type a name and press
 `enter`. The song renders offline, and the status line names the WAV it wrote.
-`9` (B3) instead of `8` joins the song into one long sequence in the next free
-slot.
+Pressing `9` (B3) instead of `8` joins the song into one long sequence.
 
-## 6. Save the project
+## 7. Save the project (PROJECT)
 
 `$` PROJECT, `→` to **Save Project**, `enter`, type a name, `enter`. The project
 and copies of the samples it uses go into its own folder. It also auto-saves
@@ -87,58 +146,39 @@ as you work, and the next launch reopens it.
 A loop is a sequence rendered to a pad. With the beat you want in the
 current sequence:
 1. Press `E` (SHIFT+PAD 11, RESAMPLE).
-2. Tap the pad that should hold it. Use an empty one, for instance in bank B:
-   tap `b`, then `x` within half a second to jump to bank B, then `z`.
-3. The sequence renders offline onto that pad, and the pad is selected.
-4. `g` (LOOP) makes the pad repeat while it plays. Tap the pad to start it and
+2. Tap the pad that should hold it. To use an empty one in bank B, tap `b`,
+   then `x` within half a second to jump to bank B. Wait a moment, then tap
+   `z`. A pad tapped within half a second of `b` picks a bank instead.
+3. `g` (LOOP) makes the pad repeat while it plays. Tap the pad to start it and
    tap it again to stop it.
 
 ### A chopped sample
 
-1. Select the pad, for instance the loop above. `ctrl+a` opens SAMPLE, and
-   tapping the pad selects it.
-2. `5` opens CHOP.
-3. Turn K3 with `i`/`k` to pick the chop type: Threshold, Regions 4/8/16 or
-   Manual. The pads now play the slices.
-4. Act on the selected slice:
-   - `&` (SHIFT+B1, EXTRACT) copies it to the next free pad as a sample of its
-     own.
+1. In SAMPLE mode (`ctrl+a`), tap the pad to select it.
+2. `5` opens CHOP. K3 (`i`/`k`) picks the chop type: Threshold, Regions 4/8/16
+   or Manual. The pads now play the slices.
+3. Act on the selected slice:
+   - `&` (SHIFT+B1, EXTRACT) copies it to the next free pad.
    - `8` (B2) splits it.
    - `9` (B3) merges it with the next one.
-5. `5` again goes back to trimming.
+4. `5` again goes back to trimming.
 
-### Sampling from an input
+### Resampling live
 
-1. `ctrl+e` (or `f9`) opens SAMPLE RECORD.
-2. Turn K1 (`y`/`h`) to choose the source: a Mac input device, system audio or
-   Resample. `ctrl+d` opens the device picker, and `ctrl+t` plays a test sound
-   to check that the input hears it.
-3. K3 (`i`/`k`) sets the threshold. Recording starts when the input crosses
-   it, and −96 dB starts at once.
-4. Tap a pad to start recording into it, and tap it again to stop. The take is
-   saved on that pad as a 24-bit WAV. Tapping other pads while recording
-   drops chop points.
-
-macOS asks for microphone permission the first time. To record system audio,
-see "Sampling" in the README.
-
-### Resampling
-
-There are two ways to resample:
-- **Offline.** `E` (SHIFT+PAD 11) and a pad render the current sequence onto
-  that pad, as in the loop recipe.
-- **Live.** In SAMPLE RECORD, set K1 to **Resample**, then tap a pad to record
-  whatever the device is playing, including pads you tap and effects you sweep.
-  Tap the pad again to stop.
+In SAMPLE RECORD, set K1 to **Resample**. Tap a pad to record everything the
+device plays: pads you tap, a sequence, effects you sweep. Tap the pad again to
+stop.
 
 ## Proof
 
 `npm run demo:song` (or `just demo song`) records `demos/song.tape`. The tape
-starts the real app on an empty project, follows only what the guide shows,
-and checks four things:
+starts the real app on an empty project and follows only what the guide shows.
+For the sample step it uses Resample, because the demo may not open an input
+device. Then it checks that:
 - the guide showed every step and ticked it
-- the saved project holds both sequences and the song
+- the saved project holds both sequences, the resampled pad and the song
 - the exported WAV has sound and the song's length
 - a relaunch reopens the project.
 
-`demos/song-skip.tape` skips step 3, and the same checks must fail on it.
+`demos/song-skip.tape` skips a step, and the same checks must fail on it. The
+microphone and system-audio paths in step 3 are not in the recorded run.

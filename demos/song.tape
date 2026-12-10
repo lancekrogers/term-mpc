@@ -32,7 +32,7 @@ Enter
 Wait+Screen@20s /GETTING STARTED/
 Sleep 2.5s
 Escape
-Wait+Screen /FIRST SONG  1\/6/
+Wait+Screen /FIRST SONG 1\/7 · SAMPLE/
 Sleep 1.5s
 
 # 1. Sounds on the pads: $ PROJECT, ⏎ Load Project, → Kits ⏎, 9 LOAD KIT.
@@ -73,7 +73,19 @@ Wait+Screen /notes recorded into SEQ 1/
 Wait+Screen /✓ A beat in SEQ 1/
 Sleep 1.5s
 
-# 3. A second sequence: x picks SEQ 2, then the same.
+# 3. Record a sample: the guide names SAMPLE REC for a microphone, and
+# Resample without one. No input device may open here, so: E, then pad 16.
+Wait+Screen /▸ Record a sample/
+Wait+Screen /no mic\? E then 4:/
+Type "E"
+Wait+Screen /RESAMPLE: tap a pad/
+Sleep 700ms
+Type "4"
+Wait+Screen@15s /RESAMPLE: SEQ 1 → pad A16/
+Wait+Screen /✓ Record a sample/
+Sleep 1.5s
+
+# 4. A second sequence, with the new sample on pad 16: x picks SEQ 2.
 Wait+Screen /▸ A second sequence/
 Wait+Screen /x picks SEQ 2/
 Type "x"
@@ -84,14 +96,14 @@ Wait+Screen /armed — space starts recording/
 Sleep 500ms
 Space
 Wait+Screen /▶ 1\.1/
-Type@250ms "zvzzvvzvzvzzvvzv"
+Type@250ms "4zvz4zvz4zvz4zvz"
 Sleep 200ms
 Type "."
 Wait+Screen /notes recorded into SEQ 2/
 Wait+Screen /✓ A second sequence/
 Sleep 1.5s
 
-# 4. Chain them in SONG: R SONG, z then 9, x then 9, p plays the song.
+# 5. Chain them in SONG: R SONG, z then 9, x then 9, p plays the song.
 Wait+Screen /▸ Chain them in SONG/
 Wait+Screen /R SONG \(⇧PAD 12\)/
 Type "R"
@@ -117,7 +129,7 @@ Type "."
 Wait+Screen /■ stop/
 Sleep 800ms
 
-# 5. Export a mixdown: 7 EXPORT, 8 AUDIO, a name, ⏎.
+# 6. Export a mixdown: 7 EXPORT, 8 AUDIO, a name, ⏎.
 Wait+Screen /▸ Export a mixdown/
 Wait+Screen /in SONG: 7 EXPORT/
 Type "7"
@@ -133,7 +145,7 @@ Wait+Screen@30s /song exported to/
 Wait+Screen /✓ Export a mixdown/
 Sleep 1.5s
 
-# 6. Save the project: $ PROJECT, → Save Project ⏎, a name, ⏎.
+# 7. Save the project: $ PROJECT, → Save Project ⏎, a name, ⏎.
 Wait+Screen /▸ Save the project/
 Wait+Screen /→ Save Project ⏎/
 Type "$"

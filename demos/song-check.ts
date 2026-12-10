@@ -20,15 +20,17 @@ export const SONG_TAPE = {
   project: "First Song",
   wav: "first-song.wav",
   /** The guide's steps, as its panel titles them, in order. */
-  steps: ["Sounds on the pads", "A beat in SEQ 1", "A second sequence", "Chain them in SONG", "Export a mixdown", "Save the project"],
+  steps: ["Sounds on the pads", "A beat in SEQ 1", "Record a sample", "A second sequence", "Chain them in SONG", "Export a mixdown", "Save the project"],
   /** Pads (0-based) the tape taps into SEQ 1 and SEQ 2. */
   pads: [
     [0, 1, 2],
-    [0, 3],
+    [0, 3, 15],
   ],
+  /** The pad (0-based) the tape resamples SEQ 1 onto. */
+  resampled: 15,
   minNotes: 8,
   song: [0, 1],
-  /** Seconds the mixdown may run past the song's bars (release tails). */
+  /** Seconds the mixdown may run past the song's bars, beyond the longest sample it plays (release tails). */
   tail: 2,
 };
 
@@ -99,7 +101,7 @@ export function songChecks(vhsCode: number): Result[] {
       const done = positions(screen, `✓ ${title}`);
       const firstShown = shown[0] ?? -1;
       const firstDone = done.find((p) => p > firstShown) ?? -1;
-      const step = firstShown > last && firstDone > firstShown && screen.includes(`FIRST SONG  ${i + 1}/6`);
+      const step = firstShown > last && firstDone > firstShown && screen.includes(`FIRST SONG ${i + 1}/${SONG_TAPE.steps.length}`);
       ok &&= step;
       rows.push(`${i + 1} ${title}: ${step ? "shown, then done" : firstShown < 0 ? "never shown" : firstDone < 0 ? "never done" : "out of order"}`);
       if (firstShown >= 0) last = firstDone >= 0 ? firstDone : firstShown;
@@ -110,6 +112,7 @@ export function songChecks(vhsCode: number): Result[] {
 
   // ---- the saved project ----
   let wavSeconds = NaN;
+  let longest = NaN;
   guard("the saved project has the two recorded sequences and the song", () => {
     const saved = JSON.parse(read(join("projects", SONG_TAPE.project, "project.json")));
     const settings = JSON.parse(read(join("projects", "settings.json")));
@@ -135,7 +138,24 @@ export function songChecks(vhsCode: number): Result[] {
       told.every((n, i) => n === seqs[i].events.length),
       `status said ${told.join(" and ")}; saved ${seqs[0].events.length} and ${seqs[1].events.length}`,
     );
+    const lib = (saved.library as { id: string; path: string }[]).find((e) => e.id === saved.pads[SONG_TAPE.resampled].sample);
+    const file = lib ? join(SONG_DEMO, "projects", SONG_TAPE.project, lib.path) : "";
+    const take = file && existsSync(file) ? readWav(file) : null;
+    const level = take ? db(rmsOf(take.l, take.r, 0, take.frames)) : -Infinity;
+    check(
+      "pad 16 holds SEQ 1 resampled, saved inside the project and not silent",
+      !!lib && /^\.\/samples\/resample-seq1[^/]*\.wav$/.test(lib.path) && level > -40,
+      lib ? `${lib.path}: ${take ? `${(take.frames / 44100).toFixed(2)} s, RMS ${level.toFixed(1)} dBFS` : "missing"}` : "pad 16 has no sample",
+    );
     const beat = (s: (typeof seqs)[number]) => (s.bars * 4 * 60) / (saved.bpmMode === "seq" ? s.bpm : saved.bpm);
+    const played = new Set((saved.song as number[]).flatMap((i) => seqs[i].events.map((e) => e.pad)));
+    const where = (path: string) => (path.startsWith("./") ? join(SONG_DEMO, "projects", SONG_TAPE.project, path) : join(ROOT, path));
+    longest = Math.max(
+      ...[...played].map((pad) => {
+        const entry = (saved.library as { id: string; path: string }[]).find((e) => e.id === saved.pads[pad].sample);
+        return entry ? (loadWav(where(entry.path))?.duration ?? NaN) : NaN;
+      }),
+    );
     wavSeconds = (saved.song as number[]).reduce((t, i) => t + beat(seqs[i]), 0);
   });
 
@@ -148,8 +168,8 @@ export function songChecks(vhsCode: number): Result[] {
     const secs = audio.frames / info.sampleRate;
     check(
       "the exported WAV lasts as long as the song",
-      Number.isFinite(wavSeconds) && secs >= wavSeconds - 0.05 && secs <= wavSeconds + SONG_TAPE.tail,
-      `${secs.toFixed(2)} s for ${wavSeconds.toFixed(2)} s of bars (tail up to ${SONG_TAPE.tail} s)`,
+      Number.isFinite(wavSeconds) && Number.isFinite(longest) && secs >= wavSeconds - 0.05 && secs <= wavSeconds + longest + SONG_TAPE.tail,
+      `${secs.toFixed(2)} s for ${wavSeconds.toFixed(2)} s of bars; the longest sample it plays is ${longest.toFixed(2)} s, so it may ring to ${(wavSeconds + longest + SONG_TAPE.tail).toFixed(2)} s`,
     );
     const half = Math.floor((wavSeconds / 2) * info.sampleRate);
     const first = db(rmsOf(audio.l, audio.r, 0, half));

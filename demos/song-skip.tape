@@ -1,7 +1,7 @@
-# The first-song tape with step 3 (a second sequence) skipped: SONG chains
+# The first-song tape with step 4 (a second sequence) skipped: SONG chains
 # SEQ 1 twice instead. It still exports and saves, so the checks run to the
 # end, and they must FAIL: npm run demo:song -- --tape demos/song-skip.tape
-# exits 1. It waits on the status line, not on guide steps it skips.
+# exits 1. After the skip it waits on the status line, not on guide steps.
 
 Output "/tmp/term-mpc-demo-song/song.mp4"
 Output "/tmp/term-mpc-demo-song/song.txt"
@@ -30,7 +30,7 @@ Enter
 Wait+Screen@20s /GETTING STARTED/
 Sleep 2.5s
 Escape
-Wait+Screen /FIRST SONG  1\/6/
+Wait+Screen /FIRST SONG 1\/7 · SAMPLE/
 Sleep 1.5s
 
 # 1. Sounds on the pads: $ PROJECT, ⏎ Load Project, → Kits ⏎, 9 LOAD KIT.
@@ -71,7 +71,19 @@ Wait+Screen /notes recorded into SEQ 1/
 Wait+Screen /✓ A beat in SEQ 1/
 Sleep 1.5s
 
-# 4. Chain them in SONG: R SONG, z then 9, x then 9, p plays the song.
+# 3. Record a sample: the guide names SAMPLE REC for a microphone, and
+# Resample without one. No input device may open here, so: E, then pad 16.
+Wait+Screen /▸ Record a sample/
+Wait+Screen /no mic\? E then 4:/
+Type "E"
+Wait+Screen /RESAMPLE: tap a pad/
+Sleep 700ms
+Type "4"
+Wait+Screen@15s /RESAMPLE: SEQ 1 → pad A16/
+Wait+Screen /✓ Record a sample/
+Sleep 1.5s
+
+# 5. Chain them in SONG: R SONG, z then 9, x then 9, p plays the song.
 Type "R"
 Wait+Screen /pads pick a sequence · B3 inserts it/
 Sleep 600ms
@@ -94,7 +106,7 @@ Type "."
 Wait+Screen /■ stop/
 Sleep 800ms
 
-# 5. Export a mixdown: 7 EXPORT, 8 AUDIO, a name, ⏎.
+# 6. Export a mixdown: 7 EXPORT, 8 AUDIO, a name, ⏎.
 Type "7"
 Wait+Screen /export the song: B2 audio mixdown/
 Sleep 600ms
@@ -108,7 +120,7 @@ Wait+Screen@30s /song exported to/
 Wait+Screen /✓ Export a mixdown/
 Sleep 1.5s
 
-# 6. Save the project: $ PROJECT, → Save Project ⏎, a name, ⏎.
+# 7. Save the project: $ PROJECT, → Save Project ⏎, a name, ⏎.
 Type "$"
 Wait+Screen /PROJECT: turn the encoder/
 Sleep 500ms

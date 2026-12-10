@@ -14,8 +14,10 @@ compressor, laid out like the hardware, with the screen above the pads. Sound
 comes from a resident audio engine that renders every voice, effect and the
 sequencer itself, so a hit costs no process start.
 
-**New here? Start with [your first song](docs/first-song.md):** load a kit,
-record two sequences, chain them in Song, export a WAV and save, step by step.
+**New here? Start with [your first song](docs/first-song.md).** It explains
+the two modes, SAMPLE for your sounds and SEQ for patterns. Then it walks a
+song step by step: load a kit, record a pattern, record a sample onto a pad,
+record a second pattern, chain them in Song, export a WAV and save.
 In the app, `ctrl+g` shows the same steps beside the pads and ticks them off as
 you go.
 
@@ -45,8 +47,9 @@ keystrokes. It does not prove CoreAudio output or latency.
 
 `npm run demo:song` (`just demo song`) records a second tape,
 `demos/song.tape`. It starts from an empty project and follows only the
-first-song guide: it loads a kit, records two sequences, chains them in
-Song, exports a WAV, saves the project and relaunches the app. Then it checks
+first-song guide: it loads a kit, records a sequence, resamples it onto a pad,
+records a second sequence with that sample, chains them in Song, exports a
+WAV, saves the project and relaunches the app. Then it checks
 the run:
 - the guide showed each step and ticked it
 - the saved project holds both sequences and the song

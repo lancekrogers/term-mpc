@@ -199,11 +199,11 @@ export function drawWaveform(frame: Frame, rect: Rect, o: WaveOpts): void {
   if (rect.columns < 4 || rect.rows < 1) return;
   if (!o.sample && !o.audio) {
     // Word-wrapped: the waveform area is narrow beside the parameter list.
-    const words = "no sample on this pad · SAMPLE SELECT (;) loads one · SAMPLE REC (F9) records".split(" ");
+    const parts = ["no sample on this pad", "SAMPLE SELECT (;) loads one", "SAMPLE REC (F9) records"];
     const lines: string[] = [];
-    for (const w of words) {
+    for (const w of parts) {
       const last = lines[lines.length - 1];
-      if (last !== undefined && last.length + 1 + w.length <= rect.columns) lines[lines.length - 1] = `${last} ${w}`;
+      if (last !== undefined && last.length + 3 + w.length <= rect.columns) lines[lines.length - 1] = `${last} · ${w}`;
       else lines.push(w);
     }
     const shown = lines.slice(0, rect.rows);
