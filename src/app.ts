@@ -7,6 +7,7 @@
 // when no output sink can start.
 import { runApp } from "tui";
 import { audioBackend, setAudioErrorHandler } from "./audio.ts";
+import { osOf } from "./platform.ts";
 import { listAudioDevices } from "./sampler.ts";
 import { SMOKE, link, rt } from "./ui/ctx.ts";
 import { loadState, syncEngine } from "./ui/edit.ts";
@@ -61,11 +62,14 @@ async function main(): Promise<void> {
   });
   watchMeters(state, () => rt.appRef?.redraw());
   // TERM_MPC_INPUT gives only an index; look the name up so labels and the
-  // system-audio guidance know which device it is.
-  if (state.inputIndex !== null && !state.inputName) {
+  // system-audio guidance know which device it is. Pulse indexes change
+  // between sessions, so on Linux a saved name finds its index again.
+  const linux = osOf() === "linux";
+  if (state.inputIndex !== null && (!state.inputName || linux)) {
     listAudioDevices().then((devices) => {
-      const match = devices.find((d) => d.index === state.inputIndex);
+      const match = linux && state.inputName ? devices.find((d) => d.name === state.inputName) : devices.find((d) => d.index === state.inputIndex);
       if (match) {
+        state.inputIndex = match.index;
         state.inputName = match.name;
         rt.appRef?.redraw();
       }

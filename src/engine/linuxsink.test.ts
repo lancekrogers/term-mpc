@@ -87,9 +87,11 @@ describe("Linux sinks", () => {
     assert.ok(sink.pid);
     assert.deepEqual(await lines(log), ["pw-cat --playback --raw --format=s16 --rate=44100 --channels=2 --latency=30ms -"]);
     const a = sink.consumed();
+    const t0 = performance.now();
     await new Promise((r) => setTimeout(r, 100));
+    const expected = ((performance.now() - t0) * 44100) / 1000;
     const b = sink.consumed();
-    assert.ok(b - a > 44100 * 0.05 && b - a < 44100 * 0.5, `clock pacing ${b - a}`);
+    assert.ok(Math.abs(b - a - expected) < 44100 * 0.02, `clock pacing ${b - a} vs ${expected}`);
     sink.write(Buffer.alloc(4096));
     await sink.close();
   });
@@ -120,6 +122,17 @@ describe("Linux sinks", () => {
     const sink = await open("ffmpeg", "linux");
     assert.equal(sink.kind, "ffmpeg-alsa");
     assert.deepEqual(await lines(log, 2), [`ffmpeg ${RAW_IN} -f pulse -buffer_duration 30 term-mpc`, `ffmpeg ${RAW_IN} -f alsa default`]);
+    await sink.close();
+  });
+
+  test("a sink that dies on its first audio counts as failed, and the next is tried", async () => {
+    const { bin, log } = stubs(["aplay"]);
+    for (const name of ["pw-cat", "pacat", "paplay", "ffmpeg"]) {
+      writeFileSync(join(bin, name), `#!/bin/sh\nprintf '%s\\n' "${name} $*" >> "${log}"\n/usr/bin/head -c 4 > /dev/null\nexit 1\n`);
+    }
+    const sink = await open("auto", "linux");
+    assert.equal(sink.kind, "aplay");
+    assert.deepEqual(await first(log, 6), ["pw-cat", "pacat", "paplay", "ffmpeg", "ffmpeg", "aplay"]);
     await sink.close();
   });
 

@@ -253,6 +253,7 @@ export interface PipeCommand {
   deviceFrames: number;
 }
 
+const PRIME_FRAMES = 256;
 const RAW_IN = ["-hide_banner", "-loglevel", "error", "-f", "s16le", "-ar", String(SR), "-ac", "2", "-i", "pipe:0"];
 
 /** The command for pipe sink `name`, or null when there is no such sink. */
@@ -320,6 +321,10 @@ function startPiped(command: PipeCommand): Promise<Sink | string> {
     let stderr = "";
     let settled = false;
     child.stderr?.on("data", (d) => (stderr = (stderr + String(d)).slice(-400)));
+    child.stdin?.on("error", () => {});
+    // ffmpeg may open its device only once audio arrives, so the Linux sinks
+    // get a little silence now: a device that fails then fails within the settle.
+    if (kind !== "ffmpeg") child.stdin?.write(Buffer.alloc(PRIME_FRAMES * 4));
     const fail = (why: string) => {
       if (settled) return;
       settled = true;
