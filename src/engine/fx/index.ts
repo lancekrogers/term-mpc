@@ -3,10 +3,12 @@
 import { PAD_COUNT, type Project } from "../../model.ts";
 import type { Engine, EngineCommand } from "../engine.ts";
 import { Compressor } from "./compressor.ts";
+import { FlexBeat } from "./flexbeat.ts";
 import { KnobFx } from "./knobfx/index.ts";
 import { PadFx } from "./padfx.ts";
 
 export { COMPRESSOR } from "./compressor.ts";
+export { FLEX_BEAT, FLEX_EFFECTS, FLEX_PADS } from "./flexbeat.ts";
 export { KNOB_FX, KNOB_FX_NAMES, KNOB_PARAMS, knobFxDefaults } from "./knobfx/index.ts";
 export { MAX_ACTIVE, PAD_FX, padFxDefaults } from "./padfx.ts";
 export { choiceIndex, defaultParams, formatParam, KNOBS, paramNorm, paramValue } from "./params.ts";
@@ -16,6 +18,7 @@ export interface Fx {
   padFx: PadFx;
   compressor: Compressor;
   knobFx: KnobFx;
+  flexBeat: FlexBeat;
   /** Pads (0..127) whose voices feed the Knob FX bus. */
   knobPads: boolean[];
   /** Restores every effect setting from a project; releases held and latched effects. */
@@ -33,6 +36,8 @@ export function createFx(engine: Pick<Engine, "emit" | "apply">): Fx {
   const padFx = new PadFx();
   const compressor = new Compressor();
   const knobFx = new KnobFx();
+  const flexBeat = new FlexBeat();
+  flexBeat.onChange = (pad) => engine.emit({ type: "flexBeat", pad });
   const knobPads: boolean[] = new Array(PAD_COUNT).fill(false);
   padFx.onChange = (state) => engine.emit({ type: "padFx", ...state });
   const route = () => engine.apply({ type: "knobFxPads", on: knobFx.active, pads: knobPads.slice() });
@@ -101,6 +106,23 @@ export function createFx(engine: Pick<Engine, "emit" | "apply">): Fx {
         knobPads.fill(c.on !== false);
         route();
         return true;
+      case "flex.pad": {
+        const pad = padIndex(c.pad, 16);
+        if (pad >= 0) flexBeat.trigger(pad);
+        return true;
+      }
+      case "flex.release":
+        // Pads select; an effect runs until it ends (One Shot) or another pad is chosen (Loop).
+        return true;
+      case "flex.mode":
+        if (c.mode === "oneshot" || c.mode === "loop") flexBeat.mode = c.mode;
+        return true;
+      case "flex.quantize":
+        if (typeof c.on === "boolean") flexBeat.quantize = c.on;
+        return true;
+      case "flex.mix":
+        if (typeof c.value === "number" && Number.isFinite(c.value)) flexBeat.setMix(c.value);
+        return true;
       case "comp.set":
         compressor.set(c);
         return true;
@@ -113,6 +135,7 @@ export function createFx(engine: Pick<Engine, "emit" | "apply">): Fx {
     padFx,
     compressor,
     knobFx,
+    flexBeat,
     knobPads,
     setProject(p: Project) {
       const k = p.knobFx;
@@ -123,6 +146,12 @@ export function createFx(engine: Pick<Engine, "emit" | "apply">): Fx {
         for (let i = 0; i < PAD_COUNT; i++) knobPads[i] = k.pads?.[i] === true;
       }
       if (p.padFx) padFx.load(Array.isArray(p.padFx.params) ? p.padFx.params : [], p.padFx.latch === true);
+      if (p.flexBeat) {
+        flexBeat.reset();
+        flexBeat.mode = p.flexBeat.mode === "loop" ? "loop" : "oneshot";
+        flexBeat.quantize = p.flexBeat.quantize !== false;
+        flexBeat.setMix(typeof p.flexBeat.mix === "number" && Number.isFinite(p.flexBeat.mix) ? p.flexBeat.mix : 1);
+      }
       if (p.compressor) {
         compressor.set(p.compressor);
         compressor.reset();
@@ -139,6 +168,7 @@ export function installFx(engine: Engine): Fx {
   engine.setSlot("padFx", fx.padFx);
   engine.setSlot("compressor", fx.compressor);
   engine.setSlot("knobFx", fx.knobFx);
+  engine.setSlot("flexBeat", fx.flexBeat);
   engine.addCommandHandler(fx.handle);
   return fx;
 }
