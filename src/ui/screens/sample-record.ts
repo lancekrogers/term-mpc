@@ -32,6 +32,11 @@ export const SMOKE_DEVICES: AudioDevice[] = [
 const hosts = new WeakSet<object>();
 let active: State | null = null;
 
+/** Stops routing events (a smoke run's state is done). */
+export function detachEvents(): void {
+  active = null;
+}
+
 /** Routes recorder and chop events to `state` (the one on screen). */
 export function attachEvents(state: State): void {
   active = state;
@@ -44,34 +49,36 @@ export function attachEvents(state: State): void {
 }
 
 function onEngineEvents(state: State, events: EngineEvent[]): void {
-  let changed = false;
+  let edited = false;
+  let shown = false;
   for (const ev of events) {
     switch (ev.type) {
       case "capture":
         onCapture(state, ev as unknown as RecCapture);
-        changed = true;
+        edited = true;
         break;
       case "recallEmpty":
         state.status = "RECALL: nothing captured from this source yet (input is heard while SAMPLE RECORD is open or Monitor is On)";
-        changed = true;
+        shown = true;
         break;
       case "chopMark": {
         const e = ev as unknown as { pad: number; point: number };
         applyMark(state, e.pad, e.point);
-        changed = true;
+        edited = true;
         break;
       }
       case "sampleRec": {
         if ((ev as unknown as RecStatus).state === "idle") sui(state).takePad = -1;
-        changed = true;
+        shown = true;
         break;
       }
     }
   }
-  if (!changed) return;
-  syncEngine(state);
-  updateStream(state);
-  rt.appRef?.redraw();
+  if (edited) syncEngine(state);
+  if (edited || shown) {
+    updateStream(state);
+    rt.appRef?.redraw();
+  }
 }
 
 function onCapture(state: State, ev: RecCapture): void {
@@ -124,7 +131,7 @@ export function currentSource(state: State): InputSource | null {
   const src = state.project.record.source;
   const all = sourceList(state);
   if (src) return all.find((s) => s.source === src) ?? { label: src, source: src, index: -1, kind: "device" };
-  if (state.inputIndex !== null) return all.find((s) => s.index === state.inputIndex && s.kind === "device") ?? null;
+  if (state.inputIndex !== null) return all.find((s) => s.index === state.inputIndex) ?? null;
   return null;
 }
 
@@ -157,22 +164,26 @@ export function updateStream(state: State, leaving = false): void {
   }
   if (!want || ui.stream || !src) return;
   ui.streamIndex = src.index;
-  ui.stream = streamInput(
+  const stream = streamInput(
     src.index,
     (l, r) => link.feedInput(l, r),
     (error) => {
+      // A stopped stream closes later; it must not drop the one that replaced it.
+      if (ui.stream !== stream) return;
       ui.stream = null;
       ui.streamIndex = -1;
       if (error) state.status = `input ${src.label}: ${error}`;
       rt.appRef?.redraw();
     },
   );
+  ui.stream = stream;
 }
 
 export function stopStream(state: State): void {
   const ui = sui(state);
   ui.stream?.stop();
   ui.stream = null;
+  ui.streamIndex = -1;
 }
 
 // ---- parameters ----

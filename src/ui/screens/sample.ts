@@ -183,6 +183,17 @@ export interface WaveOpts {
   color: StyleInput["fg"];
 }
 
+let lastPeaks: { audio: Audio; from: number; to: number; cols: number; pk: ReturnType<typeof peaks> } | null = null;
+
+/** The screen redraws every frame while playing; the peaks change only with the sample, zoom or size. */
+function cachedPeaks(audio: Audio, from: number, to: number, cols: number): ReturnType<typeof peaks> {
+  const c = lastPeaks;
+  if (c && c.audio === audio && c.from === from && c.to === to && c.cols === cols) return c.pk;
+  const pk = peaks(audio, from, to, cols);
+  lastPeaks = { audio, from, to, cols, pk };
+  return pk;
+}
+
 /** The waveform between `from` and `to`, min/max per column, with markers and slices. */
 export function drawWaveform(frame: Frame, rect: Rect, o: WaveOpts): void {
   if (rect.columns < 4 || rect.rows < 1) return;
@@ -202,7 +213,7 @@ export function drawWaveform(frame: Frame, rect: Rect, o: WaveOpts): void {
   let lo: Float32Array;
   let hi: Float32Array;
   if (o.audio && o.frames > 0) {
-    const pk = peaks(o.audio, Math.floor(o.from * o.frames), Math.ceil(o.to * o.frames), cols);
+    const pk = cachedPeaks(o.audio, Math.floor(o.from * o.frames), Math.ceil(o.to * o.frames), cols);
     lo = pk.min;
     hi = pk.max;
   } else {

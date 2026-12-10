@@ -229,6 +229,10 @@ export const chopScreen: Screen = {
       startManual(state);
       return true;
     }
+    if (local >= p.chop.points.length) {
+      state.status = `no slice ${local + 1} — ${p.chop.points.length} slices`;
+      return true;
+    }
     fireSlice(state, local, hit.heldKey, hit.vel);
     return true;
   },
@@ -252,6 +256,7 @@ export const chopScreen: Screen = {
   leave: (state) => {
     state.cursor = state.chopSource;
     sui(state).markUntil = 0;
+    sui(state).zoomAt = "start";
   },
 };
 

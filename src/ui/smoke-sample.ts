@@ -9,6 +9,7 @@ import { PROJECT_ROOT, link } from "./ctx.ts";
 import { syncEngine } from "./edit.ts";
 import { onKey } from "./keys.ts";
 import { PAGES } from "./screens/sample-params.ts";
+import { detachEvents } from "./screens/sample-record.ts";
 import { sui } from "./screens/sample-state.ts";
 import { curSequence, makeState, padAt } from "./state.ts";
 import { watchMeters } from "./transport.ts";
@@ -305,6 +306,7 @@ export async function sampleSmoke(cols: number, rows: number): Promise<Record<st
   const resample = check("resample", inResample && !!padAt(state, 15).sample && (link.buffers.get(padAt(state, 15).sample!)?.frames ?? 0) === 176400 && state.mode === "sample", state.status);
 
   host.send = send;
+  detachEvents();
   if (process.env.TERM_MPC_DUMP?.split(",").includes("samplechop")) console.log(`===== SAMPLE CHOP =====\n${chopLcd}\n`);
   if (fails.length) console.log("sample smoke:", fails);
   return {

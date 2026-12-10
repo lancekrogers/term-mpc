@@ -18,6 +18,7 @@ import {
 } from "../model.ts";
 import { type Sample } from "../wav.ts";
 import { SMOKE, STATE_PATH, link } from "./ctx.ts";
+import { editPad } from "./screens/sample-state.ts";
 import {
   BANK_NAMES,
   KEY_VELOCITY,
@@ -164,7 +165,7 @@ export function unmuteAll(state: State): void {
 
 /** NOTE ON: the pad sounds only while its key is held. */
 export function toggleNoteOn(state: State): void {
-  const pad = padAt(state, state.cursor);
+  const pad = editPad(state);
   pad.noteOn = !pad.noteOn;
   const name = padName(state, state.cursor);
   state.status = pad.noteOn ? `pad ${name} note on — hold the key to sound` : `pad ${name} note on off (one-shot)`;
@@ -172,13 +173,13 @@ export function toggleNoteOn(state: State): void {
 
 /** REVERSE: the pad plays its trimmed segment backwards. */
 export function toggleReverse(state: State): void {
-  const pad = padAt(state, state.cursor);
+  const pad = editPad(state);
   pad.reverse = !pad.reverse;
   state.status = `pad ${padName(state, state.cursor)} reverse ${pad.reverse ? "on" : "off"}`;
 }
 
 export function toggleLoop(state: State): void {
-  const pad = padAt(state, state.cursor);
+  const pad = editPad(state);
   pad.loop = !pad.loop;
   state.status = `pad ${padName(state, state.cursor)} loop ${pad.loop ? "on — tap again to stop it" : "off"}`;
 }
