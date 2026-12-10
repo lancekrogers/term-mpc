@@ -8,7 +8,7 @@ import { writeWav24 } from "../audiofile.ts";
 import type { Project } from "../model.ts";
 import { SR } from "./dsp.ts";
 import { BLOCK, Engine } from "./engine.ts";
-import { sequenceFrames } from "./seq.ts";
+import { sequenceFrames } from "./timing.ts";
 
 export interface RenderOptions {
   /** Render one pass of this sequence (default: the first). Ignored with `song`. */

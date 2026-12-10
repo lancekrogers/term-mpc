@@ -232,6 +232,15 @@ test("recorded hits come back into the project and are not sent back to the engi
   p.sequences[0].events.push({ tick: 1920, pad: 0, vel: 100, dur: 240 });
   link.sync(p);
   assert.equal(sent.filter((t) => t === "setSequence").length, 1);
+  // A UI edit sent before a hit the engine just recorded has come back does not erase that hit.
+  link.padDown(p, 0, 70);
+  p.sequences[0].events.push({ tick: 2880, pad: 1, vel: 100, dur: 240 });
+  link.sync(p);
+  link.host!.render(256);
+  const engineSeq = (link.host as unknown as { runner: { engine: { seq: { seqs: { events: unknown[] }[] } } } }).runner.engine.seq
+    .seqs[0];
+  assert.equal(p.sequences[0].events.length, 4);
+  assert.deepEqual(engineSeq.events, p.sequences[0].events, "engine and project agree");
   await link.close();
 });
 

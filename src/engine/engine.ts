@@ -15,7 +15,8 @@ import {
   type Project,
 } from "../model.ts";
 import { dbToGain, SR } from "./dsp.ts";
-import { autoField, Click, Seq } from "./seq.ts";
+import { Seq } from "./seq.ts";
+import { autoField, Click } from "./timing.ts";
 import { timeStretch } from "./stretch.ts";
 import { Voice, type VoiceStart } from "./voice.ts";
 
@@ -89,9 +90,9 @@ export interface EngineStatus {
 }
 
 export type EngineEvent =
-  | { type: "note"; seq: number; tick: number; pad: number; vel: number; dur: number; slice?: number }
-  | { type: "auto"; seq: number; tick: number; pad: number; param: string; value: number }
-  | { type: "erase"; seq: number; pad: number; ticks: number[] }
+  | { type: "note"; seq: number; tick: number; pad: number; vel: number; dur: number; slice?: number; n?: number }
+  | { type: "auto"; seq: number; tick: number; pad: number; param: string; value: number; n?: number }
+  | { type: "erase"; seq: number; pad: number; ticks: number[]; n?: number }
   | { type: "hit"; pad: number; vel: number; slice?: number }
   | { type: "click"; accent: boolean }
   | { type: "capture"; id: string; l: Float32Array; r: Float32Array }

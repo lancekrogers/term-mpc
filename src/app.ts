@@ -562,6 +562,10 @@ function moveCursor(state: State, up: number, right: number): void {
 
 function switchSeq(state: State, seq: number): void {
   const next = clampI(seq, SEQS - 1);
+  if (state.playing && state.playChain) {
+    state.status = "the song is playing — stop it to pick a sequence";
+    return;
+  }
   link.selectSequence(next);
   if (state.playing) {
     state.status = `SEQ ${next + 1} queued — plays after SEQ ${state.curSeq + 1}`;
@@ -2593,9 +2597,11 @@ function engineLine(): string {
 /** Key and mouse handling, then the engine catches up with whatever changed. */
 function onKey(state: State, key: Key): boolean {
   const pad = globalPad(state, state.cursor);
-  const before = { ...state.project.pads[pad] };
+  const project = state.project;
+  const before = { ...project.pads[pad] };
   const handled = handleKey(state, key);
-  automateChanges(state, pad, before);
+  // Undo, redo and reload swap the whole project: those are not knob moves.
+  if (state.project === project) automateChanges(state, pad, before);
   syncEngine(state);
   return handled;
 }

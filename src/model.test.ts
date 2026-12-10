@@ -392,6 +392,8 @@ test("songToSequence joins the song into the next free slot, over 128 bars if it
   saveProject(path, long.project);
   assert.equal(loadProject(path).sequences[long.index].bars, 200, "a long song sequence survives a save");
   assert.equal(songToSequence({ ...p, song: [] }), null);
+  p.song = [0, 2, 0];
+  assert.equal(songToSequence(p)!.index, 3, "an empty sequence the song plays as a rest is not overwritten");
 });
 
 test("History: undo/redo snapshots, one snapshot per recording take, slice edits are not undone", () => {

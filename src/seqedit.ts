@@ -221,9 +221,9 @@ export function songRemove(song: number[], cursor: number): { song: number[]; cu
 }
 
 /** First sequence slot with no events or automation, or -1. */
-export function nextFreeSequence(project: Project, after = -1): number {
+export function nextFreeSequence(project: Project, after = -1, skip: readonly number[] = []): number {
   for (let i = 0; i < project.sequences.length; i++) {
-    if (i !== after && isEmptySequence(project.sequences[i])) return i;
+    if (i !== after && !skip.includes(i) && isEmptySequence(project.sequences[i])) return i;
   }
   return -1;
 }
@@ -235,7 +235,7 @@ export function nextFreeSequence(project: Project, after = -1): number {
  */
 export function songToSequence(project: Project): { project: Project; index: number } | null {
   if (project.song.length === 0) return null;
-  const index = nextFreeSequence(project);
+  const index = nextFreeSequence(project, -1, project.song);
   if (index < 0) return null;
   const tpb = ticksPerBar(project.timeSig);
   const out: Sequence = { ...defaultSequence(project.sequences[project.song[0]]?.bpm ?? project.bpm), bars: 0 };

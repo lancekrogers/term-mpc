@@ -5,7 +5,7 @@ import { describe, test } from "node:test";
 import { defaultSequence, newProject, PPQ, type NoteEvent, type Project } from "../model.ts";
 import { SR } from "./dsp.ts";
 import { Engine, type EngineEvent } from "./engine.ts";
-import { CLICK_HZ, sequenceFrames, swingTick } from "./seq.ts";
+import { CLICK_HZ, sequenceFrames, swingTick, unswingTick } from "./timing.ts";
 
 const BLOCK = 256;
 
@@ -347,6 +347,25 @@ describe("recording", () => {
     assert.equal(e.status().playing, false);
   });
 
+  test("with RT swing, a hit played on the swung off-beat is stored on the grid and replays where it was played", () => {
+    for (const t of [0, 37, 239, 240, 300, 479]) assert.ok(Math.abs(unswingTick(swingTick(t, 240, 66), 240, 66) - t) < 1e-9);
+    const p = project((p) => {
+      p.rtSwing = 66;
+      p.sequences[0].bars = 1;
+    });
+    const e = engineFor(p);
+    e.apply({ type: "record", on: true });
+    e.apply({ type: "play" });
+    const heard = swingTick(240, 240, 66) * framesPerTick(120); // 316.8 ticks
+    render(e, Math.round(heard));
+    e.apply({ type: "padDown", pad: 0, vel: 100 });
+    const [n] = notes(e.drain());
+    assert.ok(Math.abs(n.tick - 240) <= 1, `stored at ${n.tick}`);
+    const pass2 = onsets(render(e, SR * 4 - Math.round(heard)));
+    const replay = pass2.map((o) => o.at + Math.round(heard)).filter((at) => at > SR);
+    assert.ok(Math.abs(replay[0] - (SR * 2 + heard)) <= 25, `replayed at ${replay[0]}, played at ${SR * 2 + heard}`);
+  });
+
   test("Note On pads record how long they were held", () => {
     const p = project((p) => (p.pads[2].noteOn = true));
     const e = engineFor(p);
@@ -538,6 +557,8 @@ describe("robustness", () => {
     const junk: Record<string, unknown>[] = [
       { type: "setSequence", index: -1, sequence: defaultSequence() },
       { type: "setSequence", index: 0 },
+      { type: "setSequence", index: 1, sequence: { bars: 1, bpm: 120, events: [] } },
+      { type: "setSequence", index: 1, sequence: { bars: 1, bpm: 120, events: [null, { tick: "x" }], automation: [null] } },
       { type: "setSequence", index: 999, sequence: defaultSequence() },
       { type: "selectSequence", index: 4000 },
       { type: "selectSequence", index: "x" },
@@ -564,6 +585,115 @@ describe("robustness", () => {
     const out = onsets(render(e, 4096));
     assert.deepEqual(out.map((o) => o.at), [0], "still plays its first event");
     assert.deepEqual(e.drain(), []);
+  });
+});
+
+describe("live input at the edges of a pass", () => {
+  const tick = (frame: number) => frame / framesPerTick(120);
+
+  test("a Note On pad held over the loop point keeps sounding, then replays with its held length", () => {
+    const p = project((p) => {
+      p.sequences[0].bars = 1;
+      p.pads[2].noteOn = true;
+    });
+    const e = engineFor(p);
+    e.apply({ type: "record", on: true });
+    e.apply({ type: "play" });
+    render(e, 22016);
+    e.apply({ type: "padDown", pad: 2, vel: 127 });
+    const held = render(e, 88200 + 44100 - 22016);
+    assert.ok(rms(held, held.length - 20000, held.length) > 0.1, "still sounding a beat after the loop point");
+    e.apply({ type: "padUp", pad: 2 });
+    const [n] = notes(e.drain());
+    assert.ok(Math.abs(n.dur - 4 * PPQ) <= 12, `dur ${n.dur}`);
+    const next = render(e, 88200 + 22050);
+    const at = 176400 + 22016 - 132300;
+    assert.ok(rms(next, at - 4000, at - 1000) < 1e-3, "released");
+    assert.ok(rms(next, at + 2000, at + 6000) > 0.1, "replays on the following pass");
+  });
+
+  test("a sequence sent without engine-recorded edits it had not seen keeps them; seen edits are replaced", () => {
+    const p = project((p) => (p.sequences[0].bars = 1));
+    const e = engineFor(p);
+    e.apply({ type: "record", on: true });
+    e.apply({ type: "play" });
+    render(e, 22016);
+    e.apply({ type: "padDown", pad: 0, vel: 100 });
+    const [n] = notes(e.drain());
+    const edited = { ...defaultSequence(), bars: 1, events: [ev(1920, 1)] };
+    e.apply({ type: "setSequence", index: 0, sequence: edited, seen: (n.n ?? 0) - 1 });
+    const pass = onsets(render(e, 88200 * 2 - 22016));
+    assert.deepEqual(pass.filter((o) => o.at > 88200 - 22016).map((o) => o.amp), [1, 0.5], "unseen hit kept beside the edit");
+    e.apply({ type: "setSequence", index: 0, sequence: edited, seen: n.n });
+    assert.deepEqual(onsets(render(e, 88200)).map((o) => o.amp), [0.5], "seen hit removed (an undo)");
+  });
+
+  test("Note Repeat held through the count-in starts on the downbeat; the count-in clicks with the metronome off", () => {
+    const p = project((p) => {
+      p.sequences[0].bars = 1;
+      p.countIn = true;
+      p.metronome = "off";
+    });
+    const e = engineFor(p);
+    e.apply({ type: "noteRepeat", on: true, division: "1/4" });
+    e.apply({ type: "record", on: true });
+    e.apply({ type: "play" });
+    const count = render(e, 44032);
+    assert.ok(rms(count, 10, 600) > 0.01, "count-in click");
+    e.apply({ type: "padDown", pad: 0, vel: 100 });
+    const out = onsets(render(e, 88200 - 44032 + 88200 - 64));
+    assert.deepEqual(out.filter((o) => o.amp === 1).map((o) => o.at + 44032), [44032, 88200, 110250, 132300, 154350], "the press, then every beat from the downbeat");
+    assert.deepEqual(notes(e.drain()).map((x) => x.tick), [0, 960, 1920, 2880]);
+  });
+
+  test("record off during the count-in plays from the start right away", () => {
+    const p = project((p) => {
+      p.countIn = true;
+      p.sequences[0].events = [ev(0, 1)];
+    });
+    const e = engineFor(p);
+    e.apply({ type: "record", on: true });
+    e.apply({ type: "play" });
+    render(e, 44032);
+    e.apply({ type: "record", on: false });
+    assert.equal(e.status().countIn, false);
+    assert.equal(e.status().tick, 0);
+    const out = onsets(render(e, 4096));
+    assert.ok(out.length === 1 && out[0].amp === 0.5 && out[0].at < BLOCK);
+  });
+
+  test("with output latency, a hit heard at the end of a sequence is recorded there, not in the next one", () => {
+    const p = project((p) => {
+      p.sequences[0].bars = 1;
+      p.sequences[1].bars = 1;
+    });
+    const e = engineFor(p);
+    e.apply({ type: "seqConfig", recOffset: 2048 });
+    e.apply({ type: "record", on: true });
+    e.apply({ type: "play" });
+    e.apply({ type: "selectSequence", index: 1 });
+    render(e, 88576);
+    assert.equal(e.status().sequence, 1);
+    e.apply({ type: "padDown", pad: 0, vel: 100 });
+    const [n] = notes(e.drain());
+    assert.equal(n.seq, 0);
+    assert.ok(Math.abs(n.tick - tick(88576 - 2048)) <= 1, `tick ${n.tick}`);
+  });
+
+  test("a quantized hit just before the loop end is stored on the downbeat without sounding twice", () => {
+    const p = project((p) => {
+      p.sequences[0].bars = 1;
+      p.recQuantize = true;
+      p.q = "1/16";
+    });
+    const e = engineFor(p);
+    e.apply({ type: "record", on: true });
+    e.apply({ type: "play" });
+    render(e, 87296);
+    e.apply({ type: "padDown", pad: 0, vel: 100 });
+    assert.equal(notes(e.drain())[0].tick, 0);
+    const out = onsets(render(e, 88200 * 2 - 87296 + 512));
+    assert.deepEqual(out.map((o) => o.at + 87296), [87296, 176400], "the live hit, then the next pass's downbeat");
   });
 });
 

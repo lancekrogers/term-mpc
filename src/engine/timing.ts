@@ -94,6 +94,17 @@ export function swingTick(t: number, q: number, swing: number, len = Infinity, t
   return base + (ph < q ? (ph * (q + s)) / q : q + s + ((ph - q) * (q - s)) / q);
 }
 
+/** The inverse of `swingTick`: where a hit heard at swung position `t` sits unswung. */
+export function unswingTick(t: number, q: number, swing: number, len = Infinity, triplet = false): number {
+  if (swing <= 50 || q <= 0 || triplet) return t;
+  const pair = 2 * q;
+  const base = Math.floor(t / pair) * pair;
+  if (base + pair > len) return t;
+  const s = ((swing - 50) / 50) * q;
+  const ph = t - base;
+  return base + (ph < q + s ? (ph * q) / (q + s) : q + ((ph - q - s) * q) / (q - s));
+}
+
 /** The pad field an automation parameter drives. */
 export function autoField(param: AutoParam): keyof Pad {
   return param === "volume" ? "volumeDb" : param;

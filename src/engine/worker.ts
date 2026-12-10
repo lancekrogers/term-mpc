@@ -28,7 +28,10 @@ post({ t: "ready", sink: sink.kind, pid: sink.pid, error: sink.error });
 
 port.on("message", (msg: ToWorker) => {
   if (msg.t === "cmd") {
-    engine.apply(msg.cmd);
+    // A bad command must not take the audio thread down with it.
+    try {
+      engine.apply(msg.cmd);
+    } catch {}
     return;
   }
   runner.stop();

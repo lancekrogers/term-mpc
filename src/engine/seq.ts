@@ -16,8 +16,10 @@ import {
   type Pad,
   type Project,
   type Sequence,
+  validSequence,
 } from "../model.ts";
 import type { EngineCommand, EngineEvent, Sequencer, SequencerState, TriggerSink } from "./engine.ts";
+import { insertSorted, RecordLog } from "./reclog.ts";
 import {
   autoField,
   DEFAULT_SEQ_CONFIG as DEFAULT_CONFIG,
@@ -26,41 +28,16 @@ import {
   sequenceTicks,
   swingTick,
   ticksPerFrame,
-  type SeqConfig,
-} from "./timing.ts";
-
-export {
-  autoField,
-  Click,
-  CLICK_HZ,
-  effectiveBpm,
-  seqConfigOf,
-  sequenceFrames,
-  sequenceTicks,
-  swingTick,
-  ticksPerFrame,
+  unswingTick,
   type SeqConfig,
 } from "./timing.ts";
 
 const isTriplet = (d: Division) => d.endsWith("T");
 const mod = (v: number, n: number) => ((v % n) + n) % n;
 
-function insertSorted<T extends { tick: number }>(list: T[], item: T): void {
-  let lo = 0;
-  let hi = list.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1;
-    if (list[mid].tick <= item.tick) lo = mid + 1;
-    else hi = mid;
-  }
-  list.splice(lo, 0, item);
-}
-
 function cloneSequence(s: Sequence): Sequence {
   return { bars: s.bars, bpm: s.bpm, events: s.events.slice(), automation: s.automation.slice() };
 }
-
-// ---------------------------------------------------------------------------
 
 /** What the sequencer needs from the engine it runs in. */
 export interface SeqHost {
@@ -89,7 +66,18 @@ interface HeldNote {
   ev: NoteEvent;
   seq: number;
   at: number;
+  /** Pass the note was heard in; it may replay once that pass is over. */
+  pass: number;
 }
+/** Where a live hit landed, judged at the frame the player heard it. */
+interface Heard {
+  tick: number;
+  seq: number;
+  len: number;
+  /** Heard in the pass the sequencer is playing now (not just before a wrap or the end of a count-in). */
+  now: boolean;
+}
+
 
 export class Seq implements Sequencer {
   private cfg: SeqConfig = { ...DEFAULT_CONFIG, timeSig: [4, 4], song: [] };
@@ -118,6 +106,12 @@ export class Seq implements Sequencer {
   private autoSched: AutoEvent[] | null = null;
   /** Events recorded during the current pass; they sound from the next pass on. */
   private fresh = new Set<object>();
+  /** Events recorded at the next pass's downbeat; they join `fresh` at the wrap. */
+  private carry = new Set<object>();
+  private pass = 0;
+  /** The boundary just crossed (wrap or end of count-in), for hits heard before it. */
+  private prev: { seq: number; len: number; endTick: number; tpf: number; frame: number } | null = null;
+  private log = new RecordLog();
   private offs: { pad: number; frame: number }[] = [];
   private held = new Map<number, HeldNote>();
   private repeatOn = false;
@@ -142,6 +136,7 @@ export class Seq implements Sequencer {
 
   setProject(p: Project): void {
     this.seqs = p.sequences.map(cloneSequence);
+    this.log.clear();
     const { echoHits, recOffset } = this.cfg;
     this.cfg = { ...seqConfigOf(p), echoHits, recOffset };
     this.base.clear();
@@ -169,9 +164,10 @@ export class Seq implements Sequencer {
         return true;
       case "setSequence": {
         const index = c.index as number;
-        const seq = c.sequence as Sequence | undefined;
-        if (!Number.isInteger(index) || index < 0 || index >= SEQUENCE_COUNT || !seq || !Array.isArray(seq.events)) return true;
-        this.seqs[index] = cloneSequence(seq);
+        if (!Number.isInteger(index) || index < 0 || index >= SEQUENCE_COUNT || typeof c.sequence !== "object" || !c.sequence) return true;
+        const seq = this.log.merge(index, validSequence(c.sequence, this.cfg.timeSig), c.seen);
+        for (const h of this.held.values()) if (h.seq === index) insertSorted(seq.events, h.ev);
+        this.seqs[index] = seq;
         if (index === this.cur) {
           this.invalidate();
           this.retempo();
@@ -313,6 +309,8 @@ export class Seq implements Sequencer {
       } else this.recording = true;
     }
     this.fresh.clear();
+    this.carry.clear();
+    this.prev = null;
     this.liveNow = [];
     this.liveLast = [];
     this.liveSeq = this.cur;
@@ -356,9 +354,15 @@ export class Seq implements Sequencer {
       if (!this.counting) this.recording = true;
       return;
     }
-    this.finishHeld(this.host.currentFrame);
+    const now = this.host.currentFrame;
+    this.finishHeld(now);
     this.recording = false;
-    this.counting = false;
+    if (this.counting) {
+      this.counting = false;
+      this.anchorTick = this.countEnd;
+      this.anchorFrame = now;
+      this.prev = null;
+    }
   }
 
   private locate(tick: number | undefined, delta: number | undefined): void {
@@ -373,14 +377,26 @@ export class Seq implements Sequencer {
     const target = mod(tick ?? this.tickAt(now) + (delta ?? 0), len);
     this.anchorTick = target;
     this.anchorFrame = now;
+    this.prev = null;
   }
 
   // ---- live input ----
 
-  /** Playhead tick of what the player is hearing now, or -1 during count-in / stopped. */
-  private liveTick(): number {
-    if (!this.playing || this.counting) return -1;
-    return mod(this.tickAt(this.host.currentFrame - this.cfg.recOffset), this.length());
+  /** Position of what the player is hearing now, or null during count-in / stopped. */
+  private heard(): Heard | null {
+    if (!this.playing || this.counting) return null;
+    const at = this.host.currentFrame - this.cfg.recOffset;
+    const p = this.prev;
+    if (p && at < p.frame) {
+      const tick = mod(p.endTick - (p.frame - at) * p.tpf, p.len);
+      return { tick: this.straight(tick, p.len), seq: p.seq, len: p.len, now: false };
+    }
+    const len = this.length();
+    return { tick: this.straight(mod(this.tickAt(at), len), len), seq: this.cur, len, now: true };
+  }
+  /** A live hit's tick with RT swing taken out, so playback (which swings again) puts it where it was played. */
+  private straight(t: number, len: number): number {
+    return unswingTick(t, divisionTicks(this.cfg.q), this.cfg.rtSwing, len, isTriplet(this.cfg.q));
   }
   private elapsedNow(): number {
     return this.elapsedBase + this.tickAt(this.host.currentFrame);
@@ -388,14 +404,15 @@ export class Seq implements Sequencer {
 
   padDown(pad: number, vel: number, slice: number | undefined): void {
     if (this.repeatOn) this.startRepeat(pad, vel, slice);
-    const t = this.liveTick();
-    if (t < 0) return;
+    const h = this.heard();
+    if (!h) return;
     if (!this.recording) {
-      this.liveNow.push(note(t, pad, vel, slice));
+      this.liveNow.push(note(h.tick, pad, vel, slice));
       return;
     }
     if (this.repeatOn) return;
-    this.recordNote(this.quantize(t), pad, vel, slice, true);
+    const q = this.cfg.recQuantize ? divisionTicks(this.cfg.q) : 1;
+    this.recordAt(h, Math.round(h.tick / q) * q, pad, vel, slice, true);
   }
 
   padUp(pad: number): void {
@@ -404,33 +421,52 @@ export class Seq implements Sequencer {
     if (held) this.finishNote(held, this.elapsedNow());
   }
 
-  private quantize(t: number): number {
-    const len = this.length();
-    if (!this.cfg.recQuantize) return mod(Math.round(t), len);
-    const q = divisionTicks(this.cfg.q);
-    return mod(Math.round(t / q) * q, len);
+  /**
+   * Records a live hit at `tick` (already rounded) of the pass it was heard in.
+   * Rounded up to the loop end it belongs to the next downbeat; when that
+   * downbeat is still ahead the sequencer must not play it on top of the hit.
+   */
+  private recordAt(h: Heard, tick: number, pad: number, vel: number, slice: number | undefined, live: boolean): void {
+    if (tick < h.len) {
+      this.recordNote(h.seq, tick, pad, vel, slice, live, h.now ? this.fresh : null, h.now ? this.pass : this.pass - 1);
+    } else if (h.now) this.recordNote(this.cur, 0, pad, vel, slice, live, this.carry, this.pass + 1);
+    else this.recordNote(this.cur, 0, pad, vel, slice, live, this.fresh, this.pass);
   }
 
-  private recordNote(tick: number, pad: number, vel: number, slice: number | undefined, live: boolean): void {
+  private recordNote(
+    index: number,
+    tick: number,
+    pad: number,
+    vel: number,
+    slice: number | undefined,
+    live: boolean,
+    hold: Set<object> | null,
+    pass: number,
+  ): void {
     const ev = note(tick, pad, vel, slice);
-    const seq = this.seqs[this.cur];
+    const seq = this.seqs[index];
     if (!seq) return;
     insertSorted(seq.events, ev);
-    this.fresh.add(ev);
-    this.sched = null;
+    hold?.add(ev);
+    if (index === this.cur) this.sched = null;
     if (live && this.host.pads[pad]?.noteOn) {
       const prev = this.held.get(pad);
       if (prev) this.finishNote(prev, this.elapsedNow());
-      this.held.set(pad, { ev, seq: this.cur, at: this.elapsedNow() });
+      this.fresh.add(ev);
+      this.held.set(pad, { ev, seq: index, at: this.elapsedNow(), pass });
       return;
     }
-    this.emitNote(this.cur, ev);
+    this.emitNote(index, ev);
   }
 
   private finishNote(h: HeldNote, elapsed: number): void {
     this.held.delete(h.ev.pad);
-    const len = this.seqs[h.seq] ? sequenceTicks(this.seqs[h.seq], this.cfg.timeSig) : this.length();
+    const seq = this.seqs[h.seq];
+    const len = seq ? sequenceTicks(seq, this.cfg.timeSig) : this.length();
     h.ev.dur = Math.max(1, Math.min(len, Math.round(elapsed - h.at)));
+    if (seq && !seq.events.includes(h.ev)) insertSorted(seq.events, h.ev);
+    if (h.pass !== this.pass) this.fresh.delete(h.ev);
+    if (h.seq === this.cur) this.sched = null;
     this.emitNote(h.seq, h.ev);
   }
 
@@ -440,6 +476,7 @@ export class Seq implements Sequencer {
   }
 
   private emitNote(seq: number, ev: NoteEvent): void {
+    const n = this.log.add(seq, { note: ev });
     this.host.emit({
       type: "note",
       seq,
@@ -448,36 +485,38 @@ export class Seq implements Sequencer {
       vel: ev.vel,
       dur: ev.dur,
       ...(ev.slice === undefined ? {} : { slice: ev.slice }),
+      n,
     });
   }
 
   private startRepeat(pad: number, vel: number, slice: number | undefined): void {
     const div = divisionTicks(this.repeatDiv);
     const r: Repeat = { vel, slice, next: 1, skipZero: false, freeFrame: this.host.currentFrame };
-    const t = this.liveTick();
-    if (t >= 0) {
-      const len = this.length();
-      const k0 = Math.round(t / div);
-      if (k0 * div >= len) {
+    const h = this.heard();
+    if (h) {
+      const k0 = Math.round(h.tick / div);
+      if (!h.now) r.next = Math.ceil(this.tickAt(this.host.currentFrame) / div);
+      else if (k0 * div >= h.len) {
         r.next = Number.MAX_SAFE_INTEGER;
         r.skipZero = true;
       } else r.next = k0 + 1;
-      if (this.recording) this.recordNote(mod(k0 * div, len), pad, vel, slice, false);
+      if (this.recording) this.recordAt(h, k0 * div, pad, vel, slice, false);
     }
     this.repeats.set(pad, r);
   }
 
   private automate(pad: number, param: AutoParam, value: number): void {
-    const t = this.liveTick();
-    if (t < 0 || !this.recording || !Number.isFinite(value) || !this.host.pads[pad] || !AUTO_PARAMS.includes(param)) return;
-    const seq = this.seqs[this.cur];
+    const h = this.heard();
+    if (!h || !this.recording || !Number.isFinite(value) || !this.host.pads[pad] || !AUTO_PARAMS.includes(param)) return;
+    const seq = this.seqs[h.seq];
     if (!seq) return;
-    const ev: AutoEvent = { tick: Math.round(t) % this.length(), pad, param, value };
+    const ev: AutoEvent = { tick: Math.round(h.tick) % h.len, pad, param, value };
     insertSorted(seq.automation, ev);
-    this.fresh.add(ev);
-    this.autoSched = null;
+    if (h.now) this.fresh.add(ev);
+    if (h.seq === this.cur) this.autoSched = null;
     this.base.delete(`${pad}:${autoField(param)}`);
-    this.host.emit({ type: "auto", seq: this.cur, tick: ev.tick, pad, param, value });
+    const n = this.log.add(h.seq, { auto: ev });
+    this.host.emit({ type: "auto", seq: h.seq, tick: ev.tick, pad, param, value, n });
   }
 
   private recall(): void {
@@ -490,7 +529,7 @@ export class Seq implements Sequencer {
       const tick = mod(this.cfg.recQuantize ? Math.round(hit.tick / q) * q : Math.round(hit.tick), len);
       const ev = { ...hit, tick };
       insertSorted(seq.events, ev);
-      this.fresh.add(ev);
+      if (take === this.liveNow) this.fresh.add(ev);
       this.emitNote(this.liveSeq, ev);
     }
     if (this.liveSeq === this.cur) this.sched = null;
@@ -539,6 +578,12 @@ export class Seq implements Sequencer {
       if (this.counting) {
         this.counting = false;
         this.recording = true;
+        this.prev = { seq: this.cur, len, endTick: this.countEnd, tpf: this.tpf, frame: at };
+        const div = divisionTicks(this.repeatDiv);
+        for (const r of this.repeats.values()) {
+          r.next = Math.ceil(this.countEnd / div);
+          r.skipZero = false;
+        }
         f = at;
         continue;
       }
@@ -562,7 +607,7 @@ export class Seq implements Sequencer {
 
   private clickOn(): boolean {
     const m = this.cfg.metronome;
-    return m === "on" || (m === "record" && (this.recording || this.counting));
+    return this.counting || m === "on" || (m === "record" && this.recording);
   }
 
   private schedule(): Scheduled[] {
@@ -658,7 +703,10 @@ export class Seq implements Sequencer {
     });
     if (removed.size === 0) return;
     this.sched = null;
-    for (const [pad, ticks] of removed) this.host.emit({ type: "erase", seq: this.cur, pad, ticks });
+    for (const [pad, ticks] of removed) {
+      const n = this.log.add(this.cur, { erase: { pad, ticks } });
+      this.host.emit({ type: "erase", seq: this.cur, pad, ticks, n });
+    }
   }
 
   private playRepeat(tA: number, tB: number, start: number, out: TriggerSink): void {
@@ -672,7 +720,7 @@ export class Seq implements Sequencer {
         if (eff >= tB) break;
         if (eff < tA) continue;
         this.fire(this.offset(eff, start), pad, r.vel, r.slice, out);
-        if (this.recording) this.recordNote(g, pad, r.vel, r.slice, false);
+        if (this.recording) this.recordNote(this.cur, g, pad, r.vel, r.slice, false, this.fresh, this.pass);
       }
     }
   }
@@ -691,8 +739,13 @@ export class Seq implements Sequencer {
 
   /** Loop end at `frame`: overdub continues, queued sequences and songs advance. False if playback stopped. */
   private wrap(frame: number): boolean {
-    this.elapsedBase += this.length();
-    this.fresh.clear();
+    const len = this.length();
+    this.prev = { seq: this.cur, len, endTick: len, tpf: this.tpf, frame };
+    this.elapsedBase += len;
+    this.pass++;
+    this.fresh = this.carry;
+    this.carry = new Set();
+    for (const h of this.held.values()) this.fresh.add(h.ev);
     this.liveLast = this.liveNow;
     this.liveNow = [];
     let next = this.cur;

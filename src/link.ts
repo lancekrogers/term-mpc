@@ -8,7 +8,7 @@ import { playFile, triggerSample, type PadSound } from "./audio.ts";
 import type { EngineCommand, EngineEvent } from "./engine/engine.ts";
 import { EngineHost, type HostOptions, type HostStatus } from "./engine/host.ts";
 import { exportSong, renderInWorker, type Progress, type RenderOptions, type RenderResult } from "./engine/render.ts";
-import { seqConfigOf } from "./engine/seq.ts";
+import { seqConfigOf } from "./engine/timing.ts";
 import { SR } from "./engine/dsp.ts";
 import {
   dbToGain,
@@ -82,6 +82,8 @@ export class EngineLink {
   private loading = new Set<string>();
   private padKeys: string[] = [];
   private seqKeys: string[] = [];
+  /** Serial of the last recorded edit applied from the engine, sent with each sequence. */
+  private seen = 0;
   private kit = "";
   private transportKey = "";
   private knobPads = "";
@@ -134,6 +136,10 @@ export class EngineLink {
           this.afplayHit(project, e.pad, e.vel, e.slice);
         } else if (ev.type === "click") this.onClick((ev as { accent: boolean }).accent);
       }
+    }
+    for (const ev of events) {
+      const n = (ev as { n?: unknown }).n;
+      if (typeof n === "number" && n > this.seen) this.seen = n;
     }
     const changed = applyEngineEvents(project, events);
     // The engine already has these edits: record them as sent so they are not echoed back.
@@ -203,7 +209,7 @@ export class EngineLink {
       const key = JSON.stringify(seq);
       if (key === this.seqKeys[i]) return;
       this.seqKeys[i] = key;
-      host.send({ type: "setSequence", index: i, sequence: seq });
+      host.send({ type: "setSequence", index: i, sequence: seq, seen: this.seen });
     });
     if (transport !== this.transportKey) {
       this.transportKey = transport;
