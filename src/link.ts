@@ -8,6 +8,7 @@ import { playFile, triggerSample, type PadSound } from "./audio.ts";
 import type { EngineCommand, EngineEvent } from "./engine/engine.ts";
 import { EngineHost, type HostOptions, type HostStatus } from "./engine/host.ts";
 import { exportSong, renderInWorker, type Progress, type RenderOptions, type RenderResult } from "./engine/render.ts";
+import { recConfigOf, type RecStop } from "./engine/record.ts";
 import { seqConfigOf } from "./engine/timing.ts";
 import { SR } from "./engine/dsp.ts";
 import {
@@ -21,7 +22,11 @@ import {
   type Pad,
   type Project,
 } from "./model.ts";
+import { envInt } from "./proc.ts";
 import { loadWav, type Sample } from "./wav.ts";
+
+/** Free Sample Record takes stop here unless raised. */
+const MAX_REC_SECONDS = envInt("TERM_MPC_MAX_REC_SEC", 30);
 
 export interface LinkOptions extends HostOptions {
   /** Project files' relative paths resolve against this directory. */
@@ -88,6 +93,8 @@ export class EngineLink {
   private transportKey = "";
   private knobPads = "";
   private recOffset = -1;
+  private recKey = "";
+  private recFocus = false;
   /** The project the last sync saw; drained engine events are applied to it. */
   private project: Project | null = null;
   /** Decoded audio by library id, for offline renders. */
@@ -204,8 +211,10 @@ export class EngineLink {
       this.kit = kit;
       this.transportKey = transport;
       this.knobPads = JSON.stringify(project.knobFx.pads);
+      this.sendRecConfig(project, true);
       return;
     }
+    this.sendRecConfig(project, false);
     project.sequences.forEach((seq, i) => {
       const key = JSON.stringify(seq);
       if (key === this.seqKeys[i]) return;
@@ -374,6 +383,54 @@ export class EngineLink {
   /** SHIFT+SEQ RECORD: the last loop's pad hits become events. */
   recall(): void {
     this.sendTransport({ type: "seqRecall" });
+  }
+
+  // ---- Sample Record (engine/record.ts) ----
+
+  private sendRecConfig(project: Project, force: boolean): void {
+    const cfg = recConfigOf(project, this.recFocus, MAX_REC_SECONDS);
+    const key = JSON.stringify(cfg);
+    if (!force && key === this.recKey) return;
+    this.recKey = key;
+    this.host?.send({ type: "recConfig", ...cfg });
+  }
+  /** Sample Record is on screen or not (Monitor Auto listens only while it is). */
+  setRecFocus(focused: boolean): void {
+    this.recFocus = focused;
+    if (this.project) this.sendRecConfig(this.project, false);
+  }
+  /** Captured input (44.1 kHz stereo, see sampler.ts streamInput) for meters, Recall and takes. */
+  feedInput(l: Float32Array, r: Float32Array): void {
+    this.host?.send({ type: "input", l, r });
+  }
+  /** A pad tap in Sample Record: starts a take, stops it (same pad) or drops a chop point (another pad). */
+  recPad(pad: number): void {
+    this.host?.send({ type: "recPad", pad });
+  }
+  recStop(how: RecStop = "stop"): void {
+    this.host?.send({ type: "recStop", how });
+  }
+  recCancel(): void {
+    this.host?.send({ type: "recCancel" });
+  }
+  /** SHIFT+SAMPLE RECORD: the source's last 25 s arrive as a `capture` event for `pad`. */
+  sampleRecall(pad: number): void {
+    this.host?.send({ type: "sampleRecall", pad });
+  }
+  /** Manual chop: PAD 1 plays the pad's sample; each later tap reports a `chopMark` point. */
+  chopPlay(pad: number): void {
+    this.host?.send({ type: "chopPlay", pad });
+  }
+  chopMark(): void {
+    this.host?.send({ type: "chopMark", latency: Math.max(0, this.recOffset) });
+  }
+  /** Puts audio already in memory (a take, an edit) into the engine and the render buffers. */
+  loadAudio(id: string, audio: Pick<Audio, "l" | "r">): void {
+    this.buffers.set(id, { l: audio.l, r: audio.r, frames: audio.l.length });
+    this.display.delete(id);
+    if (!this.host) return;
+    this.host.send({ type: "loadSample", id, l: audio.l, r: audio.r });
+    this.loaded.add(id);
   }
 
   /** Renders a sequence or the song in a worker with the loaded samples. */

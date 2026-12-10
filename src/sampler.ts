@@ -7,8 +7,9 @@
 // TTY, and some audio drivers block SIGINT/SIGTERM), which left processes
 // holding the device and truncated files. Both spawns also go through proc.ts
 // so quitting mid-record can never leave ffmpeg holding the device either.
-import { envInt, spawnWatched } from "./proc.ts";
+import { envInt, spawnResident, spawnWatched } from "./proc.ts";
 import { writeFileSync } from "node:fs";
+import { RESAMPLE_SOURCE } from "./engine/record.ts";
 
 const FFMPEG = process.env.TERM_MPC_FFMPEG ?? "ffmpeg";
 const SAMPLE_RATE = 44100;
@@ -212,5 +213,242 @@ export function startRecording(outPath: string, inputIndex: number, maxSeconds =
       return done.finally(() => clearTimeout(guard));
     },
     cancel: () => kill("SIGKILL"),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Sample Record sources
+// ---------------------------------------------------------------------------
+
+/** Device names that carry the computer's own output (virtual / loopback). */
+const SYSTEM_AUDIO_HINTS = ["eqmac", "background music", "loopback", "blackhole", "soundflower", "system audio"];
+
+/** The first loopback device, by preference order of the hints. */
+export function systemAudioDevice(devices: readonly AudioDevice[]): AudioDevice | null {
+  for (const hint of SYSTEM_AUDIO_HINTS) {
+    const hit = devices.find((d) => d.name.toLowerCase().includes(hint));
+    if (hit) return hit;
+  }
+  return null;
+}
+
+export interface InputSource {
+  label: string;
+  /** What `project.record.source` holds: a device name, or RESAMPLE_SOURCE. */
+  source: string;
+  /** avfoundation index to stream from; -1 for Resample. */
+  index: number;
+  kind: "device" | "system" | "resample";
+}
+
+/** K1 Source: the macOS inputs, the system-audio shortcut (when a loopback device exists) and Resample. */
+export function inputSources(devices: readonly AudioDevice[]): InputSource[] {
+  const out: InputSource[] = devices.map((d) => ({ label: d.name, source: d.name, index: d.index, kind: "device" }));
+  const system = systemAudioDevice(devices);
+  if (system) out.unshift({ label: `SYSTEM AUDIO (${system.name})`, source: system.name, index: system.index, kind: "system" });
+  out.push({ label: "RESAMPLE", source: RESAMPLE_SOURCE, index: -1, kind: "resample" });
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// Streaming input for the engine (Sample Record, Recall, meters). The device
+// runs at its native rate; the rate is measured as for startRecording and
+// the audio is resampled to 44.1 kHz stereo before it reaches the engine.
+// ---------------------------------------------------------------------------
+
+/** Measure for this long before trusting a rate; audio is held until then. */
+const MEASURE_MS = 750;
+
+/**
+ * Splits f32le stereo bytes into channels, carrying a partial frame to the
+ * next chunk. A right channel that is exactly silent is a mono device (the
+ * pan filter leaves it empty): it mirrors the left.
+ */
+export class StereoDecoder {
+  private carry = Buffer.alloc(0);
+
+  push(chunk: Buffer): { l: Float32Array; r: Float32Array } {
+    const buf = this.carry.length > 0 ? Buffer.concat([this.carry, chunk]) : chunk;
+    const frames = Math.floor(buf.length / 8);
+    this.carry = Buffer.from(buf.subarray(frames * 8));
+    const l = new Float32Array(frames);
+    const r = new Float32Array(frames);
+    let right = false;
+    for (let f = 0; f < frames; f++) {
+      l[f] = buf.readFloatLE(f * 8);
+      r[f] = buf.readFloatLE(f * 8 + 4);
+      if (r[f] !== 0) right = true;
+    }
+    if (!right) r.set(l);
+    return { l, r };
+  }
+}
+
+/** The device's rate from frames received over wall-clock time; the first chunk only starts the clock. */
+export class RateMeter {
+  private firstAt = -1;
+  private frames = 0;
+  rate: number | null = null;
+
+  add(frames: number, nowMs: number): number | null {
+    if (this.firstAt < 0) {
+      this.firstAt = nowMs;
+      return this.rate;
+    }
+    this.frames += frames;
+    const span = nowMs - this.firstAt;
+    if (span >= MEASURE_MS) this.rate = estimateRate(this.frames, span / 1000);
+    return this.rate;
+  }
+}
+
+/** Streaming cubic resampler to 44.1 kHz; keeps its position and history across chunks. */
+export class StreamResampler {
+  private histL = new Float32Array(0);
+  private histR = new Float32Array(0);
+  private pos = 0;
+
+  process(l: Float32Array, r: Float32Array, fromRate: number): { l: Float32Array; r: Float32Array } {
+    if (fromRate === SAMPLE_RATE && this.histL.length === 0) return { l, r };
+    const bl = join(this.histL, l);
+    const br = join(this.histR, r);
+    const step = fromRate / SAMPLE_RATE;
+    // Every output needs its two right neighbours; the rest waits for the next chunk.
+    const room = bl.length - 3 - this.pos;
+    const count = room >= 0 ? Math.floor(room / step) + 1 : 0;
+    const outL = new Float32Array(count);
+    const outR = new Float32Array(count);
+    let pos = this.pos;
+    for (let i = 0; i < count; i++, pos += step) {
+      outL[i] = cubic(bl, pos);
+      outR[i] = cubic(br, pos);
+    }
+    // Keep one sample before the next position for the cubic's left neighbour.
+    const keep = Math.max(0, Math.floor(pos) - 1);
+    this.histL = bl.slice(keep);
+    this.histR = br.slice(keep);
+    this.pos = pos - keep;
+    return { l: outL, r: outR };
+  }
+}
+
+function join(a: Float32Array, b: Float32Array): Float32Array {
+  if (a.length === 0) return b;
+  const out = new Float32Array(a.length + b.length);
+  out.set(a);
+  out.set(b, a.length);
+  return out;
+}
+
+function cubic(buf: Float32Array, pos: number): number {
+  const i = Math.floor(pos);
+  const f = pos - i;
+  const xm1 = buf[Math.max(0, i - 1)];
+  const x0 = buf[i];
+  const x1 = buf[i + 1];
+  const x2 = buf[i + 2];
+  const c1 = 0.5 * (x1 - xm1);
+  const c2 = xm1 - 2.5 * x0 + 2 * x1 - 0.5 * x2;
+  const c3 = 0.5 * (x2 - xm1) + 1.5 * (x0 - x1);
+  return ((c3 * f + c2) * f + c1) * f + x0;
+}
+
+/**
+ * Turns raw capture chunks into 44.1 kHz stereo once the device rate is
+ * known. What arrived while measuring is dropped except the newest chunk:
+ * the engine pulls input in real time, so a held backlog would stay as latency.
+ */
+export class InputConverter {
+  private decoder = new StereoDecoder();
+  private meter = new RateMeter();
+  private resampler = new StreamResampler();
+  private held: { l: Float32Array; r: Float32Array }[] = [];
+
+  get rate(): number | null {
+    return this.meter.rate;
+  }
+
+  push(chunk: Buffer, nowMs: number): { l: Float32Array; r: Float32Array }[] {
+    const audio = this.decoder.push(chunk);
+    const rate = this.meter.add(audio.l.length, nowMs);
+    this.held.push(audio);
+    if (rate === null) return [];
+    const out = this.held.slice(-1).map((a) => this.resampler.process(a.l, a.r, rate)).filter((a) => a.l.length > 0);
+    this.held = [];
+    return out;
+  }
+}
+
+export interface InputStream {
+  /** The measured device rate, null until known. */
+  readonly rate: number | null;
+  stop(): void;
+}
+
+/**
+ * Streams avfoundation device `inputIndex` as 44.1 kHz stereo to `onAudio`
+ * until stopped. Nothing arrives for the first 750 ms (the rate is measured). Channels 1-2 of a multichannel device are used; a mono
+ * device plays on both sides.
+ */
+export function streamInput(
+  inputIndex: number,
+  onAudio: (l: Float32Array, r: Float32Array) => void,
+  onEnd: (error: string | null) => void = () => {},
+): InputStream {
+  const child = spawnResident(
+    FFMPEG,
+    [
+      "-hide_banner",
+      "-loglevel",
+      "error",
+      "-nostdin",
+      "-f",
+      "avfoundation",
+      "-i",
+      `:${inputIndex}`,
+      // Positional channels: unity gain for mono (right left empty) and for any channel count.
+      "-af",
+      "pan=stereo|c0=c0|c1=c1",
+      "-f",
+      "f32le",
+      "-",
+    ],
+    { stdio: ["ignore", "pipe", "pipe"] },
+  );
+  const converter = new InputConverter();
+  let stderr = "";
+  let stopped = false;
+  child.stdout?.on("data", (chunk: Buffer) => {
+    if (stopped) return;
+    for (const a of converter.push(chunk, performance.now())) onAudio(a.l, a.r);
+  });
+  child.stderr?.on("data", (chunk) => {
+    stderr = (stderr + String(chunk)).slice(-4000);
+  });
+  let ended = false;
+  const end = (error: string | null) => {
+    if (ended) return;
+    ended = true;
+    onEnd(error);
+  };
+  child.on("error", (err) => end(err.message));
+  child.on("close", (code) => {
+    const tail = stderr.trim().split("\n").filter(Boolean).slice(-2).join(" ");
+    end(stopped ? null : tail || `ffmpeg exit ${code}`);
+  });
+  return {
+    get rate() {
+      return converter.rate;
+    },
+    stop: () => {
+      stopped = true;
+      try {
+        child.kill("SIGKILL");
+      } catch {
+        /* already gone */
+      }
+      // As in startRecording: a blocked driver may ignore SIGKILL; closing the pipe ends it.
+      setTimeout(() => child.stdout?.destroy(), 500).unref?.();
+    },
   };
 }

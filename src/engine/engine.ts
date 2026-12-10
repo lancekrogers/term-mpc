@@ -15,6 +15,7 @@ import {
   type Project,
 } from "../model.ts";
 import { dbToGain, SR } from "./dsp.ts";
+import type { RecStatus } from "./record.ts";
 import { Seq } from "./seq.ts";
 import { autoField, Click } from "./timing.ts";
 import { timeStretch } from "./stretch.ts";
@@ -87,6 +88,8 @@ export interface EngineStatus {
   seqRecall: boolean;
   /** `id` of the last transport command the sequencer applied (commands may carry one). */
   cmdId: number;
+  /** Sample Record state, when a recorder is installed. */
+  rec?: RecStatus;
 }
 
 export type EngineEvent =
@@ -203,6 +206,7 @@ export class Engine {
   private events: EngineEvent[] = [];
   private warpCache: WarpRender[] = [];
   recallSeconds = 0;
+  recStatus: (() => RecStatus) | null = null;
 
   private dryL = new Float32Array(MAX_BLOCK);
   private dryR = new Float32Array(MAX_BLOCK);
@@ -458,6 +462,7 @@ export class Engine {
       voices,
       recall: this.recallSeconds,
     };
+    if (this.recStatus) out.rec = this.recStatus();
     this.peakL = this.peakR = this.inputPeak = 0;
     return out;
   }
@@ -555,8 +560,10 @@ export class Engine {
     }
 
     const frames = buf.l.length;
-    let s = Math.floor(Math.min(params.start, params.end) * frames);
-    let e = Math.ceil(Math.max(params.start, params.end) * frames);
+    const winS = Math.floor(Math.min(params.start, params.end) * frames);
+    const winE = Math.ceil(Math.max(params.start, params.end) * frames);
+    let s = winS;
+    let e = winE;
     let loopStart = params.loopLock ? s : Math.floor(params.loopPoint * frames);
     const points = params.chop.points;
     if (slice >= 0 && slice < points.length) {
@@ -571,17 +578,19 @@ export class Engine {
     let rate = Math.pow(2, (params.semi + semiOffset + params.fine / 100) / 12);
     let l = buf.l;
     let r = buf.r;
-    const factor = this.warpFactor(params, e - s);
+    // Warp follows the whole window, so every slice gets the same ratio and shares one render.
+    const factor = this.warpFactor(params, winE - winS);
     if (Math.abs(factor - 1) > 1e-4) {
       if (params.warpMode === "pitch") {
         rate = Math.pow(2, semiOffset / 12) / factor;
       } else {
-        const w = this.warped(params.sample, buf, s, e, factor);
+        const w = this.warped(params.sample, buf, winS, winE, factor);
         l = w.l;
         r = w.r;
-        loopStart = Math.round((Math.min(Math.max(loopStart, s), e) - s) * factor);
-        s = 0;
-        e = l.length;
+        const at = (x: number) => Math.min(l.length, Math.round((x - winS) * factor));
+        loopStart = at(Math.min(Math.max(loopStart, s), e));
+        s = at(s);
+        e = at(e);
       }
     }
 

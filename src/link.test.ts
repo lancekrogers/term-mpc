@@ -255,3 +255,42 @@ test("padSound maps the pad onto afplay's controls", () => {
   assert.ok(Math.abs(slice.start - 0.4) < 1e-9 && Math.abs(slice.end - 0.6) < 1e-9);
   assert.equal(padSound({ ...defaultPad() }).filter, 1, "filter off is fully open");
 });
+
+test("Sample Record through the link: settings, monitor, a take and Recall", async () => {
+  const link = await started();
+  const events: { type: string; [k: string]: unknown }[] = [];
+  link.host!.onEvents((evs) => events.push(...evs));
+  const p = newProject("rec");
+  p.record.monitor = "auto";
+  link.sync(p);
+  const feed = (n: number, v: number) => {
+    const l = new Float32Array(n).fill(v);
+    link.feedInput(l, l.slice());
+    link.host!.render(n);
+  };
+  feed(1024, 0.2);
+  assert.equal(link.status!.rec?.monitoring, false, "Auto is silent until Sample Record has focus");
+  link.setRecFocus(true);
+  feed(1024, 0.2);
+  assert.equal(link.status!.rec?.monitoring, true);
+  assert.ok(link.status!.peakL > 0.19, "the input is monitored");
+
+  p.record.thresholdDb = -10;
+  link.sync(p);
+  link.recPad(4);
+  feed(1024, 0.2);
+  assert.equal(link.status!.rec?.state, "waiting", "the project's threshold reached the engine");
+  feed(1024, 0.5);
+  link.recStop("pad");
+  link.host!.render(256);
+  const take = events.find((e) => e.type === "capture" && e.kind === "record") as { pad: number; l: Float32Array } | undefined;
+  assert.ok(take);
+  assert.equal(take.pad, 4);
+  assert.equal(take.l.length, 1024);
+
+  link.sampleRecall(9);
+  link.host!.render(256);
+  const recall = events.find((e) => e.type === "capture" && e.kind === "recall") as { l: Float32Array } | undefined;
+  assert.equal(recall?.l.length, 4096);
+  await link.close();
+});
