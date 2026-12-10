@@ -28,7 +28,9 @@ npm run test:pty                                             # launch, quit and 
 TERM_MPC_SMOKE=1 node --experimental-strip-types src/app.ts  # headless smoke: drives every screen, prints the checks
 ```
 
-The smoke and the tests never open an audio device. To keep a smoke run away
+The smoke and the tests never open an audio device: they use the null sink, a
+fake helper or a fake `afplay`. The one test that builds and runs the real
+CoreAudio helper is skipped unless `TERM_MPC_TEST_NATIVE_SINK=1`. To keep a smoke run away
 from your own projects, point it at a scratch folder:
 
 ```sh

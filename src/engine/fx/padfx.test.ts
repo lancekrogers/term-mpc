@@ -305,6 +305,23 @@ describe("Compressor", () => {
     assert.ok(rms(out.l, SR) > 0.5 * rms(input.l, SR), "make-up keeps the level within 6 dB");
   });
 
+  test("Release sets how fast the level comes back after a loud passage", () => {
+    const loud = sine(200, 0.4, 0.9);
+    const input = new Float32Array(loud.length + Math.round(0.4 * SR));
+    input.set(loud);
+    input.set(sine(200, 0.4, 0.05), loud.length);
+    const after = (release: number) => {
+      const c = new Compressor();
+      c.set({ bypass: false, amount: 1, attack: 0, release });
+      const out = run(c, stereo(input)).l;
+      const at = loud.length + Math.round(0.03 * SR);
+      return rms(out, at, at + Math.round(0.05 * SR));
+    };
+    const fast = after(0);
+    const slow = after(1);
+    assert.ok(slow < fast * 0.8, `still held down with a slow release (${slow} vs ${fast})`);
+  });
+
   test("In Boost drives it harder; Attack lets transients through", () => {
     const input = stereo(drums(2, 0.3));
     const base = new Compressor();

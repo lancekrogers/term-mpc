@@ -19,15 +19,17 @@ Every row was checked against the guide text and the code. The cited test names 
 
 ## Count
 
-| Status | Rows |
-| --- | --- |
-| done | 200 |
-| approximated | 33 |
-| not possible in a terminal | 0 |
-| missing | 0 |
-| **total** | **233** |
+| Status | Acceptance rows | Features chapter rows |
+| --- | --- | --- |
+| done | 200 | 22 |
+| approximated | 33 | 8 |
+| not possible in a terminal | 0 | 6 |
+| missing | 0 | 2 |
+| **total** | **233** | **38** |
 
-Seven rows also carry an *unverified* note: P23, P28, P29, P33, P47, S25, S36. Two more items from the Features chapter are open. They are listed under "Open".
+A Features row is counted by its first status. A row such as ERASE (done) with COPY (approximated) also appears among the acceptance rows, where each part has its own status.
+
+7 acceptance rows also carry an *unverified* note: P23, P28, P29, P33, P47, S25, S36. The two missing Features items are listed under "Open".
 
 ## Features chapter, control by control (guide pp.15-23)
 
@@ -46,7 +48,7 @@ Every numbered control and every SHIFT function printed on the panel, with the r
 | 13 | MAIN VOLUME | output level | — | **done**: `]`/`[`, drag, wheel; smoke `extras` (a click on the slider, chassis layout) |
 | 14 | Meters | output level; input level while recording | — | **approximated**: R6; smoke `meters` |
 | 15-16 | Speaker, Microphone | — | — | **not possible in a terminal**: the Mac's speaker and microphone are used as its output and inputs |
-| 17 | SHIFT | hold for secondary functions | — | **approximated**: tab arms it for the next control, shifted keys (`Z`, `!`, `Y` …) do it in one key, and it is held where releases are reported. The K/B labels switch to their SHIFT parameters while it is armed. No Shift icon on the display (open) |
+| 17 | SHIFT | hold for secondary functions | — | **approximated**: tab arms it for the next control, shifted keys (`Z`, `!`, `Y` …) do it in one key, and it is held where releases are reported. The K/B labels switch to their SHIFT parameters while it is armed. |
 | 18 | ENCODER | navigate, adjust, push | — | **done**: ←/→, ⏎, wheel; `bindings.test.ts` "the encoder, its push and -/+ work on every screen" |
 | 19 | -/+ | decrease/increase, list down/up | UNDO / REDO | **done**: S62, S63 |
 | 20 | B1-B3 | page and function buttons | per screen | **done**: every screen's buttons are in its row below |
@@ -84,7 +86,9 @@ Every numbered control and every SHIFT function printed on the panel, with the r
 | PAD 14 | | | TIME CORRECT | **done** S44-S51 |
 | PAD 15 | | | WARP | **done** P45 |
 | PAD 16 | | | PROJECT | **done** J2-J8; the microSD access it mentions is **not possible in a terminal** |
-| — | Button lights | bright = active, dim = available, off = unavailable | SHIFT lights its functions red | **approximated**: active buttons are drawn inverse and SHIFT lights its labels red. There is no "off" state for a button that does nothing in the current mode (open) |
+| — | Button lights | bright = active, dim = available, off = unavailable | SHIFT lights its functions red | **approximated**: active buttons are drawn inverse and SHIFT lights its labels red. There is no "off" state (next row) |
+| — | Unavailable buttons dark (p.23) | a button with no function in this mode is off | — | **missing**: see Open |
+| — | Shift icon (p.17) | shows that a page has SHIFT parameters | — | **missing**: see Open |
 
 ## Open
 
@@ -105,10 +109,10 @@ The automated checks use the null sink, synthetic input and a headless terminal.
 2. **Effect tone.**
    - Pad FX: with the Starter Beat playing (`p`), open Pad FX (F3) and hold pads 1-16 one at a time. Each should sound like its name in the guide's table.
    - Knob FX: open FX SELECT (tab, F4), load Reverb Large, LP Filter, Tape Delay, Bus Compressor and Vinyl, and turn K1-K3 on each.
-   - Compressor (tab, `A`): K3 Amount up should audibly squash the beat with no level jump when bypassed.
+   - Compressor (`A`): K3 Amount up should audibly squash the beat with no level jump when bypassed.
 3. **Time-stretch quality.**
    - Steps: on a drum loop pad, set Warp to 50 % and 200 % (TUNE page, K3), then to Seq at 90 and 140 BPM.
-   - Expect: no clicks or obvious flanging at the loop seam. Pitch mode (tab, `#`) should change pitch with the length.
+   - Expect: no clicks or obvious flanging at the loop seam. Pitch mode (`#`) should change pitch with the length.
 4. **Live input capture.**
    - Steps: in Sample Record (F9), set K1 to the built-in microphone, set the threshold to −40 dB and Monitor to Auto.
    - Then: tap pad 2, speak, and tap pad 2 again.
@@ -127,7 +131,7 @@ Row IDs: P = pads and Sample Mode, C = Chop, R = Sample Record, S = Sequence Mod
 | ID | Behaviour | Guide | Status | Proved by |
 | --- | --- | --- | --- | --- |
 | P1 | 8 pad banks A-H; PAD BANK cycles | p.19 | **done** | smoke `banks` |
-| P2 | SHIFT+PAD BANK goes back | p.19 | **done** | `src/ui/pads.test.ts` "PAD BANK steps banks, SHIFT+PAD BANK goes back, held PAD BANK + pad 1-8 jumps"; smoke `banks` |
+| P2 | SHIFT+PAD BANK goes back | p.19 | **done** | `src/ui/pads.test.ts` "PAD BANK steps banks, SHIFT+PAD BANK goes back, held PAD BANK + pad 1-8 jumps" |
 | P3 | Hold PAD BANK + pad 1-8 jumps | p.19 | **approximated**: a held key counts only where the terminal reports key releases (kitty); elsewhere a tap arms it for the next control or ~0.5 s, and the mouse can hold it | `src/ui/pads.test.ts` "PAD BANK steps banks, SHIFT+PAD BANK goes back, held PAD BANK + pad 1-8 jumps"; smoke `modifiers` |
 | P4 | B1 cycles Trim / Mix / Amp Env | p.25 | **done** | smoke `samplePages` |
 | P5 | B2 cycles Tune / Play | p.27 | **done** | smoke `samplePages` |
@@ -148,10 +152,10 @@ Row IDs: P = pads and Sample Mode, C = Chop, R = Sample Record, S = Sequence Mod
 | P20 | Filt Env: K1 Attack, K2 Decay/Release, K3 Depth, SHIFT+K2 Decay From | p.30 | **done** | `src/engine/engine.test.ts` "filter envelope opens the filter and decays back"; `src/engine/engine.test.ts` "filter envelope attack delays the opening"; smoke `samplePages` |
 | P21 | SHIFT+B1 Loop Lock | p.24 | **done** | `src/engine/engine.test.ts` "Loop with Loop Lock repeats from Start; unlocked from the loop point"; `src/model.test.ts` "defaults follow the guide"; smoke `sampleIcons` |
 | P22 | SHIFT+B2 Normalize | p.24 | **done** | `src/sampleedit.test.ts` "Normalize brings the peak between Start and End to 0 dB"; smoke `sampleEdits` |
-| P23 | Waveform with Start/End/Loop markers | p.25 | **done** | smoke `waveform`; unverified: drawn only; no check reads the S/E/L letters on the waveform |
-| P24 | Note On icon | p.32 | **done** | `src/ui/controls.test.ts` "Sample Mode shows the Note On and Reverse icons for the selected pad"; smoke `noteOn` |
+| P23 | Waveform with Start/End/Loop markers | p.25 | **done** | unverified: drawn only; no check reads the S/E/L letters on the waveform |
+| P24 | Note On icon | p.32 | **done** | `src/ui/controls.test.ts` "Sample Mode shows the Note On and Reverse icons for the selected pad" |
 | P25 | Loop icon | p.33 | **done** | smoke `sampleIcons` |
-| P26 | Reverse icon | p.33 | **done** | `src/ui/controls.test.ts` "Sample Mode shows the Note On and Reverse icons for the selected pad"; smoke `reverse` |
+| P26 | Reverse icon | p.33 | **done** | `src/ui/controls.test.ts` "Sample Mode shows the Note On and Reverse icons for the selected pad" |
 | P27 | 16 Levels icon | p.35 | **done** | smoke `sampleIcons` |
 | P28 | Muted pad's waveform greyed | p.34 | **done** | unverified: drawn colour only; no check reads the waveform colour of a muted pad |
 | P29 | Mix page shows volume and pan meters | p.25 | **done** | unverified: drawn only; no check reads the Mix page meters |
@@ -197,12 +201,12 @@ Row IDs: P = pads and Sample Mode, C = Chop, R = Sample Record, S = Sequence Mod
 | ID | Behaviour | Guide | Status | Proved by |
 | --- | --- | --- | --- | --- |
 | C1 | CHOP chops the selected pad between Start and End | p.31 | **done** | `src/chop.test.ts` "threshold chop works inside the Start/End window"; smoke `chop` |
-| C2 | Default chop type Threshold | p.22 | **done** | `src/model.test.ts` "defaults follow the guide"; `src/ui/controls.test.ts` "a new pad chops by Threshold"; smoke `chop` |
+| C2 | Default chop type Threshold | p.22 | **done** | `src/ui/controls.test.ts` "a new pad chops by Threshold" |
 | C3 | Pads play slices | p.31 | **done** | `src/engine/slice.test.ts` "a slice hit plays only that slice"; `src/engine/slice.test.ts` "slices follow the pad's Start/End, level and tune"; smoke `chop` |
 | C4 | Pads select a slice for editing | p.31 | **done** | smoke `chop` |
 | C5 | K1 slice Start | p.31 | **approximated**: on slice 1, K1 moves the pad's Start (no slice before it) | `src/chop.test.ts` "Manual taps add slices up to 16; Start/End stay between neighbours"; `src/ui/bindings.test.ts` "the encoder, its push and -/+ work on every screen"; smoke `chop` |
 | C6 | K2 slice End | p.31 | **done** | `src/chop.test.ts` "Manual taps add slices up to 16; Start/End stay between neighbours"; `src/ui/bindings.test.ts` "the encoder, its push and -/+ work on every screen" |
-| C7 | SHIFT+K1 Zoom: Start | p.31 | **done** | `src/ui/controls.test.ts` "CHOP: SHIFT+K1 and SHIFT+K2 zoom on the slice Start and End"; smoke `samplePages` |
+| C7 | SHIFT+K1 Zoom: Start | p.31 | **done** | `src/ui/controls.test.ts` "CHOP: SHIFT+K1 and SHIFT+K2 zoom on the slice Start and End" |
 | C8 | SHIFT+K2 Zoom: End | p.31 | **done** | `src/ui/controls.test.ts` "CHOP: SHIFT+K1 and SHIFT+K2 zoom on the slice Start and End" |
 | C9 | K3 chop type: Threshold | p.31 | **done** | `src/chop.test.ts` "8 clicks give 8 slices at the click positions (within 5 ms)"; smoke `extras` |
 | C10 | K3 chop type: Regions 4/8/16 | p.31 | **done** | `src/chop.test.ts` "regions 4/8/16"; smoke `chop` |
@@ -229,7 +233,7 @@ Row IDs: P = pads and Sample Mode, C = Chop, R = Sample Record, S = Sequence Mod
 | R3 | K3 Threshold -96..0 dB | p.38 | **done** | `src/engine/record.test.ts` "threshold auto-start begins on the first sample above the threshold"; `src/engine/record.test.ts` "threshold at -96 dB records from the tap, silence included"; `src/link.test.ts` "Sample Record through the link: settings, monitor, a take and Recall"; smoke `recordSettings` |
 | R4 | Threshold on-screen indicator | p.38 | **done** | `src/engine/record.test.ts` "the threshold indicator lights while the source is above it"; smoke `recordSettings` |
 | R5 | B1 Monitor Off/Auto/On | p.37 | **done** | `src/engine/record.test.ts` "Monitor Off/Auto/On and the Resample source"; `src/link.test.ts` "Sample Record through the link: settings, monitor, a take and Recall"; smoke `recordSettings` |
-| R6 | Input meters replace the output meters | p.17 | **approximated**: the chassis draws one IN meter in place of L/R; the compact console has no level meters | `src/ui/controls.test.ts` "the input meter replaces the output meters in Sample Record and Input Config only"; smoke `recordSettings` |
+| R6 | Input meters replace the output meters | p.17 | **approximated**: the chassis draws one IN meter in place of L/R; the compact console has no level meters | `src/ui/controls.test.ts` "the input meter replaces the output meters in Sample Record and Input Config only" |
 | R7 | Tap a pad to record | p.38 | **done** | `src/engine/record.test.ts` "threshold auto-start begins on the first sample above the threshold"; `src/ui/worker-ui.test.ts` "worker: a Sample Record take from synthetic input lands on its pad as a 24-bit WAV"; smoke `recordTake` |
 | R8 | Tap the pad again stops; stays in Sample Record | p.38 | **done** | `src/engine/record.test.ts` "threshold at -96 dB records from the tap, silence included"; `src/ui/worker-ui.test.ts` "worker: a Sample Record take from synthetic input lands on its pad as a 24-bit WAV"; smoke `recordTake` |
 | R9 | STOP stops; stays in Sample Record | p.38 | **done** | smoke `recordTake` |
@@ -249,7 +253,7 @@ Row IDs: P = pads and Sample Mode, C = Chop, R = Sample Record, S = Sequence Mod
 | ID | Behaviour | Guide | Status | Proved by |
 | --- | --- | --- | --- | --- |
 | S1 | SEQ: pads select sequences | p.40 | **done** | smoke `seqPads`; smoke `seq` |
-| S2 | Lit pad = sequence has events | p.40 | **done** | `src/ui/controls.test.ts` "Sequence pads with events are lit, empty ones grey"; smoke `seqPads` |
+| S2 | Lit pad = sequence has events | p.40 | **done** | `src/ui/controls.test.ts` "Sequence pads with events are lit, empty ones grey" |
 | S3 | Selecting while playing queues for the end of the current sequence | p.40 | **done** | `src/engine/seq.test.ts` "a sequence picked while playing waits for the end of the current one"; smoke `copy` |
 | S4 | Queued pad blinks | p.40 | **done** | smoke `queuedBlink` |
 | S5 | Sample/Seq: hold SEQ + SAMPLE keeps the Sequence display while pads play samples | p.40 | **approximated**: the two buttons are lit, not flashing; a held key counts only where the terminal reports key releases (kitty); elsewhere a tap arms it for the next control or ~0.5 s, and the mouse can hold it | smoke `sampleSeq` |
@@ -271,11 +275,11 @@ Row IDs: P = pads and Sample Mode, C = Chop, R = Sample Record, S = Sequence Mod
 | S21 | Reaching the end switches to overdub | p.41 | **done** | `src/engine/seq.test.ts` "SEQ RECORD arms; PLAY records hits with velocity at the playhead; reaching the end overdubs" |
 | S22 | SEQ RECORD again stops recording, keeps playing | p.41 | **done** | `src/engine/seq.test.ts` "SEQ RECORD while playing toggles recording and keeps playing; STOP ends both" |
 | S23 | STOP stops (recording and playback) | p.41 | **done** | `src/ui/worker-ui.test.ts` "worker: SEQ RECORD and PLAY record a pad hit into the sequence"; smoke `transport` |
-| S24 | Double STOP stops all audio | p.23 | **done** | `src/engine/engine.test.ts` "padUp releases only Note On pads; stopAll silences everything"; `src/link.test.ts` "sequences and transport settings are mirrored to the engine's sequencer"; `src/ui/controls.test.ts` "TAP TEMPO sets the tempo from the taps; a quick second STOP stops all audio" |
+| S24 | Double STOP stops all audio | p.23 | **done** | `src/engine/engine.test.ts` "padUp releases only Note On pads; stopAll silences everything"; `src/ui/controls.test.ts` "TAP TEMPO sets the tempo from the taps; a quick second STOP stops all audio" |
 | S25 | SHIFT+PLAY continues from the playhead | p.23 | **done** | `src/engine/seq.test.ts` "stop keeps the playhead; continue plays from it, PLAY from the start"; smoke `songScreens`; unverified: engine test only; SHIFT+PLAY on the Sequence screen is not driven from the UI |
 | S26 | Metronome Off/On/Record (SHIFT+TAP TEMPO) | p.40 | **done** | smoke `extras` |
 | S27 | Count-in (SHIFT+PAD 4) | p.40 | **approximated**: the count-in clicks even with the metronome Off | `src/engine/seq.test.ts` "one-bar count-in before recording, with the metronome audible" |
-| S28 | TAP TEMPO | p.19 | **done** | `src/ui/controls.test.ts` "TAP TEMPO sets the tempo from the taps; a quick second STOP stops all audio"; smoke `extras` |
+| S28 | TAP TEMPO | p.19 | **done** | `src/ui/controls.test.ts` "TAP TEMPO sets the tempo from the taps; a quick second STOP stops all audio" |
 | S29 | Hold TAP TEMPO + ENCODER for BPM | p.19 | **done** | smoke `bpm` |
 | S30 | ERASE held + pad while playing erases as the playhead passes | p.18 | **approximated**: held ERASE + held pad erases as the playhead passes only with key-release reports or the mouse; a tapped ERASE + pad while playing erases all of that pad's events at once | `src/engine/seq.test.ts` "hold ERASE erases a pad's events as the playhead passes, and reports it" |
 | S31 | Armed + pad erases the pad's events | p.41 | **done** | `src/model.test.ts` "erasePad, eraseRange, eraseSequence and eraseAutomation" |
@@ -358,7 +362,7 @@ Row IDs: P = pads and Sample Mode, C = Chop, R = Sample Record, S = Sequence Mod
 | E21 | K1-K3 control only the effect while Knob FX is on | p.51 | **done** | smoke `knobFx` |
 | E22 | SHIFT+PAD 5 opens Compressor | p.56 | **done** | smoke `placeholders`; smoke `compressor` |
 | E23 | K1 Attack 0.100-150 ms | p.56 | **done** | `src/engine/fx/padfx.test.ts` "In Boost drives it harder; Attack lets transients through" |
-| E24 | K2 Release 3.0-300 ms | p.56 | **done** | `src/engine/fx/padfx.test.ts` "Amount reduces the crest factor, with make-up gain"; `src/ui/controls.test.ts` "Compressor K2 sets Release; Flex Beat K3 sets Mix" |
+| E24 | K2 Release 3.0-300 ms | p.56 | **done** | `src/ui/controls.test.ts` "Compressor K2 sets Release; Flex Beat K3 sets Mix"; `src/engine/fx/padfx.test.ts` "Release sets how fast the level comes back after a loud passage" |
 | E25 | K3 Amount (threshold + ratio) | p.56 | **done** | `src/engine/fx/padfx.test.ts` "Amount reduces the crest factor, with make-up gain"; smoke `compressor` |
 | E26 | SHIFT+K3 In Boost | p.56 | **done** | `src/engine/fx/padfx.test.ts` "In Boost drives it harder; Attack lets transients through"; smoke `compressor` |
 | E27 | B1 Color | p.56 | **done** | `src/engine/fx/padfx.test.ts` "Color adds low end and changes the sound"; smoke `compressor` |

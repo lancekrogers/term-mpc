@@ -135,9 +135,9 @@ test("TAP TEMPO sets the tempo from the taps; a quick second STOP stops all audi
   const state = makeState();
   for (let i = 0; i < 4; i++) {
     pressControl(state, "taptempo");
-    t.mock.timers.tick(500);
+    t.mock.timers.tick(400);
   }
-  assert.strictEqual(state.project.bpm, 120);
+  assert.strictEqual(state.project.bpm, 150);
   pressControl(state, "stop");
   assert.doesNotMatch(state.status, /all audio/);
   t.mock.timers.tick(200);

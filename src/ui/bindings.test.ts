@@ -105,3 +105,13 @@ test("the README key tables match the binding table", () => {
     assert.ok(row, `${b.id}: no README row names ${names.join("/")} with ${all.map(shown).join(" ")}`);
   }
 });
+
+test("BACK (esc) from every screen lands on a registered screen and never throws", () => {
+  const registry = screens();
+  for (const id of Object.keys(registry)) {
+    const state = makeState();
+    state.mode = id as typeof state.mode;
+    assert.doesNotThrow(() => pressControl(state, "back"), id);
+    assert.ok(state.mode in registry, `${id} -> ${state.mode}`);
+  }
+});
