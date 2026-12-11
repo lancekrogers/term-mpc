@@ -84,6 +84,8 @@ export interface State extends ModHost {
   playChain: boolean;
   /** Armed, counting in or recording. */
   seqRecord: boolean;
+  /** The count-in bar is running: pad hits are not recorded yet. */
+  counting: boolean;
   /** 16th step under the playhead, -1 when stopped. */
   step: number;
   /** Engine frame of the last status mirrored into this state. */
@@ -140,6 +142,8 @@ export interface State extends ModHost {
   erasing: Set<number>;
   // onboarding + diagnostics
   intro: boolean;
+  /** Where the intro box was last drawn: a click outside it also reaches the panel. */
+  introRect: Rect | null;
   introSeen: boolean;
   audioError: string | null;
   /** The SAMPLE SELECT browser is open. */
@@ -149,7 +153,7 @@ export interface State extends ModHost {
   // effects screens and MIDI Config
   fx: FxUi;
   /** A sequence-record take: event counts when it was armed, and the status that reports it. */
-  take: { before: number[]; endedAt: number | null; lead: string; shown: string } | null;
+  take: { before: number[]; endedAt: number | null; lead: string; shown: string; again: boolean } | null;
   /** The first-song guide. */
   guide: GuideUi;
   /** Explain mode: controls describe themselves instead of acting; the last description. */
@@ -178,6 +182,7 @@ export function makeState(clock: () => number = () => performance.now()): State 
     playing: false,
     playChain: false,
     seqRecord: false,
+    counting: false,
     step: -1,
     statusFrame: -1,
     lastStop: 0,
@@ -214,6 +219,7 @@ export function makeState(clock: () => number = () => performance.now()): State 
     held: new Map(),
     erasing: new Set(),
     intro: false,
+    introRect: null,
     introSeen: false,
     audioError: null,
     browsing: false,

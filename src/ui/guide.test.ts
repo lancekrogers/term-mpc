@@ -13,7 +13,7 @@ const { makeState } = await import("./state.ts");
 const { view } = await import("./view.ts");
 const { guideSteps, guideCurrent, offerGuide, projectEmpty } = await import("./guide.ts");
 const { PROJECT_ROOT, libraryPath, shownPath } = await import("./ctx.ts");
-const { stopTransport, syncTransport, toggleSeqRecord } = await import("./transport.ts");
+const { stopTransport, syncTransport, toggleSeqRecord, play } = await import("./transport.ts");
 const { newProject } = await import("../model.ts");
 const { projectView } = await import("./screens/project.ts");
 const setScreenRegistry = await import("./screens/index.ts");
@@ -47,6 +47,62 @@ test("the intro closes on the first key and the key still plays its pad; esc onl
   assert.strictEqual(other.intro, false);
   assert.strictEqual(other.mode, "sample");
   assert.strictEqual(other.status, before);
+});
+
+test("a click that closes the intro also reaches the control under it when it lands outside the box", () => {
+  const click = (x: number, y: number) => ({ name: "mouse", text: "", base: "", ctrl: false, alt: false, shift: false, mouse: { x, y, action: "press", button: "left" } }) as Key;
+  const setup = () => {
+    const state = makeState();
+    state.intro = true;
+    state.introRect = { x: 10, y: 5, columns: 40, rows: 12 };
+    state.hits = [
+      { id: "seqrecord", rect: { x: 60, y: 2, columns: 6, rows: 2 } },
+      { id: "play", rect: { x: 20, y: 8, columns: 6, rows: 2 } },
+    ] as typeof state.hits;
+    return state;
+  };
+  const outside = setup();
+  handleKey(outside, click(61, 2));
+  assert.strictEqual(outside.intro, false);
+  assert.strictEqual(outside.seqRecord, true);
+  const inside = setup();
+  handleKey(inside, click(21, 8));
+  assert.strictEqual(inside.intro, false);
+  assert.strictEqual(inside.playing, false, "a click on the box only closes it");
+});
+
+test("armed and not playing, a pad hit still says the take is not recording yet", () => {
+  const state = makeState();
+  toggleSeqRecord(state);
+  assert.strictEqual(state.status, "● armed, not recording yet — space starts");
+  handleKey(state, char("x"));
+  assert.strictEqual(state.status, "● armed, not recording yet — space starts");
+  state.playing = true;
+  handleKey(state, char("x"));
+  assert.match(state.status, /^▸ pad A2/, "once recording, hits show their pad again");
+});
+
+test("during the count-in the status says hits are not recorded, and a pad hit keeps it", () => {
+  const state = makeState();
+  state.project.countIn = true;
+  toggleSeqRecord(state);
+  play(state, false);
+  assert.strictEqual(state.status, "count-in — recording starts on the next bar");
+  handleKey(state, char("x"));
+  assert.strictEqual(state.status, "count-in — recording starts on the next bar");
+  state.counting = false;
+  handleKey(state, char("x"));
+  assert.match(state.status, /^▸ pad A2/);
+});
+
+test("a take ended by STOP reminds that SEQ REC must be pressed again", () => {
+  const state = empty();
+  toggleSeqRecord(state);
+  state.playing = true;
+  state.project.sequences[0].events.push(note(240, 1));
+  stopTransport(state);
+  assert.strictEqual(state.status, "■ stop · 1 note recorded into SEQ 1 (1 in it) · re-arm SEQ REC");
+  assert.ok(state.status.length <= 67);
 });
 
 test("ctrl+g opens the lesson menu from the intro and from help; hiding the lesson is remembered", () => {
@@ -196,10 +252,10 @@ test("after a take the status says how many notes went into which sequence, and 
   state.playing = true;
   state.project.sequences[0].events.push(note(240, 1), note(480, 2));
   stopTransport(state);
-  assert.strictEqual(state.status, "■ stop · 2 notes recorded into SEQ 1 (3 in it)");
+  assert.strictEqual(state.status, "■ stop · 2 notes recorded into SEQ 1 (3 in it) · re-arm SEQ REC");
   state.project.sequences[0].events.push(note(720, 3));
   syncTransport(state, noFrame);
-  assert.strictEqual(state.status, "■ stop · 3 notes recorded into SEQ 1 (4 in it)");
+  assert.strictEqual(state.status, "■ stop · 3 notes recorded into SEQ 1 (4 in it) · re-arm SEQ REC");
   toggleSeqRecord(state);
   state.playing = true;
   toggleSeqRecord(state);

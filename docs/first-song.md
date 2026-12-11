@@ -80,7 +80,10 @@ current sequence's notes as lanes. Then:
 4. `.` stops.
 
 The status line says how many notes went in, for example `■ stop · 16 notes
-recorded into SEQ 1 (16 in it)`.
+recorded into SEQ 1 (16 in it) · re-arm SEQ REC`. STOP disarms recording, so
+press `ctrl+r` again before the next take. While armed but not playing, the
+status reads `armed, not recording yet`; with COUNT-IN on, hits during the
+count-in bar are not recorded.
 
 `9` (B3, REC QNT) turns Rec Quantize on, so your hits snap to the grid. K1
 (`y`/`h`) sets the length in bars, B1 opens the tempo, and K3 sets the swing.
