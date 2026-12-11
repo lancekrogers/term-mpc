@@ -28,6 +28,8 @@ also in the app under `ctrl+g`, which ticks every step off as you do it:
    undo, erase, quantize, swing
 3. [Chop a loop](docs/lessons/03-chop.md): slices across the pads, a trimmed
    slice, a new beat from them
+4. [Sample a sound](docs/lessons/04-sampling.md): SAMPLE REC from a microphone,
+   the threshold, trimming, saving it under a name
 
 `PARITY.md` goes through the user guide behaviour by behaviour: what matches,
 what is approximated and how, and what proves each one.

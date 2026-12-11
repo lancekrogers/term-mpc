@@ -45,6 +45,9 @@ export interface Lesson {
 }
 
 export const PAD_KEYS = "zxcvasdfqwer1234";
+/** Not bound to any control: they reach the lesson only. */
+export const SKIP_KEY = "ctrl+n";
+export const BACK_KEY = "ctrl+b";
 export const key = (id: string, i = 0) => keyLabel(BY_ID.get(id)?.keys[i] ?? "");
 export const shiftKey = (id: string, i = 0) => keyLabel(BY_ID.get(id)?.shiftKeys?.[i] ?? "");
 const turn = (id: string, up: boolean, shift = false) => {

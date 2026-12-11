@@ -5,13 +5,12 @@ import { type Frame, type Key, center, drawBox, paint, text } from "tui";
 import type { History, Project } from "../model.ts";
 import { WORKING } from "../projects.ts";
 import { LESSONS } from "./lessons/index.ts";
-import type { Ctx, Lesson, Step } from "./lessons/types.ts";
+import { BACK_KEY, SKIP_KEY, type Ctx, type Lesson, type Step } from "./lessons/types.ts";
 import { keyLabel, BY_ID } from "./bindings.ts";
 import { currentName, projectExists, saveAppSettings, saveAs, startNew } from "./session.ts";
 import { C, type State } from "./state.ts";
 
-export const SKIP_KEY = "ctrl+n";
-export const BACK_KEY = "ctrl+b";
+export { BACK_KEY, SKIP_KEY };
 export const navHint = () => `${keyLabel(BY_ID.get("guide")?.keys[0] ?? "")} menu ${keyLabel(SKIP_KEY)} skip ${keyLabel(BACK_KEY)} back`;
 
 export function lessonById(id: string): Lesson {

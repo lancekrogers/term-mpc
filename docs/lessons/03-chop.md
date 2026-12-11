@@ -56,4 +56,4 @@ Keys: `^W SEQ · space plays your beat · . stops`
 
 You chopped a loop and built a new beat from its slices.
 
-Previous: [Finger drumming](02-drums.md) · [All lessons](README.md)
+Previous: [Finger drumming](02-drums.md) · [All lessons](README.md) · Next: [Sample a sound](04-sampling.md)
