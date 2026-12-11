@@ -26,6 +26,8 @@ also in the app under `ctrl+g`, which ticks every step off as you do it:
 1. [First song](docs/lessons/01-first-song.md)
 2. [Finger drumming](docs/lessons/02-drums.md): metronome, count-in, overdub,
    undo, erase, quantize, swing
+3. [Chop a loop](docs/lessons/03-chop.md): slices across the pads, a trimmed
+   slice, a new beat from them
 
 `PARITY.md` goes through the user guide behaviour by behaviour: what matches,
 what is approximated and how, and what proves each one.

@@ -68,4 +68,4 @@ Keys: `in SEQ: i/k turns K3, RT SWING, to ~58% · space plays it`
 
 You recorded, overdubbed, undid, erased, quantized and swung a beat.
 
-Previous: [First song](01-first-song.md) · [All lessons](README.md)
+Previous: [First song](01-first-song.md) · [All lessons](README.md) · Next: [Chop a loop](03-chop.md)

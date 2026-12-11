@@ -10,3 +10,4 @@ A lesson starts in a new, empty project. The project you had open is kept: a sav
 | --- | --- | --- | --- |
 | 1 | [First song](01-first-song.md) | a kit, two patterns, a sample, SONG, a WAV | 7 |
 | 2 | [Finger drumming](02-drums.md) | metronome, count-in, overdub, quantize, swing | 9 |
+| 3 | [Chop a loop](03-chop.md) | slices across the pads, trimming, a new beat | 7 |

@@ -128,6 +128,8 @@ const chopType = list({
       s.status = "MANUAL: tap PAD 1 to play the sample, then tap pads to drop slice points";
       return;
     }
+    // Another type: PAD 1 plays slice 1 again, even after a later slice edit makes the chop Manual.
+    sui(s).manualArmed = false;
     chopNow(s, v);
   },
   fmt: (v) => TYPE_NAMES[v],
