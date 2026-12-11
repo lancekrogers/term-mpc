@@ -13,3 +13,4 @@ A lesson starts in a new, empty project. The project you had open is kept: a sav
 | 3 | [Chop a loop](03-chop.md) | slices across the pads, trimming, a new beat | 7 |
 | 4 | [Sample a sound](04-sampling.md) | SAMPLE REC, the input, threshold, trim, save | 6 |
 | 5 | [Shape a sound](05-shape.md) | tune, envelope, filter, effects, fader, 16 Levels | 8 |
+| 6 | [Build a song](06-song.md) | parts, mutes, mute groups, SONG, a WAV, resample | 8 |

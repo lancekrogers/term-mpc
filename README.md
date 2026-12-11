@@ -32,6 +32,8 @@ also in the app under `ctrl+g`, which ticks every step off as you do it:
    the threshold, trimming, saving it under a name
 5. [Shape a sound](docs/lessons/05-shape.md): tune, envelope, filter, Pad FX,
    Knob FX, the fader, 16 Levels
+6. [Build a song](docs/lessons/06-song.md): several sequences, mutes and mute
+   groups, SONG, a WAV, resampling a part to a pad
 
 `PARITY.md` goes through the user guide behaviour by behaviour: what matches,
 what is approximated and how, and what proves each one.

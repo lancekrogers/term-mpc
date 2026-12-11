@@ -62,4 +62,4 @@ Keys: `6 16 LEVELS · ^ TYPE until TUNE · play the pads · 6 off`
 
 You tuned, shaped, filtered and effected a sound, set its level and played it across 16 pads.
 
-Previous: [Sample a sound](04-sampling.md) · [All lessons](README.md)
+Previous: [Sample a sound](04-sampling.md) · [All lessons](README.md) · Next: [Build a song](06-song.md)

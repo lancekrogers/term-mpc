@@ -3,7 +3,8 @@ import { chop } from "./chop.ts";
 import { drums } from "./drums.ts";
 import { sampling } from "./sampling.ts";
 import { shape } from "./shape.ts";
+import { song } from "./song.ts";
 import { firstSong } from "./first-song.ts";
 import type { Lesson } from "./types.ts";
 
-export const LESSONS: Lesson[] = [firstSong, drums, chop, sampling, shape];
+export const LESSONS: Lesson[] = [firstSong, drums, chop, sampling, shape, song];
