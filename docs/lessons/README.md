@@ -12,3 +12,4 @@ A lesson starts in a new, empty project. The project you had open is kept: a sav
 | 2 | [Finger drumming](02-drums.md) | metronome, count-in, overdub, quantize, swing | 9 |
 | 3 | [Chop a loop](03-chop.md) | slices across the pads, trimming, a new beat | 7 |
 | 4 | [Sample a sound](04-sampling.md) | SAMPLE REC, the input, threshold, trim, save | 6 |
+| 5 | [Shape a sound](05-shape.md) | tune, envelope, filter, effects, fader, 16 Levels | 8 |

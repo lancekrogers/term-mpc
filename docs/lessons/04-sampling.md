@@ -50,4 +50,4 @@ Keys: `: SAVE SAMPLE (SHIFT+SAMPLE SELECT) · type a name · ⏎`
 
 Your own sound is on a pad and saved as a WAV under your name.
 
-Previous: [Chop a loop](03-chop.md) · [All lessons](README.md)
+Previous: [Chop a loop](03-chop.md) · [All lessons](README.md) · Next: [Shape a sound](05-shape.md)
