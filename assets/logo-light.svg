@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 200" width="520" height="200" role="img" aria-label="term-mpc">
+  <rect x="8" y="8" width="148" height="184" rx="16" fill="#161b22" stroke="#1f2328" stroke-width="2"/>
+  <path d="M26 22 l8 7 l-8 7" fill="none" stroke="#7ee787" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="41" y="21" width="10" height="16" rx="1.5" fill="#e6edf3"/>
+  <line x1="8" y1="48" x2="156" y2="48" stroke="#30363d" stroke-width="2"/>
+  <rect x="23.0" y="60" width="25" height="25" rx="5" fill="#30363d" stroke="#484f58" stroke-width="1.5"/>
+  <rect x="54.0" y="60" width="25" height="25" rx="5" fill="#30363d" stroke="#484f58" stroke-width="1.5"/>
+  <rect x="85.0" y="60" width="25" height="25" rx="5" fill="#30363d" stroke="#484f58" stroke-width="1.5"/>
+  <rect x="116.75" y="60.75" width="23.5" height="23.5" rx="5" fill="#30363d" stroke="#ff5f5f" stroke-width="2"/>
+  <rect x="23.0" y="91" width="25" height="25" rx="5" fill="#30363d" stroke="#484f58" stroke-width="1.5"/>
+  <rect x="54.0" y="91" width="25" height="25" rx="5" fill="#ff8700"/>
+  <rect x="85.0" y="91" width="25" height="25" rx="5" fill="#30363d" stroke="#484f58" stroke-width="1.5"/>
+  <rect x="116.0" y="91" width="25" height="25" rx="5" fill="#30363d" stroke="#484f58" stroke-width="1.5"/>
+  <rect x="23.75" y="122.75" width="23.5" height="23.5" rx="5" fill="#30363d" stroke="#00afff" stroke-width="2"/>
+  <rect x="54.0" y="122" width="25" height="25" rx="5" fill="#30363d" stroke="#484f58" stroke-width="1.5"/>
+  <rect x="86.0" y="123" width="23" height="23" rx="5" fill="#30363d" stroke="#ffd700" stroke-width="3"/>
+  <rect x="116.0" y="122" width="25" height="25" rx="5" fill="#30363d" stroke="#484f58" stroke-width="1.5"/>
+  <rect x="23.75" y="153.75" width="23.5" height="23.5" rx="5" fill="#30363d" stroke="#00afff" stroke-width="2"/>
+  <rect x="54.75" y="153.75" width="23.5" height="23.5" rx="5" fill="#30363d" stroke="#00afff" stroke-width="2"/>
+  <rect x="85.75" y="153.75" width="23.5" height="23.5" rx="5" fill="#30363d" stroke="#00afff" stroke-width="2"/>
+  <rect x="116.75" y="153.75" width="23.5" height="23.5" rx="5" fill="#30363d" stroke="#00afff" stroke-width="2"/>
+  <text x="184" y="122" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', 'Liberation Mono', monospace" font-size="64" font-weight="700" letter-spacing="-1"><tspan fill="#59636e">term-</tspan><tspan fill="#1f2328">mpc</tspan></text>
+</svg>
