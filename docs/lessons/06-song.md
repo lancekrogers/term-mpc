@@ -62,4 +62,4 @@ Keys: `E RESAMPLE (SHIFT+PAD 11) · 4 renders the sequence onto pad 16`
 
 You built, played, exported and resampled a song.
 
-Previous: [Shape a sound](05-shape.md) · [All lessons](README.md)
+Previous: [Shape a sound](05-shape.md) · [All lessons](README.md) · Next: [Projects](07-projects.md)
