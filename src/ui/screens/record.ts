@@ -4,7 +4,6 @@ import { type Key } from "tui";
 import { PADS_PER_BANK } from "../../model.ts";
 import { osOf } from "../../platform.ts";
 import { listAudioDevices, startRecording, SYSTEM_AUDIO_HINTS, systemAudioDevice, type AudioDevice } from "../../sampler.ts";
-import { loadWav } from "../../wav.ts";
 import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { RECORD_DIR, SAMPLE_DIR, SMOKE, link, rt } from "../ctx.ts";
@@ -108,7 +107,7 @@ export function testInput(state: State): void {
   const path = join(RECORD_DIR, `test-${Date.now()}.wav`);
   const tone = join(SAMPLE_DIR, "kick.wav");
   for (let i = 0; i < 5; i++) setTimeout(() => link.preview("__test", tone), i * 320);
-  const rec = startRecording(path, state.inputIndex, 5);
+  const rec = startRecording(path, state.inputIndex, 5, state.inputName);
   state.testing = true;
   const label = `[${state.inputIndex}] ${state.inputName || "input"}`;
   const sys = isSystemName(state.inputName);
@@ -116,8 +115,8 @@ export function testInput(state: State): void {
   setTimeout(() => {
     rec.stop().then((res) => {
       state.testing = false;
-      const w = res.ok ? loadWav(path) : null;
-      const peak = w ? Math.max(...w.peaks) : 0;
+      // The recording's own peak: loadWav's peaks are normalized for drawing.
+      const peak = res.ok ? (res.peak ?? 0) : 0;
       try {
         rmSync(path, { force: true });
       } catch {
@@ -125,6 +124,8 @@ export function testInput(state: State): void {
       }
       if (peak > 0.01) {
         state.status = `input test OK — ${label} heard it (peak ${peak.toFixed(2)})`;
+      } else if (!res.ok && res.error && res.error !== "no audio") {
+        state.status = `input test: ${label} failed — ${res.error.replace(/^no audio: /, "")}`;
       } else if (sys && osOf() === "linux") {
         state.status = `input test: ${label} is SILENT — pick the monitor of the output you are listening on (SHIFT+SAMPLE)`;
       } else if (sys) {

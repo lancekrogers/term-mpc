@@ -1,32 +1,39 @@
-// Audio input: records from a chosen input device with ffmpeg: avfoundation
-// on macOS, pulse on Linux (PipeWire's pulse server included). On Linux the
-// devices are the sources `pactl list short sources` lists; a sink's
-// ".monitor" source is the system-audio equivalent of a Mac loopback device.
+// Audio input: records from a chosen input device. On macOS the devices are
+// avfoundation's list and capture runs through native/capture.c, a CoreAudio
+// helper that opens the device by name and reports its rate; ffmpeg's
+// avfoundation input is only the fallback when the helper cannot be built,
+// because it drops whole device buffers (about a tenth of the audio from a
+// 48 kHz device). On Linux ffmpeg captures pulse sources (PipeWire's pulse
+// server included): the sources `pactl list short sources` lists, where a
+// sink's ".monitor" source is the system-audio equivalent of a Mac loopback.
 //
-// ffmpeg streams raw PCM to stdout and we keep it in memory; stopping kills the
-// process and writes a correct WAV ourselves. That is deliberate: writing to a
-// file and stopping ffmpeg with `q`/signals proved unreliable (stdin isn't a
-// TTY, and some audio drivers block SIGINT/SIGTERM), which left processes
-// holding the device and truncated files. Both spawns also go through proc.ts
-// so quitting mid-record can never leave ffmpeg holding the device either.
+// The capture streams raw PCM to stdout and we keep it in memory; stopping
+// kills the process and writes a correct WAV ourselves. That is deliberate:
+// writing to a file and stopping ffmpeg with `q`/signals proved unreliable
+// (stdin isn't a TTY, and some audio drivers block SIGINT/SIGTERM), which left
+// processes holding the device and truncated files. Every spawn goes through
+// proc.ts so quitting mid-record can never leave a capture holding the device.
 import { captureInput, osOf, type Os } from "./platform.ts";
 import { envInt, spawnResident, spawnWatched } from "./proc.ts";
 import { writeFileSync } from "node:fs";
+import type { ChildProcess, SpawnOptions } from "node:child_process";
 import { RESAMPLE_SOURCE } from "./engine/record.ts";
+import { buildNativeAsync } from "./engine/sink.ts";
 
 const FFMPEG = process.env.TERM_MPC_FFMPEG ?? "ffmpeg";
 const SAMPLE_RATE = 44100;
 const CHANNELS = 1;
 const BYTES_PER_SAMPLE = 2;
 const COMMON_RATES = [8000, 11025, 16000, 22050, 32000, 44100, 48000, 88200, 96000, 192000];
+/** A recording never holds more than `seconds` at this rate, whatever the capture claims. */
+const MAX_RATE = 192000;
 
 /**
- * The device's true sample rate, derived from the samples actually captured over
- * wall-clock time. avfoundation can misreport a device's rate (e.g. the Studio
- * Display Microphone claims 96 kHz but runs ~44.1 kHz); forcing `-ar` against a
- * wrong rate resamples with a low-pass at the wrong frequency, which both muffles
- * the audio and halves its length. So we capture at the native rate and label the
- * file with the rate we measured, snapping to the nearest common rate.
+ * The rate of an ffmpeg capture, from the samples received over wall-clock
+ * time, snapped to the nearest common rate. Only ffmpeg's captures need it:
+ * the native helper reports the device's rate. Where avfoundation drops
+ * buffers this measures what arrived, so a recording keeps its length but
+ * plays slightly flat and with gaps.
  */
 function estimateRate(samples: number, spanSec: number): number {
   if (spanSec < 0.12) return SAMPLE_RATE;
@@ -42,6 +49,8 @@ function estimateRate(samples: number, spanSec: number): number {
   }
   return bestErr <= 0.06 ? best : Math.round(est / 50) * 50;
 }
+/** An input stream runs until stopped unless this caps it (seconds): for tests. */
+const STREAM_MAX_SEC = envInt("TERM_MPC_CAPTURE_MAX_SEC", 0);
 /** Listing devices is quick; a wedged probe dies and reports "none". */
 const PROBE_STUCK_MS = envInt("TERM_MPC_PROBE_STUCK_MS", 15000);
 
@@ -54,8 +63,10 @@ export interface RecordResult {
   ok: boolean;
   error?: string;
   bytes?: number;
-  /** The sample rate we wrote the WAV at (measured from the capture). */
+  /** The sample rate we wrote the WAV at (reported by the helper, else measured). */
   rate?: number;
+  /** The loudest sample, 0..1. */
+  peak?: number;
 }
 
 export interface Recording {
@@ -118,6 +129,8 @@ export function deviceInput(index: number, os: Os = osOf()): string[] | string {
 /** The input devices, in device order: avfoundation on macOS, pulse sources on Linux. */
 export function listAudioDevices(os: Os = osOf()): Promise<AudioDevice[]> {
   if (os === "linux") return listPulseSources();
+  // A capture usually follows a listing: have its helper ready by then.
+  void captureHelper(os);
   return new Promise((resolve) => {
     const child = spawnWatched(PROBE_STUCK_MS, FFMPEG, ["-hide_banner", "-f", "avfoundation", "-list_devices", "true", "-i", ""], {
       stdio: ["ignore", "ignore", "pipe"],
@@ -148,6 +161,27 @@ export function listAudioDevices(os: Os = osOf()): Promise<AudioDevice[]> {
   });
 }
 
+/** The system's default input, by name, without opening it: the helper's `--default` on macOS, pactl's default source on Linux. */
+export async function defaultInputName(os: Os = osOf()): Promise<string | null> {
+  if (os === "linux") return (await pactl(["get-default-source"])).trim() || null;
+  const helper = await captureHelper(os);
+  if (!helper) return null;
+  return new Promise((resolve) => {
+    const child = spawnWatched(PROBE_STUCK_MS, helper, ["--default"], { stdio: ["ignore", "pipe", "ignore"] });
+    let text = "";
+    child.stdout?.on("data", (chunk) => (text += String(chunk)));
+    child.on("error", () => resolve(null));
+    child.on("close", (code) => resolve(code === 0 ? text.trim() || null : null));
+  });
+}
+
+/** The listed input named `spec` (exactly), or the default input for `default`. */
+export async function findInput(spec: string, os: Os = osOf()): Promise<AudioDevice | null> {
+  const name = spec === "default" ? await defaultInputName(os) : spec;
+  if (!name) return null;
+  return (await listAudioDevices(os)).find((d) => d.name === name) ?? null;
+}
+
 function wavFromPcm(pcm: Buffer, sampleRate: number): Buffer {
   const header = Buffer.alloc(44);
   header.write("RIFF", 0);
@@ -166,105 +200,219 @@ function wavFromPcm(pcm: Buffer, sampleRate: number): Buffer {
   return Buffer.concat([header, pcm]);
 }
 
-/** Starts capturing from device `inputIndex` to `outPath`. */
-export function startRecording(outPath: string, inputIndex: number, maxSeconds = 30): Recording {
-  const seconds = Math.max(1, Math.round(maxSeconds));
-  const input = deviceInput(inputIndex);
-  if (typeof input === "string") return { path: outPath, stop: () => Promise.resolve({ ok: false, error: input }), cancel: () => {} };
-  const child = spawnWatched(
-    // The recorder may legitimately run the full -t; the grace covers driver
-    // shutdown. Never capped: a one-shot must not be able to kill a take.
-    (seconds + 15) * 1000,
-    FFMPEG,
-    [
-      "-hide_banner",
-      "-loglevel",
-      "error",
-      "-nostdin",
-      ...input,
-      "-ac",
-      String(CHANNELS),
-      "-t",
-      String(seconds),
-      "-f",
-      "s16le",
-      "-",
-    ],
-    { stdio: ["ignore", "pipe", "pipe"] },
-  );
+/**
+ * The native capture helper on macOS: TERM_MPC_CAPTURE_BIN, else
+ * native/capture.c built once in the background. Null means ffmpeg
+ * (TERM_MPC_CAPTURE=ffmpeg, Linux, or no compiler).
+ */
+let building: Promise<string | null> | null = null;
+export function captureHelper(os: Os = osOf(), env: Record<string, string | undefined> = process.env): Promise<string | null> {
+  if (os !== "mac" || env.TERM_MPC_CAPTURE === "ffmpeg") return Promise.resolve(null);
+  if (env.TERM_MPC_CAPTURE_BIN) return Promise.resolve(env.TERM_MPC_CAPTURE_BIN);
+  building ??= buildNativeAsync("capture", ["AudioToolbox", "CoreAudio", "CoreFoundation"]).then((b) => ("bin" in b ? b.bin : null));
+  return building;
+}
 
-  const chunks: Buffer[] = [];
-  let bytes = 0;
+interface CaptureEvents {
+  /** A capture process started; `told` means it will report its rate. */
+  start(told: boolean): void;
+  data(chunk: Buffer, nowMs: number): void;
+  rate(hz: number): void;
+  end(error: string | null): void;
+}
+
+type Spawn = (command: string, args: string[], options: SpawnOptions) => ChildProcess;
+
+/**
+ * Opens `device` as f32le stereo on stdout: the native helper by name when
+ * there is one, else ffmpeg by index. A helper that fails before audio flows
+ * hands over to ffmpeg only when a fresh listing still has the same name at
+ * that index, so a stale index never opens some other device (a microphone,
+ * say). Both stop themselves after `seconds` when given.
+ */
+function openCapture(device: AudioDevice, spawn: Spawn, ev: CaptureEvents, seconds = 0): { stop(): void } | string {
+  const ffmpegInput = osOf() === "mac" && device.index < 0 ? null : deviceInput(device.index);
+  const ffmpegOk = Array.isArray(ffmpegInput);
+  if (!device.name && !ffmpegOk) return typeof ffmpegInput === "string" ? ffmpegInput : "no input device";
+  let helper: string | null = null;
+  let child: ChildProcess | null = null;
+  let stopped = false;
+  let ended = false;
+  const end = (error: string | null) => {
+    if (ended) return;
+    ended = true;
+    ev.end(error);
+  };
+
+  function run(native: boolean): void {
+    const args = native
+      ? [device.name, ...(seconds > 0 ? [String(seconds)] : [])]
+      : [
+          "-hide_banner",
+          "-loglevel",
+          "error",
+          "-nostdin",
+          ...(ffmpegInput as string[]),
+          // Positional channels: unity gain for mono (right left empty) and for any channel count.
+          "-af",
+          "pan=stereo|c0=c0|c1=c1",
+          ...(seconds > 0 ? ["-t", String(seconds)] : []),
+          "-f",
+          "f32le",
+          "-",
+        ];
+    // The helper's stdin is a pipe it watches: it exits when this process is gone.
+    const proc = spawn(native ? (helper as string) : FFMPEG, args, { stdio: [native ? "pipe" : "ignore", "pipe", "pipe"] });
+    child = proc;
+    proc.stdin?.on("error", () => {});
+    ev.start(native);
+    let ready = !native;
+    let stderr = "";
+    proc.stdout?.on("data", (chunk: Buffer) => {
+      if (!stopped && child === proc) ev.data(chunk, performance.now());
+    });
+    proc.stderr?.on("data", (chunk) => {
+      stderr = (stderr + String(chunk)).slice(-4000);
+      if (ready) return;
+      const m = /^ready (\d+)/m.exec(stderr);
+      if (m) {
+        ready = true;
+        ev.rate(Number(m[1]));
+      }
+    });
+    const failed = (why: string) => {
+      if (child !== proc) return;
+      child = null;
+      if (stopped || !native || ready || !ffmpegOk) return end(stopped ? null : why);
+      void sameDevice(device).then((same) => {
+        if (stopped) end(null);
+        else if (same) run(false);
+        else end(why);
+      });
+    };
+    proc.on("error", (err) => failed(err.message));
+    proc.on("close", (code) => {
+      const tail = stderr.replace(/^ready .*$/m, "").trim().split("\n").filter(Boolean).slice(-2).join(" ");
+      failed(tail || `${native ? "capture" : "ffmpeg"} exit ${code}`);
+    });
+  }
+
+  const pending = device.name ? captureHelper() : Promise.resolve(null);
+  void pending.then(async (bin) => {
+    if (stopped) return end(null);
+    helper = bin;
+    if (helper) return run(true);
+    if (!ffmpegOk) return end(typeof ffmpegInput === "string" ? ffmpegInput : `no capture for ${device.name}`);
+    // ffmpeg opens by index: on macOS a named device must still be at it.
+    if (device.name && osOf() === "mac" && !(await sameDevice(device))) return end(`no input device named "${device.name}" at index ${device.index}`);
+    if (stopped) return end(null);
+    run(false);
+  });
+  return {
+    stop() {
+      if (stopped) return;
+      stopped = true;
+      const proc = child;
+      if (!proc) return;
+      try {
+        proc.kill("SIGKILL");
+      } catch {
+        /* already gone */
+      }
+      // A blocked driver may ignore SIGKILL; closing the pipes ends it.
+      setTimeout(() => {
+        proc.stdout?.destroy();
+        proc.stdin?.destroy();
+      }, 500).unref?.();
+    },
+  };
+}
+
+/** Whether a fresh listing still has `device.name` at `device.index`. */
+async function sameDevice(device: AudioDevice): Promise<boolean> {
+  const devices = await listAudioDevices();
+  return devices.some((d) => d.index === device.index && d.name === device.name);
+}
+
+/** Starts capturing device `inputIndex` (named `name`, which the macOS helper opens) to a mono WAV at `outPath`. */
+export function startRecording(outPath: string, inputIndex: number, maxSeconds = 30, name = ""): Recording {
+  const seconds = Math.max(1, Math.round(maxSeconds));
+  let decoder = new StereoDecoder();
+  let parts: Float32Array[] = [];
+  let frames = 0;
   let firstAt = 0;
   let lastAt = 0;
-  let stderr = "";
-  child.stdout?.on("data", (chunk: Buffer) => {
-    if (firstAt === 0) firstAt = Date.now();
-    lastAt = Date.now();
-    chunks.push(chunk);
-    bytes += chunk.length;
-  });
-  child.stderr?.on("data", (chunk) => {
-    stderr += String(chunk);
-    if (stderr.length > 4000) stderr = stderr.slice(-4000);
-  });
-
-  let settled = false;
+  let told: number | null = null;
+  let cancelled = false;
   let resolveDone: (result: RecordResult) => void = () => {};
-  const done = new Promise<RecordResult>((resolve) => {
-    resolveDone = resolve;
-  });
+  const done = new Promise<RecordResult>((resolve) => (resolveDone = resolve));
 
-  function finalize(code: number | null): void {
-    if (settled) return;
-    settled = true;
-    if (bytes > 0) {
-      try {
-        const spanSec = firstAt > 0 && lastAt > firstAt ? (lastAt - firstAt) / 1000 : 0;
-        const rate = estimateRate(bytes / BYTES_PER_SAMPLE, spanSec);
-        writeFileSync(outPath, wavFromPcm(Buffer.concat(chunks), rate));
-        resolveDone({ ok: true, bytes, rate });
-        return;
-      } catch (err) {
-        resolveDone({ ok: false, error: (err as Error).message });
-        return;
-      }
+  const finalize = (error: string | null) => {
+    if (frames === 0 || cancelled) {
+      resolveDone({ ok: false, error: cancelled ? "cancelled" : error ? `no audio: ${error}` : "no audio" });
+      return;
     }
-    const tail = stderr.trim().split("\n").filter(Boolean).slice(-2).join(" ");
-    resolveDone({ ok: false, error: tail || `ffmpeg exit ${code}` });
-  }
-
-  child.on("error", (err) => {
-    if (settled) return;
-    settled = true;
-    resolveDone({ ok: false, error: err.message });
-  });
-  child.on("close", (code) => finalize(code));
-
-  function kill(signal: NodeJS.Signals): void {
     try {
-      child.kill(signal);
-    } catch {
-      /* ignore */
+      const spanSec = firstAt > 0 && lastAt > firstAt ? (lastAt - firstAt) / 1000 : 0;
+      const rate = told ?? estimateRate(frames, spanSec);
+      const pcm = Buffer.alloc(frames * BYTES_PER_SAMPLE);
+      let at = 0;
+      let peak = 0;
+      for (const part of parts)
+        for (const v of part) {
+          const c = Math.max(-1, Math.min(1, v));
+          peak = Math.max(peak, Math.abs(c));
+          pcm.writeInt16LE(Math.round(c * 32767), at);
+          at += BYTES_PER_SAMPLE;
+        }
+      writeFileSync(outPath, wavFromPcm(pcm, rate));
+      resolveDone({ ok: true, bytes: pcm.length, rate, peak });
+    } catch (err) {
+      resolveDone({ ok: false, error: (err as Error).message });
     }
-  }
+  };
 
+  // The recorder may legitimately run the full length; the grace covers driver
+  // shutdown. Never capped: a one-shot must not be able to kill a take.
+  const spawn: Spawn = (command, args, options) => spawnWatched((seconds + 15) * 1000, command, args, options);
+  const cap = openCapture(
+    { index: inputIndex, name },
+    spawn,
+    {
+      start: () => {
+        decoder = new StereoDecoder();
+        parts = [];
+        frames = firstAt = lastAt = 0;
+        told = null;
+      },
+      data: (chunk, now) => {
+        const room = (told ?? MAX_RATE) * seconds - frames;
+        if (room <= 0) return;
+        if (firstAt === 0) firstAt = now;
+        lastAt = now;
+        const { l, r } = decoder.push(chunk);
+        const n = Math.min(l.length, room);
+        const mono = new Float32Array(n);
+        for (let i = 0; i < n; i++) mono[i] = (l[i] + r[i]) / 2;
+        parts.push(mono);
+        frames += n;
+      },
+      rate: (hz) => (told = hz),
+      end: finalize,
+    },
+    seconds,
+  );
+  if (typeof cap === "string") return { path: outPath, stop: () => Promise.resolve({ ok: false, error: cap }), cancel: () => {} };
   return {
     path: outPath,
     stop: () => {
-      kill("SIGKILL");
-      // If SIGKILL is somehow ignored (a blocked driver), force-close the pipe
-      // so ffmpeg gets SIGPIPE and exits; finalize resolves either way.
-      const guard = setTimeout(() => {
-        try {
-          child.stdout?.destroy();
-        } catch {
-          /* ignore */
-        }
-      }, 500);
-      return done.finally(() => clearTimeout(guard));
+      cap.stop();
+      return done;
     },
-    cancel: () => kill("SIGKILL"),
+    cancel: () => {
+      cancelled = true;
+      cap.stop();
+    },
   };
 }
 
@@ -407,102 +555,79 @@ function cubic(buf: Float32Array, pos: number): number {
 
 /**
  * Turns raw capture chunks into 44.1 kHz stereo once the device rate is
- * known. What arrived while measuring is dropped except the newest chunk:
- * the engine pulls input in real time, so a held backlog would stay as latency.
+ * known. A capture that reports its rate (`told`) is held only until the
+ * report and then streams all of it. Otherwise the rate is measured, and what
+ * arrived while measuring is dropped except the newest chunk: the engine pulls
+ * input in real time, so a held backlog would stay as latency.
  */
 export class InputConverter {
   private decoder = new StereoDecoder();
   private meter = new RateMeter();
   private resampler = new StreamResampler();
   private held: { l: Float32Array; r: Float32Array }[] = [];
+  private fixed: number | null = null;
+  private readonly told: boolean;
+
+  constructor(told = false) {
+    this.told = told;
+  }
 
   get rate(): number | null {
-    return this.meter.rate;
+    return this.told ? this.fixed : this.meter.rate;
+  }
+
+  /** The rate a `told` capture reported. */
+  setRate(hz: number): void {
+    if (hz > 0) this.fixed = hz;
   }
 
   push(chunk: Buffer, nowMs: number): { l: Float32Array; r: Float32Array }[] {
     const audio = this.decoder.push(chunk);
-    const rate = this.meter.add(audio.l.length, nowMs);
     this.held.push(audio);
+    const rate = this.told ? this.fixed : this.meter.add(audio.l.length, nowMs);
     if (rate === null) return [];
-    const out = this.held.slice(-1).map((a) => this.resampler.process(a.l, a.r, rate)).filter((a) => a.l.length > 0);
+    const take = this.told ? this.held : this.held.slice(-1);
+    const out = take.map((a) => this.resampler.process(a.l, a.r, rate)).filter((a) => a.l.length > 0);
     this.held = [];
     return out;
   }
 }
 
 export interface InputStream {
-  /** The measured device rate, null until known. */
+  /** The device rate, null until known. */
   readonly rate: number | null;
   stop(): void;
 }
 
 /**
- * Streams device `inputIndex` as 44.1 kHz stereo to `onAudio`
- * until stopped. Nothing arrives for the first 750 ms (the rate is measured). Channels 1-2 of a multichannel device are used; a mono
- * device plays on both sides.
+ * Streams device `inputIndex` (named `name`, which the macOS helper opens) as
+ * 44.1 kHz stereo to `onAudio` until stopped. Channels 1-2 of a multichannel
+ * device are used; a mono device plays on both sides. Through ffmpeg nothing
+ * arrives for the first 750 ms, while the rate is measured.
  */
 export function streamInput(
   inputIndex: number,
   onAudio: (l: Float32Array, r: Float32Array) => void,
   onEnd: (error: string | null) => void = () => {},
+  name = "",
 ): InputStream {
-  const input = deviceInput(inputIndex);
-  if (typeof input === "string") {
-    setImmediate(() => onEnd(input));
+  let converter = new InputConverter();
+  const cap = openCapture({ index: inputIndex, name }, spawnResident, {
+    start: (told) => (converter = new InputConverter(told)),
+    data: (chunk, now) => {
+      for (const a of converter.push(chunk, now)) onAudio(a.l, a.r);
+    },
+    rate: (hz) => converter.setRate(hz),
+    end: onEnd,
+  }, STREAM_MAX_SEC);
+  if (typeof cap === "string") {
+    setImmediate(() => onEnd(cap));
     return { rate: null, stop: () => {} };
   }
-  const child = spawnResident(
-    FFMPEG,
-    [
-      "-hide_banner",
-      "-loglevel",
-      "error",
-      "-nostdin",
-      ...input,
-      // Positional channels: unity gain for mono (right left empty) and for any channel count.
-      "-af",
-      "pan=stereo|c0=c0|c1=c1",
-      "-f",
-      "f32le",
-      "-",
-    ],
-    { stdio: ["ignore", "pipe", "pipe"] },
-  );
-  const converter = new InputConverter();
-  let stderr = "";
-  let stopped = false;
-  child.stdout?.on("data", (chunk: Buffer) => {
-    if (stopped) return;
-    for (const a of converter.push(chunk, performance.now())) onAudio(a.l, a.r);
-  });
-  child.stderr?.on("data", (chunk) => {
-    stderr = (stderr + String(chunk)).slice(-4000);
-  });
-  let ended = false;
-  const end = (error: string | null) => {
-    if (ended) return;
-    ended = true;
-    onEnd(error);
-  };
-  child.on("error", (err) => end(err.message));
-  child.on("close", (code) => {
-    const tail = stderr.trim().split("\n").filter(Boolean).slice(-2).join(" ");
-    end(stopped ? null : tail || `ffmpeg exit ${code}`);
-  });
   return {
     get rate() {
       return converter.rate;
     },
-    stop: () => {
-      stopped = true;
-      try {
-        child.kill("SIGKILL");
-      } catch {
-        /* already gone */
-      }
-      // As in startRecording: a blocked driver may ignore SIGKILL; closing the pipe ends it.
-      setTimeout(() => child.stdout?.destroy(), 500).unref?.();
-    },
+    stop: () => cap.stop(),
   };
 }

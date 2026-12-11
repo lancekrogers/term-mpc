@@ -15,7 +15,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, w
 import { join } from "node:path";
 import { isMainThread } from "node:worker_threads";
 import { autoSinks, cacheDir, ffmpegSinks, findBin, osOf, type Os } from "../platform.ts";
-import { envInt, spawnResident } from "../proc.ts";
+import { envInt, spawnResident, spawnWatched } from "../proc.ts";
 import { SR } from "./dsp.ts";
 
 export type PipeKind = "ffmpeg" | "pw-cat" | "pacat" | "paplay" | "ffmpeg-pulse" | "ffmpeg-alsa" | "aplay";
@@ -36,21 +36,24 @@ export interface Sink {
   readonly error: string | null;
 }
 
-const SOURCE = join(import.meta.dirname, "..", "..", "native", "sink.c");
+const NATIVE = join(import.meta.dirname, "..", "..", "native");
 const READY_MS = 3000;
 const CLOSE_GRACE_MS = 600;
 
-/** Compiles native/sink.c once per source hash; returns the binary or an error. */
-export function buildHelper(): { bin: string } | { error: string } {
+type Built = { bin: string } | { error: string };
+
+/** Where native/<name>.c builds to, or why it cannot; `cc` is the compile to run when the binary is not cached yet. */
+function nativeTarget(name: string, frameworks: string[]): Built | { cc: string[]; tmp: string; bin: string } {
+  const file = join(NATIVE, `${name}.c`);
   let source: Buffer;
   try {
-    source = readFileSync(SOURCE);
+    source = readFileSync(file);
   } catch (err) {
-    return { error: `sink source missing: ${(err as Error).message}` };
+    return { error: `${name} source missing: ${(err as Error).message}` };
   }
   const hash = createHash("sha256").update(source).digest("hex").slice(0, 12);
   const dir = cacheDir();
-  const bin = join(dir, `sink-${hash}`);
+  const bin = join(dir, `${name}-${hash}`);
   if (existsSync(bin)) return { bin };
   try {
     mkdirSync(dir, { recursive: true });
@@ -58,14 +61,43 @@ export function buildHelper(): { bin: string } | { error: string } {
     return { error: `cache dir: ${(err as Error).message}` };
   }
   const tmp = `${bin}.${process.pid}.tmp`;
-  const cc = spawnSync(
-    process.env.CC ?? "cc",
-    ["-O2", "-o", tmp, SOURCE, "-framework", "AudioToolbox", "-framework", "CoreAudio"],
-    { encoding: "utf8", timeout: 60000 },
-  );
+  return { cc: ["-O2", "-o", tmp, file, ...frameworks.flatMap((f) => ["-framework", f])], tmp, bin };
+}
+
+/** Compiles native/<name>.c once per source hash into the cache; returns the binary or an error. */
+export function buildNative(name: string, frameworks: string[]): Built {
+  const target = nativeTarget(name, frameworks);
+  if (!("cc" in target)) return target;
+  const cc = spawnSync(process.env.CC ?? "cc", target.cc, { encoding: "utf8", timeout: 60000 });
   if (cc.status !== 0) return { error: `cc failed: ${(cc.stderr || cc.error?.message || "").trim().slice(0, 200)}` };
-  renameSync(tmp, bin);
-  return { bin };
+  renameSync(target.tmp, target.bin);
+  return { bin: target.bin };
+}
+
+/** buildNative without blocking the thread: for the main thread, where a compile would freeze the screen. */
+export function buildNativeAsync(name: string, frameworks: string[]): Promise<Built> {
+  const target = nativeTarget(name, frameworks);
+  if (!("cc" in target)) return Promise.resolve(target);
+  return new Promise((resolve) => {
+    let stderr = "";
+    const cc = spawnWatched(60000, process.env.CC ?? "cc", target.cc, { stdio: ["ignore", "ignore", "pipe"] });
+    cc.stderr?.on("data", (d) => (stderr = (stderr + String(d)).slice(-400)));
+    cc.on("error", (err) => resolve({ error: `cc failed: ${err.message}` }));
+    cc.on("close", (code) => {
+      if (code !== 0) return resolve({ error: `cc failed: ${stderr.trim().slice(0, 200) || `exit ${code}`}` });
+      try {
+        renameSync(target.tmp, target.bin);
+        resolve({ bin: target.bin });
+      } catch (err) {
+        resolve({ error: (err as Error).message });
+      }
+    });
+  });
+}
+
+/** The CoreAudio output helper, native/sink.c. */
+export function buildHelper(): { bin: string } | { error: string } {
+  return buildNative("sink", ["AudioToolbox", "CoreAudio"]);
 }
 
 /** Consumption estimated from the wall clock, for sinks that report nothing. */
@@ -120,6 +152,7 @@ export function fileSink(path: string, leadFrames = 0): Sink {
   writeStamp();
   let frames = 0;
   let open = true;
+  const maxFrames = envInt("TERM_MPC_SINK_FILE_MAX_SEC", 3600) * SR;
   return {
     kind: "file",
     deviceFrames: 0,
@@ -127,7 +160,11 @@ export function fileSink(path: string, leadFrames = 0): Sink {
     error: null,
     write(chunk: Buffer) {
       if (!open) return;
-      for (let off = 0; off < chunk.length; ) off += writeSync(fd, chunk, off);
+      // Past the cap the clock keeps running but nothing more reaches the disk.
+      if (frames < maxFrames) {
+        const bytes = Math.min(chunk.length, (maxFrames - frames) * 4);
+        for (let off = 0; off < bytes; ) off += writeSync(fd, chunk, off, bytes - off);
+      }
       frames += chunk.length / 4;
     },
     // Never ahead of what was written: after a stall the runner renders the

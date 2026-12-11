@@ -132,6 +132,8 @@ export function currentSource(state: State): InputSource | null {
   const src = state.project.record.source;
   const all = sourceList(state);
   if (src) return all.find((s) => s.source === src) ?? { label: src, source: src, index: -1, kind: "device" };
+  // A saved name wins over its index, which may belong to another device now.
+  if (state.inputName) return all.find((s) => s.source === state.inputName) ?? null;
   if (state.inputIndex !== null) return all.find((s) => s.index === state.inputIndex) ?? null;
   return null;
 }
@@ -163,6 +165,9 @@ export function updateStream(state: State, leaving = false): void {
   const src = currentSource(state);
   const want =
     !!src && src.kind !== "resample" && src.index >= 0 && ((!leaving && (state.mode === "record" || state.mode === "inputconfig")) || state.project.record.monitor === "on" || takeActive(state));
+  if (src?.kind === "device" && src.index < 0 && ui.sources && state.mode === "record") {
+    state.status = `input ${src.label} is not connected — K1 or ctrl+d picks another`;
+  }
   if (ui.stream && (!want || ui.streamIndex !== src?.index)) {
     ui.stream.stop();
     ui.stream = null;
@@ -181,6 +186,7 @@ export function updateStream(state: State, leaving = false): void {
       if (error) state.status = `input ${src.label}: ${error}`;
       rt.appRef?.redraw();
     },
+    src.source,
   );
   ui.stream = stream;
 }

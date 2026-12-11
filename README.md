@@ -65,14 +65,15 @@ step out, and those checks must fail on it.
 - macOS or Linux, and Node 24. Node runs the TypeScript directly; there is no
   build step.
 - On macOS, `cc` (the Xcode Command Line Tools). The first launch compiles the
-  small CoreAudio helper in `native/sink.c` and caches it in
-  `~/Library/Caches/term-mpc`.
+  small CoreAudio helpers in `native/sink.c` (output) and `native/capture.c`
+  (input) and caches them in `~/Library/Caches/term-mpc`.
 - On Linux, one audio player: `pw-cat` (PipeWire), `pacat`/`paplay`
   (pulseaudio-utils, also works with PipeWire's pulse server), or `aplay`
   (alsa-utils). `pactl` lists the input sources. **Linux output and input are
   not yet verified by listening**; see "Needs a listening check".
-- `ffmpeg`. It captures audio input (avfoundation on macOS, pulse on Linux),
-  converts mp3, aif, flac and ogg files, and is a fallback output.
+- `ffmpeg`. It lists the macOS inputs, captures audio input on Linux (pulse)
+  and on macOS when the capture helper cannot be built, converts mp3, aif,
+  flac and ogg files, and is a fallback output.
 
 ## Install
 
@@ -98,6 +99,7 @@ just run              # the device, from this checkout
 just run list         # any term-mpc arguments (see Command line)
 just test             # unit tests, the smoke at both layouts, the pty lifecycle (scratch paths, no audio device)
 just test smoke 80 24 # one smoke size
+just test input       # record from the BlackHole 16ch loopback, silently (see Testing the input)
 just demo             # record and check the demo video (see Demo)
 ```
 
@@ -112,8 +114,8 @@ npm run demo                                                 # record and check 
 TERM_MPC_SMOKE=1 node --experimental-strip-types src/app.ts  # headless smoke: drives every screen, prints the checks
 ```
 
-The smoke and the tests never open an audio device: they use the null sink, a
-fake helper or a fake `afplay`. The one test that builds and runs the real
+The smoke and the tests in `just test` never open an audio device: they use
+the null sink, a fake helper or a fake `afplay`. The one test that builds and runs the real
 CoreAudio helper is skipped unless `TERM_MPC_TEST_NATIVE_SINK=1`. To keep a smoke run away
 from your own projects and config file, point it at a scratch folder (`just
 test` does this; `TERM_MPC_TEST_DIR` picks its folder):
@@ -126,6 +128,41 @@ TERM_MPC_SINK=null TERM_MPC_STATE=/tmp/mpc/state.json TERM_MPC_RECORD_DIR=/tmp/m
 
 `TERM_MPC_COLS` and `TERM_MPC_ROWS` set the smoke's terminal size (default
 100x40). At 80x24 it checks the compact console.
+
+The `just test` recipes put every path under `TERM_MPC_TEST_SCRATCH` (default
+`/tmp/term-mpc-test`).
+
+### Testing the input
+
+`just test input` proves recording works end to end on a real device without
+making a sound. It needs [BlackHole 16ch](https://github.com/ExistentialAudio/BlackHole),
+a virtual device that is both an output and an input: what is played to it
+can be captured from it, and nothing reaches the speakers. Without it the
+recipe prints `skipped` and passes. The terminal needs microphone permission,
+even though only BlackHole is opened.
+
+Tones are played into BlackHole with `ffmpeg` (by its device index, looked up
+before each tone, never the default output) and recorded back:
+
+1. `scripts/input-loopback.ts` drives the capture layer: the rate the helper
+   reports, a 10 s 1 kHz tone (length, pitch within 1 Hz, level 0.5, no lost
+   blocks), channels 1 and 2 kept apart with channel 3 ignored, the onset
+   delay, a recording and its caps, and the failures: a device name that is
+   not there, stopping before any audio, and a helper that cannot start.
+2. `scripts/input-loopback-pty.py` runs the app in a pty on a file sink: the
+   input chosen in the `ctrl+d` picker, the level on screen, a pad-tapped take
+   (24-bit, length, pitch, alignment with the tap), playing that take back
+   from its pad through the file sink, threshold start, chops, SEQ length,
+   Recall, Monitor, Input Config, `ctrl+t`, and stand-in helpers for the
+   failures (a missing or disconnected device, a helper that fails, a
+   capture that ends at once, one that never sends audio). Last it ends the app with SIGTERM,
+   SIGHUP, a closed terminal and SIGKILL in the middle of a take and checks
+   that no capture process is left.
+
+Both refuse to run unless every `TERM_MPC_*` path is inside
+`TERM_MPC_TEST_SCRATCH` and the sink is `null` or a file there, and every
+capture they start is capped in seconds and in frames.
+`TERM_MPC_LOOPBACK_DEVICE` names another loopback device.
 
 ## The device
 
@@ -315,13 +352,27 @@ The engine does the recording, so a take lines up with what you hear. Each
 take is saved as a 24-bit WAV.
 
 - **K1 Source** picks one of:
-  - one of the computer's input devices, captured with `ffmpeg` (avfoundation
-    on macOS, pulse on Linux) at the device's native rate
+  - one of the computer's input devices at its native rate: on macOS through
+    the CoreAudio helper (`native/capture.c`), which opens the device by name
+    and uses channels 1 and 2 (a mono device plays on both sides); on Linux
+    through `ffmpeg`'s pulse input
   - the system-audio shortcut
   - **Resample**, which records the engine's own output.
 
-  `ctrl+d` opens the device picker, and `TERM_MPC_INPUT=':3'` preselects a
-  device by index.
+  Turning K1 opens each device it passes. To choose without that, use the
+  picker or `TERM_MPC_INPUT`.
+- **Choosing the input.** Nothing is recorded until an input is chosen; the
+  choice is saved with the app settings.
+  - `ctrl+d` lists the inputs (`[index] name`): arrows move, enter chooses.
+  - `TERM_MPC_INPUT` chooses at launch: a device name
+    (`TERM_MPC_INPUT='BlackHole 16ch'`), `default` for the system's default
+    input, or an index (`:3`). A name that is not listed is reported on the
+    status line and nothing is opened.
+  - If the chosen device is gone, nothing else is opened in its place, even
+    if another device now has its index: Sample Record says `input … is not
+    connected` and `ctrl+t` says `no input device named …`. On macOS, when
+    the capture helper cannot be built or fails to start, `ffmpeg` takes over
+    only if a fresh listing still shows the same name at the same index.
 - **K2 Rec Length** is `FREE` (up to 30 s) or `SEQ` (one pass of the current
   sequence). With SEQ, recording waits for the end of the loop if the
   sequence is playing.
@@ -632,8 +683,12 @@ says when it is on the fallback.
 
 Every child process is tracked in `src/proc.ts` so none can outlive the app:
 at most 64 at a time, wedged ones are killed, and quit, a crash or any
-termination signal kills the rest. `npm run test:pty` checks that SIGTERM and
-`ctrl+c` both leave no sink behind.
+termination signal kills the rest. SIGKILL runs nothing in the app, so the
+helpers watch for it themselves: both exit when their stdin closes. `npm run
+test:pty` checks that SIGTERM, `ctrl+c` and SIGKILL leave no sink behind, and
+`just test input` checks the same for the capture helper. A fallback `afplay`
+voice (used only when no sink starts) is not killed by SIGKILL; it plays to
+the end of its sample and exits.
 
 | Variable | Default | Effect |
 | --- | --- | --- |
@@ -646,7 +701,10 @@ termination signal kills the rest. `npm run test:pty` checks that SIGTERM and
 | `TERM_MPC_LEAD_FRAMES` | `1024` | frames queued ahead of the device (latency vs dropouts) |
 | `TERM_MPC_ENGINE` | worker | `inline` runs the engine on the main thread |
 | `TERM_MPC_FFMPEG` / `TERM_MPC_AFPLAY` | on `PATH` | the tools to run |
-| `TERM_MPC_INPUT` | | preselect an input device by index (`:3`; on Linux a `pactl` source index) |
+| `TERM_MPC_INPUT` | | choose the input at launch: a device name, `default`, or an index (`:3`; on Linux a `pactl` source index) |
+| `TERM_MPC_CAPTURE` / `TERM_MPC_CAPTURE_BIN` | | `ffmpeg` captures through ffmpeg instead of the macOS helper; `_BIN` names an already-built helper |
+| `TERM_MPC_CAPTURE_MAX_SEC` | | stops an input stream after this many seconds (for tests) |
+| `TERM_MPC_SINK_FILE_MAX_SEC` | `3600` | a `file:` sink stops writing after this much audio (the clock keeps running) |
 | `TERM_MPC_MAX_REC_SEC` | `30` | the Free recording cap |
 | `TERM_MPC_MAX_PROCS`, `TERM_MPC_STUCK_MS` | `64`, `3000` | child-process cap and the wedge watchdog (ms past a child's expected end) |
 
@@ -683,7 +741,8 @@ terminal, so these are unverified until someone listens. Exact steps are in
 1. Latency of the CoreAudio sink (try `TERM_MPC_LEAD_FRAMES` 512 and 2048).
 2. Effect tone: Pad FX, Knob FX, the compressor.
 3. Time-stretch quality at 50 %, 200 % and Seq warp.
-4. Live input capture from a real device, with threshold and Recall.
+4. Live input capture from a real microphone or interface, with threshold and
+   Recall. `just test input` covers the capture path through BlackHole only.
 5. Key release in kitty against Terminal.app or iTerm2: MUTE hold, Note On
    pads, and SHIFT as `tab` then a key.
 6. Linux, none of it heard yet. Run `just doctor`, then `npm start`:

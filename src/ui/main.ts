@@ -7,14 +7,15 @@
 import { runApp } from "tui";
 import { audioBackend, setAudioErrorHandler } from "../audio.ts";
 import { osOf } from "../platform.ts";
-import { listAudioDevices } from "../sampler.ts";
+import { findInput, listAudioDevices } from "../sampler.ts";
 import { SMOKE, link, rt, shownPath } from "./ctx.ts";
 import { loadState, syncEngine } from "./edit.ts";
 import { offerGuide } from "./guide.ts";
 import { onKey } from "./keys.ts";
+import { updateStream } from "./screens/sample-record.ts";
 import { smoke } from "./smoke.ts";
 import { CONFIG, openAtStart, readOnlyReason, startAutoSave } from "./session.ts";
-import { makeState } from "./state.ts";
+import { envInputName, makeState } from "./state.ts";
 import { playClick, watchMeters } from "./transport.ts";
 import { view } from "./view.ts";
 
@@ -72,17 +73,31 @@ export async function main(open?: string): Promise<void> {
     heldKeys: true, // Note On and held buttons follow key release where the terminal reports it
   });
   watchMeters(state, () => rt.appRef?.redraw());
-  // TERM_MPC_INPUT (or audio.input) gives an index or a name; look the other
-  // up so labels and the system-audio guidance know which device it is. Pulse
-  // indexes change between sessions, so on Linux a saved name finds its index again.
+  // TERM_MPC_INPUT (or audio.input) names a device (or `default`): find its
+  // index. As an index, look the name up so labels and the system-audio
+  // guidance know which device it is. Pulse indexes change between sessions,
+  // so on Linux a saved name finds its index again.
   const linux = osOf() === "linux";
-  if ((state.inputIndex !== null && (!state.inputName || linux)) || (state.inputIndex === null && state.inputName)) {
+  const wanted = envInputName();
+  if (wanted) {
+    findInput(wanted).then((device) => {
+      if (device) {
+        state.inputIndex = device.index;
+        state.inputName = device.name;
+        state.project.record.source = device.name;
+        updateStream(state);
+      } else {
+        state.status = `TERM_MPC_INPUT: no input named "${wanted}" (ctrl+d lists them)`;
+      }
+      rt.appRef?.redraw();
+    });
+  } else if (state.inputIndex !== null && (!state.inputName || linux)) {
     listAudioDevices().then((devices) => {
-      const byName = (linux || state.inputIndex === null) && state.inputName;
-      const match = byName ? devices.find((d) => d.name === state.inputName) : devices.find((d) => d.index === state.inputIndex);
+      const match = linux && state.inputName ? devices.find((d) => d.name === state.inputName) : devices.find((d) => d.index === state.inputIndex);
       if (match) {
         state.inputIndex = match.index;
         state.inputName = match.name;
+        updateStream(state);
         rt.appRef?.redraw();
       }
     });
