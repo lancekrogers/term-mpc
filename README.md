@@ -21,6 +21,12 @@ record a second pattern, chain them in Song, export a WAV and save.
 In the app, `ctrl+g` shows the same steps beside the pads and ticks them off as
 you go.
 
+**Then the [lessons](docs/lessons/README.md)**, each a few minutes long, each
+also in the app under `ctrl+g`, which ticks every step off as you do it:
+1. [First song](docs/lessons/01-first-song.md)
+2. [Finger drumming](docs/lessons/02-drums.md): metronome, count-in, overdub,
+   undo, erase, quantize, swing
+
 `PARITY.md` goes through the user guide behaviour by behaviour: what matches,
 what is approximated and how, and what proves each one.
 
