@@ -9,6 +9,8 @@ export interface Ctx {
   /** The project when a step was marked, if it was. */
   at(id: string): Project | null;
   marked(id: string): boolean;
+  /** The project folder the lesson started in. */
+  home: string;
 }
 
 export interface Step {

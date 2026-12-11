@@ -112,6 +112,20 @@ test("a finished lesson is kept in the app settings and read back on the next st
   assert.match(readFileSync(file, "utf8"), /"lessonsDone"/);
 });
 
+test("after a new project, recording goes into SEQ 1 as the screen says, not the sequence picked before", async () => {
+  const h = await harness();
+  h.keys("ctrl+w", "c");
+  assert.strictEqual(h.state.curSeq, 2);
+  h.keys("$", "right", "right", "enter", "9");
+  h.keys("$", "enter", "right", "enter", "9", "ctrl+w", "ctrl+r");
+  h.app.press("space");
+  h.take([[0.2, "z"], [0.7, "x"]], 4);
+  h.keys(".");
+  h.render(512);
+  assert.deepStrictEqual(h.state.project.sequences.slice(0, 3).map((s) => s.events.length), [2, 0, 0]);
+  assert.strictEqual(h.state.curSeq, 0);
+});
+
 test("skip and back with real keys: skipped steps show as skipped; back on the first step says so; no lesson, no effect", async () => {
   const h = await harness();
   h.app.press("ctrl+n");

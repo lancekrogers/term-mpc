@@ -31,6 +31,7 @@ function ctxOf(state: State): Ctx {
     base: g.base ?? state.project,
     at: (id) => g.snaps[id] ?? null,
     marked: (id) => g.marks[id] !== undefined,
+    home: g.home,
   };
 }
 

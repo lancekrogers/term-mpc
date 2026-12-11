@@ -1,5 +1,6 @@
 // Lesson 1: the first-song guide, as it always was (guide.ts computes and draws it).
 import { guideSteps, type GuideStep } from "../guide.ts";
+import { currentName } from "../session.ts";
 import type { Lesson } from "./types.ts";
 
 const SAY: Record<GuideStep["id"], string> = {
@@ -29,6 +30,6 @@ export const firstSong: Lesson = {
       say: SAY[s.id],
       keys: s.how,
       line: s.line,
-      done: () => s.done,
+      done: (_state, ctx) => s.done && (s.id !== "save" || currentName() !== ctx.home),
     })),
 };

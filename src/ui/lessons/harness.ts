@@ -12,7 +12,7 @@ import { makeState, type State } from "../state.ts";
 import { mirrorTransport } from "../transport.ts";
 import { view } from "../view.ts";
 import { TEST_ROOT } from "../testenv.ts";
-import { newProject } from "../../model.ts";
+import { startNew } from "../session.ts";
 
 /** 44100 frames a second; a beat at 120 BPM. */
 export const BEAT = 22050;
@@ -27,8 +27,10 @@ export async function harness(cols = 100, rows = 40) {
     started = true;
   }
   const state: State = makeState();
-  state.project = newProject("Untitled");
+  startNew(state);
   syncEngine(state);
+  // The engine outlives each harness: it starts stopped, on SEQ 1, like a fresh app.
+  link.selectSequence(0);
   const app = createTestApp({ view: (f) => view(state, f), keys: (k, f) => onKey(state, k, f), mouse: true, heldKeys: true, columns: cols, rows });
   state.clock = () => app.frame.time;
   const host = link.host!;
