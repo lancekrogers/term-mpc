@@ -62,6 +62,15 @@ function onEngineEvents(state: State, events: EngineEvent[]): void {
         state.status = "RECALL: nothing captured from this source yet (input is heard while SAMPLE RECORD is open or Monitor is On)";
         shown = true;
         break;
+      case "recEmpty": {
+        const e = ev as unknown as { pad: number; waiting: boolean; thresholdDb: number };
+        state.status = e.waiting
+          ? `nothing recorded on pad ${globalName(e.pad)}: the input never rose above the ${e.thresholdDb} dB threshold (K3 lowers it)`
+          : `nothing recorded on pad ${globalName(e.pad)}: no audio arrived from the input before the stop`;
+        sui(state).takePad = -1;
+        shown = true;
+        break;
+      }
       case "chopMark": {
         const e = ev as unknown as { pad: number; point: number };
         applyMark(state, e.pad, e.point);

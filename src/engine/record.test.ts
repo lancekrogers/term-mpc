@@ -355,3 +355,14 @@ describe("Sample Record", () => {
     }
   });
 });
+
+test("a take stopped before any audio arrives reports that nothing was recorded", () => {
+  const { e } = setup({ thresholdDb: -20 });
+  e.apply(cmd({ type: "recPad", pad: 3 }));
+  run(e, 4, () => 0.001);
+  e.apply(cmd({ type: "recStop", how: "stop" }));
+  const events = e.drain();
+  assert.equal(captures(events).length, 0);
+  const empty = events.find((ev) => ev.type === "recEmpty") as unknown as { pad: number; waiting: boolean; thresholdDb: number };
+  assert.deepEqual([empty?.pad, empty?.waiting, empty?.thresholdDb], [3, true, -20]);
+});

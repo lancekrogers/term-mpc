@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { readWav } from "../audiofile.ts";
 import { defaultSequence, newProject, type Project } from "../model.ts";
 import { SR } from "./dsp.ts";
-import { BLOCK, Engine } from "./engine.ts";
+import { BLOCK, CEILING, Engine } from "./engine.ts";
 import { exportPath, exportSong, renderInWorker, renderLength, renderOffline } from "./render.ts";
 import { tempDir } from "../tempdir.ts";
 
@@ -94,8 +94,11 @@ test("an offline render matches live playback sample for sample, including the e
     live.process(l, r, n);
     for (let i = 0; i < n; i++) assert.equal(off.l[done + i], l[i], `frame ${done + i}`);
   }
-  const plain = renderOffline(p, samples(), { sequence: 0 });
-  for (let i = 0; i < plain.frames; i += 97) assert.ok(Math.abs(off.l[i] - plain.l[i] * 0.5) < 1e-6, "the slot was in the path");
+  // Half as loud through the pads instead of the slot (the plain mix would reach the master limiter).
+  const quiet = structuredClone(p);
+  for (const pad of quiet.pads) pad.volumeDb = 20 * Math.log10(0.5);
+  const plain = renderOffline(quiet, samples(), { sequence: 0 });
+  for (let i = 0; i < plain.frames; i += 97) assert.ok(Math.abs(off.l[i] - plain.l[i]) < 1e-6, "the slot was in the path");
 });
 
 test("the metronome and main volume stay out of a render", () => {
@@ -140,4 +143,23 @@ test("song export writes a named 24-bit WAV and never replaces an existing file"
   writeFileSync(join(dir, "again.wav"), "x");
   assert.equal(exportPath(dir, "again"), join(dir, "again-2.wav"));
   assert.equal(exportPath(dir, "..."), join(dir, "song.wav"));
+});
+
+test("the master limiter keeps a loud mixdown from clipping and leaves material under 0 dBFS untouched", () => {
+  const loud = project((p) => {
+    p.sequences[0].events = [0, 480, 960, 1440].flatMap((tick) => [0, 1, 2].map((pad) => ({ tick, pad, vel: 127, dur: 240 })));
+    for (const i of [0, 1, 2]) p.pads[i].volumeDb = 6;
+  });
+  const out = renderOffline(loud, samples(), { sequence: 0 });
+  let peak = 0;
+  let flat = 0;
+  for (const x of [out.l, out.r])
+    for (let i = 0; i < x.length; i++) {
+      peak = Math.max(peak, Math.abs(x[i]));
+      if (i > 0 && Math.abs(x[i]) >= 0.99 && x[i] === x[i - 1]) flat++;
+    }
+  assert.ok(peak <= CEILING && peak > 0.85, `peak ${peak}`);
+  assert.equal(flat, 0, "flat tops at full scale");
+  const quiet = renderOffline(project((p) => (p.sequences[0].events = [{ tick: 0, pad: 1, vel: 127, dur: 240 }])), samples(), { sequence: 0 });
+  assert.equal(quiet.l[0], 0.5);
 });
