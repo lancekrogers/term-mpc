@@ -163,6 +163,8 @@ export const fxSelectScreen: Screen = {
   push: { label: "load", press: loadHighlighted },
   minusPlus: { label: "effect", press: (state, dir) => moveList(state, dir) },
   pad: (state, local) => togglePad(state, local),
+  padRole: () => "send that pad through the effect, or not",
+  list: (state) => ({ index: state.fx.listCursor, move: (dir) => moveList(state, dir) }),
   padLook: maskFace,
   enter: (state) => {
     state.fx.listCursor = Math.max(0, KNOB_FX_NAMES.indexOf(state.project.knobFx.type));

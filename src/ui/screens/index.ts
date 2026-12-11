@@ -53,7 +53,10 @@ export function currentScreen(state: State): Screen {
 }
 
 export function setScreen(state: State, id: ScreenId): void {
-  if (state.mode === id) return;
+  if (state.mode === id) {
+    state.status = `${screens()[id].title} is already open`;
+    return;
+  }
   state.project.sixteenLevels.on = false; // 16 Levels is a SAMPLE-mode pad behaviour
   screens()[state.mode].leave?.(state);
   state.seqUi.confirm = null;

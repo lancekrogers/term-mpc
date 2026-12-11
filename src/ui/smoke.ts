@@ -69,7 +69,9 @@ export async function smoke(): Promise<void> {
   host.render(512);
   const engineStatus = host.status.voices > 0 && host.status.peakL > 0 && host.status.sink === "null";
   app.press("escape"); // redraw with the meters
-  const meters = state.meters.l > 0 && (!chassis || app.screen().some((l) => /│ {2}█ [█╷] {2}│/.test(l)));
+  // The bottom green LED of the L meter lights.
+  const lr = app.find("L R");
+  const meters = state.meters.l > 0 && (!chassis || (!!lr && app.cell(lr.x, lr.y - 1).text === "■" && app.cell(lr.x, lr.y - 1).bold));
   letGo(app);
   app.press("5"); // CHOP
   app.press("u"); // K2: more regions
@@ -186,9 +188,13 @@ export async function smoke(): Promise<void> {
   app.press("6");
   // PAD BANK: b steps A -> B; bank B starts empty; SHIFT+PAD BANK goes back.
   app.press("b");
-  // The panel lights B among the bank letters; the compact header names it.
-  const letters = app.find("A B C D");
-  const bankB = state.bank === 1 && (letters ? app.cell(letters.x + 2, letters.y).bold && !app.cell(letters.x, letters.y).bold : app.screen().join("\n").includes("BANK B"));
+  // The panel draws the bank as one large letter (B); the compact header names it.
+  const big = app.screen();
+  const letterB = big.some((l, i) => {
+    const at = l.indexOf("┌─╮");
+    return at >= 0 && big[i + 1]?.slice(at, at + 3) === "├─┤" && big[i + 2]?.slice(at, at + 3) === "└─╯";
+  });
+  const bankB = state.bank === 1 && (chassis ? letterB : big.join("\n").includes("BANK B"));
   letGo(app);
   app.press("z");
   const bPad = globalPad(state, state.cursor);
@@ -233,6 +239,7 @@ export async function smoke(): Promise<void> {
   app.press("space");
   app.settle();
   app.press("space");
+  app.press("f1"); // CHOP is dark in Sequence Mode
   app.press("5"); // CHOP
   for (let i = 0; i < 4; i++) app.press("k"); // K3 chop type back to THRESHOLD
   app.press("I"); // SHIFT+K3: threshold up, re-chopped

@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, test } from "node:test";
+import { tempDir } from "./tempdir.ts";
 
 // audio.ts reads these at load, so they are set before link.ts is imported.
-const dir = mkdtempSync(join(tmpdir(), "term-mpc-link-"));
+const dir = tempDir("term-mpc-link-");
 const fake = join(dir, "afplay");
 const pidsFile = join(dir, "pids");
 writeFileSync(fake, '#!/bin/sh\nprintf "%s\\n" "$$" >> "$TERM_MPC_TEST_PIDS"\nexec sleep 600\n');

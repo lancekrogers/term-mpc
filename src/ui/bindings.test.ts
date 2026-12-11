@@ -76,7 +76,7 @@ test("every screen the code opens is registered under its own id", () => {
 });
 
 test("every screen draws on the chassis and the compact console, with a legend from the table", () => {
-  for (const [cols, rows] of [[100, 40], [80, 24]]) {
+  for (const [cols, rows] of [[100, 40], [123, 36], [80, 24]]) {
     for (const id of Object.keys(screens())) {
       const state = makeState();
       state.mode = id as typeof state.mode;

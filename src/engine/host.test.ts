@@ -3,15 +3,15 @@
 // fed silence when TERM_MPC_TEST_NATIVE_SINK=1.
 import assert from "node:assert";
 import { spawn, type ChildProcess } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { sharedAudio } from "../audiofile.ts";
 import { EngineHost, type HostStatus } from "./host.ts";
 import { buildHelper } from "./sink.ts";
+import { tempDir } from "../tempdir.ts";
 
-const dir = mkdtempSync(join(tmpdir(), "term-mpc-host-"));
+const dir = tempDir("term-mpc-host-");
 const hosts: EngineHost[] = [];
 after(async () => {
   for (const h of hosts) await h.close();

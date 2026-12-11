@@ -62,6 +62,15 @@ function onEngineEvents(state: State, events: EngineEvent[]): void {
         state.status = "RECALL: nothing captured from this source yet (input is heard while SAMPLE RECORD is open or Monitor is On)";
         shown = true;
         break;
+      case "recEmpty": {
+        const e = ev as unknown as { pad: number; waiting: boolean; thresholdDb: number };
+        state.status = e.waiting
+          ? `nothing recorded on pad ${globalName(e.pad)}: the input never rose above the ${e.thresholdDb} dB threshold (K3 lowers it)`
+          : `nothing recorded on pad ${globalName(e.pad)}: no audio arrived from the input before the stop`;
+        sui(state).takePad = -1;
+        shown = true;
+        break;
+      }
       case "chopMark": {
         const e = ev as unknown as { pad: number; point: number };
         applyMark(state, e.pad, e.point);
@@ -317,6 +326,7 @@ export const recordScreen: Screen = {
   knobs: (state) => [knobOf(state, sourceParam, 0, false), knobOf(state, lengthParam, 1, false), knobOf(state, thresholdParam, 2, false)],
   buttons: (state) => [{ label: `MON ${state.project.record.monitor.toUpperCase()}`, press: () => cycleMonitor(state), active: state.project.record.monitor !== "off" }, null, null],
   push: { label: "record pad", press: (state) => recordTap(state, state.cursor) },
+  padRole: (state) => (takeActive(state) ? "stop the take (its pad) or drop a chop point" : "start recording into that pad"),
   pad: (state, local) => {
     recordTap(state, local);
     return true;

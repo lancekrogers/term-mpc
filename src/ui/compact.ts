@@ -12,6 +12,8 @@ import { projectBadge } from "./session.ts";
 import { tempoText } from "./screens/seqtools.ts";
 import { BANK_NAMES, C, COLS, ROWS, type State } from "./state.ts";
 import { padViews } from "./padview.ts";
+import { liveSet } from "./live.ts";
+import { capColors } from "./panelart.ts";
 
 /** Panel buttons shown in the compact button row, most used first. */
 const BAR: [string, string][] = [
@@ -79,6 +81,7 @@ function drawHeader(state: State, frame: Frame, rect: Rect): void {
 function drawButtonBar(state: State, frame: Frame, rect: Rect, lit: Set<string>): void {
   paint(frame, rect, { bg: "#0b0c0f" });
   const shift = armed(state, "shift");
+  const live = liveSet(state);
   let x = 1;
   for (const [id, short] of BAR) {
     const b = BY_ID.get(id);
@@ -86,9 +89,10 @@ function drawButtonBar(state: State, frame: Frame, rect: Rect, lit: Set<string>)
     const label = shift && b.shiftLabel ? b.shiftLabel : short;
     const cell = `${primaryKey(b)} ${label}`;
     if (x + cell.length > rect.columns) break;
-    const on = lit.has(id);
-    paint(frame, { x, y: rect.y, columns: cell.length, rows: 1 }, { bg: on ? C.accent : "#1b1d23" });
-    text(frame, x, rect.y, cell, { fg: on ? "#000000" : shift && b.shiftLabel ? C.rec : C.muted, bold: on });
+    const light = lit.has(id) ? "lit" : live.has(id) ? "on" : "off";
+    const c = capColors(id, light);
+    paint(frame, { x, y: rect.y, columns: cell.length, rows: 1 }, { bg: c.bg });
+    text(frame, x, rect.y, cell, { fg: shift && b.shiftLabel && light !== "off" ? 196 : c.fg, bg: c.bg, bold: light !== "off" });
     state.hits.push({ id, rect: { x, y: rect.y, columns: cell.length, rows: 1 } });
     x += cell.length + 1;
   }
@@ -99,6 +103,7 @@ function drawPads(state: State, frame: Frame, rect: Rect): void {
   const padW = Math.floor((rect.columns - (COLS - 1) * gap) / COLS);
   const padH = 3;
   const { pads, cursor } = padViews(state);
+  const shift = armed(state, "shift");
 
   for (let r = 0; r < ROWS; r++) {
     for (let c = 0; c < COLS; c++) {
@@ -119,9 +124,14 @@ function drawPads(state: State, frame: Frame, rect: Rect): void {
       const hot = v > 0.5;
       const nameFg = hot ? "#000000" : cell.muted ? C.faint : selected ? C.selected : cell.slice ? C.slice : color;
       text(frame, inner.x + 1, inner.y, String(pad + 1).padStart(2, " "), { fg: nameFg, bg, bold: true });
-      text(frame, inner.x + 4, inner.y, cell.name.slice(0, Math.max(0, inner.columns - 6)), { fg: nameFg, bg, bold: selected || hot || cell.slice });
+      // SHIFT on: the pad shows its red SHIFT function instead of its name.
+      const pb = BY_ID.get(`pad${pad + 1}`);
+      // SHIFT on: the red name takes the tag's place too.
+      const room = Math.max(0, inner.columns - (shift ? 4 : 6));
+      const shiftName = !shift ? "" : (pb?.shiftLabel ?? "").length <= room ? (pb?.shiftLabel ?? "") : (pb?.short ?? "");
+      text(frame, inner.x + 4, inner.y, (shiftName || cell.name).slice(0, room), shiftName ? { fg: 196, bg, bold: true } : { fg: nameFg, bg, bold: selected || hot || cell.slice });
 
-      if (inner.columns > 6) {
+      if (inner.columns > 6 && !shift) {
         const tag = cell.muted ? "M" : cell.loop ? "L" : cell.reverse ? "R" : cell.noteOn ? "H" : cell.used ? "▪" : " ";
         text(frame, inner.x + inner.columns - 2, inner.y, tag, { fg: hot ? "#000000" : cell.muted ? C.rec : cell.used || tag !== " " ? color : C.faint, bg, bold: cell.muted });
       }

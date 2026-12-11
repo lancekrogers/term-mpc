@@ -21,7 +21,7 @@ export type ActionName =
   | "fullLevel" | "halfSeq" | "doubleSeq" | "countIn" | "compressor" | "halfSpeed" | "doubleSpeed" | "midiConfig"
   | "faderMenu" | "recQuantize" | "resample" | "song" | "trimSample" | "timeCorrect" | "warp" | "project"
   // app
-  | "help" | "guide" | "back" | "quit" | "save" | "load" | "inputTest" | "inputPick";
+  | "help" | "guide" | "back" | "quit" | "save" | "load" | "inputTest" | "inputPick" | "explain" | "arrows";
 
 export type Group = "mode" | "padplay" | "record" | "util" | "screen" | "pad" | "app";
 
@@ -97,8 +97,8 @@ export const BINDINGS: Binding[] = [
   { id: "sampleselect", group: "util", label: "SAMPLE SEL", shiftLabel: "SAVE SAMPLE", keys: [";"], shiftKeys: [":"], action: "sampleSelect", shiftAction: "saveSample", panel: true, help: "browse samples for the selected pad" },
   { id: "taptempo", group: "util", label: "TAP TEMPO", shiftLabel: "METRO", keys: ["t"], shiftKeys: ["T"], action: "tapTempo", shiftAction: "metro", modifier: "tapTempo", panel: true, help: "tap the tempo; hold + encoder sets BPM" },
   { id: "shift", group: "util", label: "SHIFT", keys: ["tab", "shift+tab"], action: "shift", modifier: "shift", panel: true, help: "secondary functions (sticky: tap, then the control)" },
-  { id: "minus", group: "util", label: "−", shiftLabel: "UNDO", keys: ["-", "down"], shiftKeys: ["_", "ctrl+z"], action: "minus", shiftAction: "undo", panel: true, help: "decrease / previous" },
-  { id: "plus", group: "util", label: "+", shiftLabel: "REDO", keys: ["=", "up"], shiftKeys: ["+", "ctrl+y"], action: "plus", shiftAction: "redo", panel: true, help: "increase / next" },
+  { id: "minus", group: "util", label: "−", shiftLabel: "UNDO", keys: ["-"], shiftKeys: ["_", "ctrl+z"], action: "minus", shiftAction: "undo", panel: true, help: "decrease / previous" },
+  { id: "plus", group: "util", label: "+", shiftLabel: "REDO", keys: ["="], shiftKeys: ["+", "ctrl+y"], action: "plus", shiftAction: "redo", panel: true, help: "increase / next" },
   // ---- Screen controls ----
   ...[0, 1, 2].map(
     (i): Binding => ({ id: `b${i + 1}`, group: "screen", label: `B${i + 1}`, keys: ["789"[i]], shiftKeys: ["&*("[i]], action: "button", shiftAction: "button", arg: i, panel: true, help: "page / function shown on the screen" }),
@@ -137,6 +137,8 @@ export const BINDINGS: Binding[] = [
   ),
   // ---- Keyboard only ----
   { id: "playstop", group: "app", label: "PLAY/STOP", shiftLabel: "CONTINUE", keys: ["space"], shiftKeys: ["shift+space"], action: "playStop", shiftAction: "continue", panel: false, help: "play, or stop when playing" },
+  { id: "arrows", group: "app", label: "↑/↓", keys: [], turn: { up: ["up"], down: ["down"] }, turnAction: "arrows", panel: false, help: "up/down a list; on a value, raise/lower it (as +/−)" },
+  { id: "explain", group: "app", label: "EXPLAIN", keys: ["\\", "ctrl+/"], action: "explain", panel: false, help: "explain mode: the next control says what it does here instead of doing it" },
   { id: "help", group: "app", label: "HELP", keys: ["?"], action: "help", panel: false, help: "this list" },
   { id: "guide", group: "app", label: "GUIDE", keys: ["ctrl+g"], action: "guide", panel: false, help: "show / hide the first-song guide" },
   { id: "back", group: "app", label: "BACK", keys: ["escape"], action: "back", panel: false, help: "close / disarm / back to SAMPLE" },

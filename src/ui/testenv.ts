@@ -1,11 +1,10 @@
 // For tests that load UI modules: every path the app writes points into a
 // fresh temp folder (the config file too), audio goes to the null sink and no
 // input device is opened. Import it before any UI module (load those with `import()`).
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { tempDir } from "../tempdir.ts";
 
-export const TEST_ROOT = mkdtempSync(join(tmpdir(), "term-mpc-ui-"));
+export const TEST_ROOT = tempDir("term-mpc-ui-");
 
 Object.assign(process.env, {
   TERM_MPC_STATE: join(TEST_ROOT, "state.json"),

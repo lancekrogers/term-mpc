@@ -183,6 +183,7 @@ export const resampleScreen: Screen = {
     text(frame, inside.x + 1, inside.y, busy ? `rendering SEQ ${state.curSeq + 1} → pad ${globalName(ui.rendering)}…` : `Tap the pad that gets SEQ ${state.curSeq + 1} as a new sample.`, { fg: busy ? C.accent : C.text, bold: true }, inside);
     if (inside.rows > 2) text(frame, inside.x + 1, inside.y + 2, "One pass of the sequence, rendered offline. esc cancels.", { fg: C.muted }, inside);
   },
+  padRole: () => "render the sequence onto that pad",
   pad: (state, local) => {
     resamplePick(state, local);
     return true;

@@ -224,6 +224,7 @@ export const nameEntryScreen: Screen = {
   push: { label: "next", press: (state) => nameMove(state, 1) },
   minusPlus: { label: "cursor", press: (state, dir) => nameMove(state, dir) },
   pad: () => true,
+  padRole: () => null,
   legend: () => "type a name  ⏎ DO IT  esc CANCEL  ⌫ erase  ^U clear  ←→ move  ↑↓ char",
   leave: (state) => {
     const e = entries.get(state);

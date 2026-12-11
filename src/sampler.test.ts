@@ -2,9 +2,9 @@
 // and resampling are fed synthetic chunks.
 import assert from "node:assert";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { tempDir } from "./tempdir.ts";
 import { describe, test } from "node:test";
 import {
   defaultMonitorFirst,
@@ -162,7 +162,7 @@ describe("Linux input (pulse)", () => {
 
   test("listing runs pactl; capture then opens the source by name; an unlisted index fails clearly", async () => {
     assert.match(deviceInput(48, "linux") as string, /not a listed source/);
-    const dir = mkdtempSync(join(tmpdir(), "term-mpc-pactl-"));
+    const dir = tempDir("term-mpc-pactl-");
     const fake = join(dir, "pactl");
     writeFileSync(join(dir, "sources.txt"), PACTL_SOURCES);
     writeFileSync(
@@ -235,7 +235,7 @@ exit 1
 
 describe("macOS capture failure paths (stand-in helper)", () => {
   test("missing device, helper that cannot start, zero-length capture, stop before audio, the frame cap, default input", () => {
-    const dir = mkdtempSync(join(tmpdir(), "term-mpc-capture-"));
+    const dir = tempDir("term-mpc-capture-");
     const capture = join(dir, "capture");
     const ffmpeg = join(dir, "ffmpeg");
     writeFileSync(capture, FAKE_CAPTURE);

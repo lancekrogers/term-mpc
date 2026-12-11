@@ -152,6 +152,10 @@ export interface State extends ModHost {
   take: { before: number[]; endedAt: number | null; lead: string; shown: string } | null;
   /** The first-song guide. */
   guide: GuideUi;
+  /** Explain mode: controls describe themselves instead of acting; the last description. */
+  explain: { on: boolean; lines: string[] };
+  /** Where the display was drawn, for the wheel over a list. */
+  displayRect: Rect | null;
 }
 
 /** The built-in kit for a first run: the four drums across bank A. */
@@ -217,6 +221,8 @@ export function makeState(clock: () => number = () => performance.now()): State 
     fx: newFxUi(),
     take: null,
     guide: newGuideUi(),
+    explain: { on: false, lines: [] },
+    displayRect: null,
     mods: newMods(),
     releases: false,
     clock,

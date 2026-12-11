@@ -356,6 +356,8 @@ export class Recorder {
         r: out.r,
       };
       this.engine.emit(event);
+    } else if (this.state !== "idle") {
+      this.engine.emit({ type: "recEmpty", pad: this.pad, stop: how, waiting: this.state === "waiting", thresholdDb: this.config.thresholdDb });
     }
     this.reset();
     this.publish();

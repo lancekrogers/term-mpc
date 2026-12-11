@@ -1,12 +1,12 @@
 import assert from "node:assert";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { decodeFile, encodeWav24, readWav, writeWav24 } from "./audiofile.ts";
+import { tempDir } from "./tempdir.ts";
 
-const dir = mkdtempSync(join(tmpdir(), "term-mpc-audio-"));
+const dir = tempDir("term-mpc-audio-");
 
 function crossingsPerSec(x: Float32Array): number {
   let n = 0;

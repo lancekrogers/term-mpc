@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { spawnSync } from "node:child_process";
 import { audioEnv, loadConfig, parseJsonc, resolveConfig, template, typedValue, writeSetting, type ConfigInput } from "./config.ts";
 import { configFile, dataDir } from "./platform.ts";
+import { tempDir } from "./tempdir.ts";
 
-const scratch = mkdtempSync(join(tmpdir(), "term-mpc-config-"));
+const scratch = tempDir("term-mpc-config-");
 let n = 0;
 const fresh = () => {
   const d = join(scratch, `t${++n}`);

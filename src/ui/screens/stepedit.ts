@@ -162,6 +162,8 @@ export const stepEditScreen: Screen = {
   push: { label: "BPM whole/dec", press: (state) => (state.seqUi.bpmWindow ? toggleBpmFine(state) : pick(state, 1)) },
   minusPlus: { label: "event", press: (state, dir) => (state.seqUi.bpmWindow ? nudgeTempo(state, dir) : pick(state, dir)) },
   fader: (state, dir, shift) => nudgeSelected(state, dir, shift),
+  faderRole: "nudge the event's timing",
+  padRole: () => "pick that pad's event on this step (or play it)",
   pad: (state, local) => {
     const pad = globalPad(state, local);
     const seq = curSequence(state);

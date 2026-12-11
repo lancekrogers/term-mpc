@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { readWav, sharedAudio, type Audio } from "./audiofile.ts";
@@ -19,6 +18,7 @@ import {
   trimSample,
   zoomRange,
 } from "./sampleedit.ts";
+import { tempDir } from "./tempdir.ts";
 
 /** Frame i holds i/1000 on the left and -i/1000 on the right. */
 function ramp(frames: number): Audio {
@@ -34,9 +34,9 @@ function scratch(): string {
   const base = process.env.TERM_MPC_RECORD_DIR;
   if (base) {
     mkdirSync(base, { recursive: true });
-    return mkdtempSync(join(base, "edit-"));
+    return tempDir("edit-", base);
   }
-  return mkdtempSync(join(tmpdir(), "term-mpc-edit-"));
+  return tempDir("term-mpc-edit-");
 }
 
 describe("sample edits", () => {

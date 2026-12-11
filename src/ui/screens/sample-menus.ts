@@ -73,6 +73,7 @@ export const faderScreen: Screen = {
     },
   },
   push: { label: "select", press: (state) => pickFader(state) },
+  list: (state) => ({ index: sui(state).faderRow, move: (dir) => (sui(state).faderRow = clamp(sui(state).faderRow + dir, 0, FADER_TARGETS.length - 1)) }),
   minusPlus: {
     label: "browse",
     press: (state, dir) => {
@@ -116,6 +117,7 @@ export const inputConfigScreen: Screen = {
     },
   },
   push: { label: "change", press: (state, shift) => stepConfig(state, shift ? -1 : 1) },
+  list: (state) => ({ index: sui(state).configRow, move: (dir) => (sui(state).configRow = clamp(sui(state).configRow + dir, 0, CONFIG_PARAMS.length - 1)) }),
   minusPlus: { label: "change", press: (state, dir) => stepConfig(state, dir) },
   enter: (state) => {
     updateStream(state);

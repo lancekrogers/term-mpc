@@ -1,6 +1,5 @@
 import assert from "node:assert";
-import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import {
@@ -43,8 +42,9 @@ import {
   type NoteEvent,
   type Sequence,
 } from "./model.ts";
+import { tempDir } from "./tempdir.ts";
 
-const dir = mkdtempSync(join(tmpdir(), "term-mpc-model-"));
+const dir = tempDir("term-mpc-model-");
 
 /** The shape the version 2 app's saveState wrote. */
 function v2Fixture(): Record<string, unknown> {

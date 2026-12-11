@@ -1,6 +1,5 @@
 import assert from "node:assert";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { newProject, saveProject } from "./model.ts";
@@ -23,9 +22,10 @@ import {
   writeSettings,
   writeTo,
 } from "./projects.ts";
+import { tempDir } from "./tempdir.ts";
 
 const APP_ROOT = resolve(import.meta.dirname, "..");
-const scratch = mkdtempSync(join(tmpdir(), "term-mpc-projects-"));
+const scratch = tempDir("term-mpc-projects-");
 let n = 0;
 
 /** A fresh app root with the shipped samples, and nothing else unless asked. */

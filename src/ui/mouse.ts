@@ -32,7 +32,9 @@ export function handleMouse(state: State, key: Key): boolean {
   const hit = state.hits.find((h) => insideRect(m.x, m.y, h.rect));
   const b = hit ? BY_ID.get(hit.id) : undefined;
   if (m.action === "scroll-up" || m.action === "scroll-down") {
-    if (hit && b?.turnAction) turnControl(state, hit.id, m.action === "scroll-up" ? 1 : -1);
+    const overList = !hit && state.displayRect && insideRect(m.x, m.y, state.displayRect) && currentScreen(state).list?.(state);
+    if (overList) turnControl(state, "arrows", m.action === "scroll-up" ? 1 : -1);
+    else if (hit && b?.turnAction) turnControl(state, hit.id, m.action === "scroll-up" ? 1 : -1);
     return true;
   }
   if (m.action === "press" && m.button === "left") {

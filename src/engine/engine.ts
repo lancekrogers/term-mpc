@@ -35,6 +35,10 @@ const PARAM = 2;
 const CLICK = 3;
 const WARP_CACHE = 8;
 const LIMIT = 4;
+/** The master limiter acts on anything over 0 dBFS, pulling it down to -1 dBFS, and lets go over about 80 ms. */
+export const CEILING = 1;
+const LIMITER_TARGET = 0.891;
+const LIMITER_RELEASE = 1 - Math.exp(-1 / (0.08 * 44100));
 
 // ---------------------------------------------------------------------------
 // Commands, status, events
@@ -188,6 +192,8 @@ export class Engine {
   private mainVolume = 1;
   private kitDb = 0;
   private gainNow = 1;
+  /** Master limiter gain: exactly 1 until a peak would pass the ceiling. */
+  private limGain = 1;
   private fullLevel = false;
   private sixteen = { on: false, kind: "velocity" as SixteenType, pad: 0 };
   private knobOn = false;
@@ -731,6 +737,7 @@ export class Engine {
     const step = (target - g0) / frames;
     let pl = this.peakL;
     let pr = this.peakR;
+    let lim = this.limGain;
     for (let i = 0; i < frames; i++) {
       const g = g0 + step * (i + 1);
       let l = dryL[i] * g;
@@ -738,6 +745,15 @@ export class Engine {
       // Last-resort guard for the sink: NaN becomes 0, overs stop at ±4.
       if (!(l <= LIMIT && l >= -LIMIT)) l = l > LIMIT ? LIMIT : l < -LIMIT ? -LIMIT : 0;
       if (!(r <= LIMIT && r >= -LIMIT)) r = r > LIMIT ? LIMIT : r < -LIMIT ? -LIMIT : 0;
+      // Master limiter: transparent up to 0 dBFS; an over is pulled down to -1 dBFS at once, then the gain recovers.
+      const peak = Math.max(l < 0 ? -l : l, r < 0 ? -r : r);
+      if (peak * lim > CEILING) lim = LIMITER_TARGET / peak;
+      if (lim !== 1) {
+        l *= lim;
+        r *= lim;
+        lim += (1 - lim) * LIMITER_RELEASE;
+        if (lim > 0.99999) lim = 1;
+      }
       dryL[i] = l;
       dryR[i] = r;
       outL[at + i] = l;
@@ -748,6 +764,7 @@ export class Engine {
       if (ar > pr) pr = ar;
     }
     this.gainNow = target;
+    this.limGain = lim;
     this.peakL = pl;
     this.peakR = pr;
     for (const tap of this.captureTaps) tap.capture(dryL, dryR, frames);

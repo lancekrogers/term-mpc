@@ -371,6 +371,7 @@ export function browserScreen(): Screen {
     encoder: { label: "browse", turn: (state, dir) => move(state, dir) },
     push: { label: "open/load", press: push },
     minusPlus: { label: "browse", press: (state, dir) => move(state, -dir) },
+    list: (state) => ({ index: browserOf(state).cursor, move: (dir) => move(state, dir) }),
     enter: (state) => {
       state.browsing = true;
       list(state);

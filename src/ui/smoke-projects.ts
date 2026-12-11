@@ -4,7 +4,6 @@
 import { createTestApp } from "tui";
 import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { browserView } from "./browser.ts";
 import { pressControl } from "./controls.ts";
@@ -16,6 +15,7 @@ import { projectView } from "./screens/project.ts";
 import { CONFIG, LAYOUT, USER_SAMPLES_DIR, currentName, sampleDirs } from "./session.ts";
 import { type State, makeState } from "./state.ts";
 import { view } from "./view.ts";
+import { tempDir } from "../tempdir.ts";
 
 const BIG = 600;
 
@@ -299,7 +299,8 @@ export async function projectChecks(cols: number, rows: number): Promise<Record<
   // ---- Storage: the folders in use; a sample folder added applies at once, the projects folder at restart ----
   menuItem(8);
   const storeScreen = screen();
-  const extra = join(tmpdir(), `term-mpc-smoke-extra-${run}`);
+  const storageTmp = tempDir("term-mpc-smoke-storage-");
+  const extra = join(storageTmp, `term-mpc-smoke-extra-${run}`);
   mkdirSync(extra, { recursive: true });
   copyFileSync(join(SAMPLE_DIR, "snare.wav"), join(extra, "extra snare.wav"));
   moveTo(projectView(state).items.indexOf("add"), () => projectView(state).cursor);
@@ -328,7 +329,7 @@ export async function projectChecks(cols: number, rows: number): Promise<Record<
   const removed = !sampleDirs().includes(extra) && existsSync(join(extra, "extra snare.wav"));
   // The projects folder: refused while TERM_MPC_PROJECTS_DIR sets it; otherwise every project is copied, checked and used at once.
   const before2 = LAYOUT.projectsDir;
-  const later = join(tmpdir(), `term-mpc-smoke-later-${run}`);
+  const later = join(storageTmp, `term-mpc-smoke-later-${run}`);
   const moveTo2 = () => {
     moveTo(0, () => projectView(state).cursor);
     press("enter");

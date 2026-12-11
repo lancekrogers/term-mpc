@@ -220,15 +220,19 @@ export function selectSequence(state: State, index: number): void {
   state.status = `SEQ ${i + 1}${seqHasNotes(state, i) ? "" : " (empty)"}`;
 }
 
-/** A pad standing for a sequence of the current bank: lit with events, filled while playing, blinking while queued. */
+/** The stopped current sequence's flash: on for one phase, off for the next. */
+export const BLINK_MS = 500;
+
+/** A pad standing for a sequence of the current bank: lit with events, filled while playing, blinking while queued, flashing while stopped as the current one. */
 export function sequencePadLook(state: State, local: number, current = state.curSeq): PadLook {
   const i = globalPad(state, local);
   const queued = state.playing ? (link.status?.queued ?? -1) : -1;
   const blink = Math.floor(state.clock() / 250) % 2 === 0;
+  const flash = state.mode === "seq" && !state.playing && i === current && Math.floor(state.clock() / BLINK_MS) % 2 === 0;
   return {
     label: `S${i + 1}`,
     lit: seqHasNotes(state, i),
-    hot: (state.playing && i === state.curSeq) || (i === queued && blink),
+    hot: (state.playing && i === state.curSeq) || (i === queued && blink) || flash,
     selected: i === current,
     marked: !!state.copy?.to.includes(i),
     color: seqHasNotes(state, i) ? C.play : C.line,

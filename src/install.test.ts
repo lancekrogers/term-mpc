@@ -3,14 +3,14 @@
 // it would start the app with instead of starting it.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
+import { tempDir } from "./tempdir.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 const SCRIPTS = join(ROOT, ".justfiles", "scripts");
-const dir = mkdtempSync(join(tmpdir(), "term-mpc-install-"));
+const dir = tempDir("term-mpc-install-");
 const fakes = join(dir, "fakes");
 mkdirSync(fakes);
 const stub = (name: string, body: string) => {

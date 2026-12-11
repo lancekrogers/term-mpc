@@ -14,6 +14,8 @@ import { KEY_VELOCITY, type State, padName, sampleOf } from "./state.ts";
 import { fire, repeatDivisions, setRepeatDivision } from "./transport.ts";
 import { takeover } from "./takeover.ts";
 import { faderView } from "./edit.ts";
+import { explainControl, toggleExplain } from "./explain.ts";
+import { does, padRole } from "./live.ts";
 
 export interface PressOpts {
   /** The key's own SHIFT variant was used (e.g. "Z"). */
@@ -37,6 +39,11 @@ function takeShift(state: State, explicit: boolean): boolean {
 export function pressControl(state: State, id: string, o: PressOpts = {}): void {
   const b = BY_ID.get(id);
   if (!b) return;
+  if (state.explain.on && b.id !== "explain" && b.id !== "quit") {
+    if (b.id === "back") toggleExplain(state, false);
+    else explainControl(state, b.id, "press");
+    return;
+  }
   const by = o.by ?? null;
   if (b.modifier === "shift") {
     if (isRepeat(state, "shift", by)) return;
@@ -54,6 +61,10 @@ export function pressControl(state: State, id: string, o: PressOpts = {}): void 
   if (b.id === "erase" && state.copy && !useShift) {
     state.lastControl = { id: b.id, action: "copy", shifted: false };
     finishCopy(state);
+    return;
+  }
+  if (does(state, b.id, useShift, "press") === null) {
+    state.status = `${useShift ? "SHIFT+" : ""}${b.label} does nothing on ${currentScreen(state).title}`;
     return;
   }
   if (b.modifier && !useShift) {
@@ -94,7 +105,15 @@ export interface TurnOpts {
 export function turnControl(state: State, id: string, dir: number, o: TurnOpts = {}): void {
   const b = BY_ID.get(id);
   if (!b?.turnAction) return;
+  if (state.explain.on) {
+    explainControl(state, b.id, "turn");
+    return;
+  }
   const shift = takeShift(state, !!o.shift);
+  if (does(state, b.id, shift, "turn") === null) {
+    state.status = `${shift ? "SHIFT+" : ""}${b.label} does nothing on ${currentScreen(state).title}`;
+    return;
+  }
   state.lastControl = { id: b.id, action: b.turnAction, shifted: shift };
   switch (b.turnAction) {
     case "knob":
@@ -120,6 +139,12 @@ export function turnControl(state: State, id: string, dir: number, o: TurnOpts =
     case "mainVolume":
       mainVolumeMove(state, dir, o.to);
       return;
+    case "arrows": {
+      const list = currentScreen(state).list?.(state);
+      if (list && !state.noteRepeat) list.move(-dir);
+      else minusPlus(state, dir, (d) => nudgeKnob(state, d));
+      return;
+    }
     case "encoder": {
       if (dir === 0) return;
       if (armed(state, "tapTempo")) {
@@ -249,6 +274,10 @@ function padPress(state: State, b: Binding, shift: boolean, by: string | null, v
     mark("mute");
     consume(state, "mute");
     toggleMute(state, local);
+    return;
+  }
+  if (padRole(state, local) === null) {
+    state.status = `pads do nothing on ${currentScreen(state).title}`;
     return;
   }
   if (state.noteRepeat) consume(state, "noteRepeat");

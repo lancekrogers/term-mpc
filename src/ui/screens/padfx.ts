@@ -108,6 +108,7 @@ export const padFxScreen: Screen = {
     },
   },
   pad: engage,
+  padRole: () => "hold to apply that pad's effect",
   padLook: padFxFace,
   pressure: (state, local, value) => {
     if (state.fx.held.get(local) === MOUSE) link.padFxPressure(local, value);
@@ -168,6 +169,7 @@ export const flexBeatScreen: Screen = {
   draw: drawFlex,
   knobs: flexKnobs,
   buttons: (state) => [null, null, { label: "QUANTIZE", press: () => toggleQuantize(state), active: state.project.flexBeat.quantize }],
+  padRole: () => "start that time effect (pad 1 stops)",
   pad: (state, local) => {
     link.flexPad(local);
     state.status = `FLEX BEAT ${FLEX_PADS[local]}${local > 0 && state.project.flexBeat.mode === "oneshot" ? " (one shot)" : ""}`;

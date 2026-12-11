@@ -393,6 +393,12 @@ export function projectScreen(): Screen {
     encoder: { label: "browse", turn: (state, dir) => move(state, dir) },
     push: { label: "select", press: push },
     minusPlus: { label: "browse", press: (state, dir) => move(state, -dir) },
+    list: (state) => {
+      const m = menuOf(state);
+      if (!["menu", "categories", "items", "pick", "storage"].includes(m.page)) return null;
+      const index = m.page === "menu" ? m.menu : m.page === "categories" ? m.cat : m.page === "storage" ? m.store : m.item;
+      return { index, move: (dir) => move(state, dir) };
+    },
     enter: (state) => {
       const m = menuOf(state);
       m.page = "menu";

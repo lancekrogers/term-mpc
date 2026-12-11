@@ -5,12 +5,12 @@
 // playing, so no audio hardware is needed.
 import assert from "node:assert";
 import { spawn, type ChildProcess } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, test } from "node:test";
+import { tempDir } from "./tempdir.ts";
 
-const dir = mkdtempSync(join(tmpdir(), "term-mpc-proc-"));
+const dir = tempDir("term-mpc-proc-");
 const fake = join(dir, "afplay");
 writeFileSync(fake, '#!/bin/sh\nprintf "%s\\n" "$$" >> "$TERM_MPC_TEST_PIDS"\nexec sleep 600\n');
 chmodSync(fake, 0o755);
