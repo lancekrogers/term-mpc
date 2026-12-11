@@ -1,6 +1,7 @@
 import { type Frame, type Key } from "tui";
 import { quitApp } from "./actions.ts";
 import { toggleGuide } from "./guide.ts";
+import { BACK_KEY, SKIP_KEY, backStep, handleMenuKey, skipStep, syncLesson } from "./lesson.ts";
 import { KEY_INDEX, type KeyHit } from "./bindings.ts";
 import { pressControl, turnControl } from "./controls.ts";
 import { automateChanges, syncEngine } from "./edit.ts";
@@ -43,6 +44,7 @@ export function handleKey(state: State, key: Key): boolean {
     quitApp(state);
     return true;
   }
+  if (state.guide.menu.open && handleMenuKey(state, key, id)) return true;
   if (state.intro) {
     // The intro closes on any key, and that key still does its job (a pad still plays); esc only closes it.
     state.intro = false;
@@ -61,6 +63,12 @@ export function handleKey(state: State, key: Key): boolean {
     return true;
   }
   if (key.name === "mouse") return handleMouse(state, key);
+  if ((id === SKIP_KEY || id === BACK_KEY) && state.guide.lesson) {
+    if (id === SKIP_KEY) skipStep(state);
+    else backStep(state);
+    state.guide.open = true;
+    return true;
+  }
   const hit = lookupKey(key);
   if (!hit) return false;
   const by = key.base || null;
@@ -92,5 +100,6 @@ export function onKey(state: State, key: Key, _frame?: Frame): boolean {
   // Undo, redo and reload swap the whole project: those are not knob moves.
   if (state.project === project) automateChanges(state, pad, before);
   syncEngine(state);
+  if (state.guide.lesson) syncLesson(state);
   return handled;
 }

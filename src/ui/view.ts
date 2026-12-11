@@ -5,6 +5,7 @@ import { knobFor } from "./controls.ts";
 import { link, rt } from "./ctx.ts";
 import { faderView } from "./edit.ts";
 import { drawGuidePanel } from "./guide.ts";
+import { drawLessonMenu } from "./lesson.ts";
 import { drawHelp, legendLine } from "./legend.ts";
 import { armed, tickMods } from "./modifiers.ts";
 import { drawIntro, drawPicker } from "./overlays.ts";
@@ -129,6 +130,7 @@ export function view(state: State, frame: Frame): void {
   }
 
   if (state.help) drawHelp(state, frame);
+  if (state.guide.menu.open) drawLessonMenu(state, frame);
   if (state.picking) drawPicker(state, frame);
   if (state.intro) drawIntro(state, frame);
 }

@@ -269,7 +269,7 @@ And the app's own keys:
 | Control | Key | Does |
 | --- | --- | --- |
 | HELP | `?` | every key, page by page |
-| GUIDE | `ctrl+g` | show or hide the first-song guide |
+| GUIDE | `ctrl+g` | the lessons: pick one, skip or go back a step |
 | BACK | `esc` | close / disarm / back to SAMPLE |
 | SAVE | `ctrl+s` | save the project now (it also auto-saves) |
 | RELOAD | `ctrl+o` | reload the project from disk |

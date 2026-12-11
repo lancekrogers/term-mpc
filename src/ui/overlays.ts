@@ -16,7 +16,7 @@ export function drawIntro(state: State, frame: Frame): void {
     "",
     "Pads: z x c v / a s d f / q w e r / 1 2 3 4 (pad 1 bottom-left).",
     "tab is SHIFT: tab then a pad runs the red function under it.",
-    "ctrl+g shows a step-by-step guide to a first song.",
+    "ctrl+g opens the lessons: a first song, drums, chopping, sampling, more.",
     "",
     "  esc goes back · ? lists every key · ctrl+c quits",
   ];

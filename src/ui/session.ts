@@ -110,7 +110,13 @@ export function readCurrent(): LoadedProject {
 }
 
 function appSettings(state: State): Record<string, unknown> {
-  return { introSeen: state.introSeen, inputIndex: state.inputIndex, inputName: state.inputName, guideOff: state.guide.off };
+  return { introSeen: state.introSeen, inputIndex: state.inputIndex, inputName: state.inputName, guideOff: state.guide.off, lessonsDone: state.guide.done };
+}
+
+/** Writes the app settings now (a finished lesson), without the project when it has a folder. */
+export function saveAppSettings(state: State): void {
+  if (LAYOUT.override) return saveCurrent(state);
+  writeSettings(LAYOUT.projectsDir, { ...readSettings(LAYOUT.projectsDir), app: appSettings(state) });
 }
 
 /** Writes the current project where it lives (auto-save, ctrl+s, quit). */

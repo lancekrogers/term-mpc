@@ -404,6 +404,7 @@ export function loadState(state: State): boolean {
   }
   if (extra.introSeen === true) state.introSeen = true;
   if (extra.guideOff === true) state.guide.off = true;
+  if (Array.isArray(extra.lessonsDone)) state.guide.done = extra.lessonsDone.filter((id): id is string => typeof id === "string");
   state.curSeq = clampI(state.curSeq, state.project.sequences.length - 1);
   return true;
 }
