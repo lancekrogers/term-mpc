@@ -112,16 +112,49 @@ test("the encoder, its push and -/+ work on every screen", () => {
   }
 });
 
-test("the README key tables match the binding table", () => {
-  const readme = readFileSync(join(UI, "..", "..", "README.md"), "utf8");
-  const keys = readme.slice(readme.indexOf("## Keys"), readme.indexOf("## Screens"));
-  const rows = keys.split("\n").filter((l) => l.startsWith("|"));
-  const shown = (k: string) => "`" + k.replace(/\bleft\b/, "←").replace(/\bright\b/, "→").replace(/^up$/, "↑").replace(/^down$/, "↓").replace(/^escape$/, "esc") + "`";
+const shown = (k: string) => "`" + k.replace(/\bleft\b/, "←").replace(/\bright\b/, "→").replace(/^up$/, "↑").replace(/^down$/, "↓").replace(/^escape$/, "esc") + "`";
+const specOf = (k: string) => ({ "←": "left", "→": "right", "↑": "up", "↓": "down", esc: "escape" })[k] ?? k;
+const ROOT = join(UI, "..", "..");
+/** The text of a markdown file from one heading up to the next heading of the same level. */
+function section(file: string, heading: string): string {
+  const text = readFileSync(join(ROOT, file), "utf8");
+  const start = text.indexOf(`\n${heading}\n`);
+  assert.ok(start >= 0, `${file} has no "${heading}"`);
+  const level = heading.split(" ")[0];
+  const end = text.indexOf(`\n${level} `, start + heading.length + 2);
+  return text.slice(start, end < 0 ? undefined : end);
+}
+
+test("the key tables in docs/keys.md match the binding table", () => {
+  const tables = ["## Panel controls", "## Pads", "## The app's own keys"].map((h) => section("docs/keys.md", h)).join("\n");
+  const rows = tables.split("\n").filter((l) => l.startsWith("|"));
   for (const b of BINDINGS) {
     const all = [...b.keys, ...(b.shiftKeys ?? []), ...Object.values(b.turn ?? {}).flat()];
     const names = [b.label, b.shiftLabel].filter((n): n is string => !!n);
     const row = rows.find((r) => names.some((n) => r.includes(n)) && all.every((k) => r.includes(shown(k))));
-    assert.ok(row, `${b.id}: no README row names ${names.join("/")} with ${all.map(shown).join(" ")}`);
+    assert.ok(row, `${b.id}: no docs/keys.md row names ${names.join("/")} with ${all.map(shown).join(" ")}`);
+  }
+});
+
+test("the README's first keys reach the controls they name, and its pad grid matches the pads", () => {
+  const text = section("README.md", "## Your first five minutes");
+  const rows = text.split("\n").filter((l) => l.startsWith("| ") && !l.startsWith("| ---") && !l.startsWith("| Control"));
+  assert.ok(rows.length >= 8, `${rows.length} key rows`);
+  for (const row of rows) {
+    const [name, keys] = row.split("|").slice(1, 3);
+    const tokens = [...keys.matchAll(/`([^`]+)`/g)].map((m) => m[1]);
+    assert.ok(tokens.length > 0, `no keys in ${row}`);
+    for (const t of tokens) {
+      const hit = KEY_INDEX.get(specOf(t));
+      assert.ok(hit, `README key ${t} is bound to nothing`);
+      const label = hit.variant === "shift" ? hit.binding.shiftLabel : hit.binding.label;
+      assert.ok(label && name.includes(label), `README: ${t} is ${label ?? hit.binding.id}, not ${name.trim()}`);
+    }
+  }
+  const grid = [...text.matchAll(/^(\S) (\S) (\S) (\S) +(\d+) +(\d+) +(\d+) +(\d+)$/gm)];
+  assert.strictEqual(grid.length, 4, "the pad grid has four rows");
+  for (const m of grid) {
+    for (let i = 0; i < 4; i++) assert.strictEqual(KEY_INDEX.get(m[1 + i])?.binding.id, `pad${m[5 + i]}`, `README grid: ${m[1 + i]} is not pad ${m[5 + i]}`);
   }
 });
 

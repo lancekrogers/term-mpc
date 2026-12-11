@@ -53,7 +53,7 @@ Every numbered control and every SHIFT function printed on the panel, with the r
 | 19 | -/+ | decrease/increase, list down/up | UNDO / REDO | **done**: S62, S63 |
 | 20 | B1-B3 | page and function buttons | per screen | **done**: every screen's buttons are in its row below |
 | 21 | K1-K3 | parameters; arrows toward the value | per screen | **approximated**: P64, P65 |
-| 22 | FADER | pad volume by default; Step Edit timing | (PAD 9 picks the target) | **approximated**: P61-P63, S56; no LED (P65) |
+| 22 | FADER | pad volume by default; Step Edit timing | (PAD 9 picks the target) | **approximated**: P61-P63, S56; its LED shows the value, not the takeover (P65) |
 | 23 | ERASE | erase sample / events / sequence / automation | COPY | **done** P58, S30-S32, S34, C20; COPY **approximated**: P59, S61 |
 | 24 | NOTE REPEAT | repeat at the division, B1-B3 division, hold | TRIPLET | **done** S35, S37-S39; hold **approximated** S36 |
 | 25 | PAD BANK | next bank; hold + pad 1-8 jumps | previous bank | **done** P1, P2; hold **approximated** P3 |
@@ -191,7 +191,7 @@ Row IDs: P = pads and Sample Mode, C = Chop, R = Sample Record, S = Sequence Mod
 | P62 | Fader targets: Pad Volume, Pan, Tune, Amp Attack, Amp Decay/Release, Filter Cutoff, Kit Volume | p.58 | **approximated**: the Amp Decay/Release target is labelled DECAY on the fader | smoke `faderMenu`; smoke `extras`; smoke `autoErase` |
 | P63 | Fader menu B3 turns the fader on/off | p.58 | **done** | smoke `faderMenu` |
 | P64 | Takeover modes Pickup / Scaled / Instant (mouse drags of K1-K3 and fader) | p.61 | **approximated**: keys are relative, so takeover applies to mouse drags only | `src/ui/takeover.test.ts` "takeover modes: fader, parameters, and Knob FX while it is on"; `src/ui/takeover.test.ts` "a control never touched holds its parameter: the first drag moves it at once"; `src/ui/takeover.test.ts` "Scaled: after keys moved the value, the drag closes the gap and meets it at the end of travel"; `src/ui/takeover.test.ts` "Scaled on a stepped parameter still moves with small drags"; `src/ui/takeover.test.ts` "Pickup: the fader waits until it crosses the value, then follows"; `src/ui/takeover.test.ts` "Instant: the value jumps to the control"; `src/model.test.ts` "defaults follow the guide"; smoke `takeover`; smoke `scaledTakeover`; smoke `faderTakeover` |
-| P65 | Takeover arrows shown | p.18 | **approximated**: the fader has no LED; ▲/▼ arrows beside it and ◀/▶ beside the knob labels show the way to the value | `src/ui/takeover.test.ts` "Pickup: the fader waits until it crosses the value, then follows"; smoke `takeover`; smoke `scaledTakeover` |
+| P65 | Takeover arrows shown | p.18 | **approximated**: the fader's LED shows its value, not the takeover; ▲/▼ arrows beside it and ◀/▶ beside the knob labels show the way to the value | `src/ui/takeover.test.ts` "Pickup: the fader waits until it crosses the value, then follows"; smoke `takeover`; smoke `scaledTakeover` |
 
 ### Chop
 
