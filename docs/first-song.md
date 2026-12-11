@@ -107,7 +107,7 @@ This is how your own sounds get onto pads.
    it with K1/K2 (start and end).
 
 macOS asks for microphone permission the first time. System audio needs the
-output routed through a loopback device; see "Sampling" in the README.
+output routed through a loopback device; see [Sampling](sampling.md#recording-system-audio-on-macos).
 
 **No microphone? Resample.** `E` (SHIFT+PAD 11), then a pad, renders the
 current sequence offline onto that pad and selects it. The guide names a free
