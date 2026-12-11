@@ -110,7 +110,13 @@ export function readCurrent(): LoadedProject {
 }
 
 function appSettings(state: State): Record<string, unknown> {
-  return { introSeen: state.introSeen, inputIndex: state.inputIndex, inputName: state.inputName, guideOff: state.guide.off };
+  return { introSeen: state.introSeen, inputIndex: state.inputIndex, inputName: state.inputName, guideOff: state.guide.off, lessonsDone: state.guide.done };
+}
+
+/** Writes the app settings now (a finished lesson), without the project when it has a folder. */
+export function saveAppSettings(state: State): void {
+  if (LAYOUT.override) return saveCurrent(state);
+  writeSettings(LAYOUT.projectsDir, { ...readSettings(LAYOUT.projectsDir), app: appSettings(state) });
 }
 
 /** Writes the current project where it lives (auto-save, ctrl+s, quit). */
@@ -155,6 +161,8 @@ function apply(state: State, project: Project): void {
   state.cursor = 0;
   state.bank = 0;
   state.curSeq = 0;
+  // The engine plays and records the sequence it last picked: SEQ 1 now, as the screen says.
+  link.selectSequence(0);
   state.seqSel = 0;
   state.songCursor = 0;
   saver?.markSaved();

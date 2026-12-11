@@ -49,15 +49,24 @@ test("the intro closes on the first key and the key still plays its pad; esc onl
   assert.strictEqual(other.status, before);
 });
 
-test("ctrl+g opens the guide from the intro and from help", () => {
+test("ctrl+g opens the lesson menu from the intro and from help; hiding the lesson is remembered", () => {
   const state = makeState();
   state.intro = true;
   handleKey(state, char("g", true));
-  assert.strictEqual(state.guide.open, true);
+  assert.strictEqual(state.guide.menu.open, true);
+  handleKey(state, char("g", true));
+  assert.strictEqual(state.guide.menu.open, false);
   state.help = true;
   handleKey(state, char("g", true));
   assert.strictEqual(state.help, false);
-  assert.strictEqual(state.guide.open, false);
+  assert.strictEqual(state.guide.menu.open, true);
+  handleKey(state, named("escape"));
+  state.project = newProject("Untitled");
+  offerGuide(state);
+  assert.strictEqual(state.guide.open, true);
+  handleKey(state, char("g", true));
+  handleKey(state, named("enter"));
+  assert.strictEqual(state.guide.open, false, "the first item hides the lesson");
   assert.strictEqual(state.guide.off, true, "closing it is remembered");
 });
 
@@ -158,12 +167,12 @@ test("the guide draws beside the pads at 100x40 and 88x36, and above the screen 
     const text = screen(state, cols, rows).join("\n");
     assert.ok(text.includes("FIRST SONG 1/7 · SAMPLE"), `${cols}x${rows}`);
     assert.ok(text.includes("▸ Sounds on the pads"));
-    assert.ok(text.includes("^G hides this guide"), `${cols}x${rows}: the footer fits`);
+    assert.ok(text.includes("^G menu ^N skip ^B back"), `${cols}x${rows}: the footer fits`);
     assert.ok(text.includes("SAMPLE"), "the screen is still there");
   }
   const compact = screen(state, 80, 24);
   assert.match(compact[1], /FIRST SONG 1\/7 ▸······ SAMPLE: Sounds on the pads/);
-  assert.ok(compact[2].trim() === guideSteps(state)[0].line, compact[2]);
+  assert.ok(compact[2].trim().startsWith(guideSteps(state)[0].line), compact[2]);
   state.guide.open = false;
   assert.ok(!screen(state, 80, 24).join("\n").includes("FIRST SONG"));
   assert.ok(!screen(state, 100, 40).join("\n").includes("FIRST SONG"));

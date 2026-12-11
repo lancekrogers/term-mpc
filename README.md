@@ -18,8 +18,28 @@ sequencer itself, so a hit costs no process start.
 the two modes, SAMPLE for your sounds and SEQ for patterns. Then it walks a
 song step by step: load a kit, record a pattern, record a sample onto a pad,
 record a second pattern, chain them in Song, export a WAV and save.
-In the app, `ctrl+g` shows the same steps beside the pads and ticks them off as
-you go.
+In the app, the same steps show beside the pads and tick off as you go; it is
+the first lesson in the `ctrl+g` menu.
+
+**Then the [lessons](docs/lessons/README.md)**, each a few minutes long and
+each in the app under `ctrl+g`. A lesson shows one step at a time, what to do
+and why, with the exact keys, and moves on when the app shows you did it;
+`ctrl+n` skips a step, `ctrl+b` goes back one. Finished lessons keep their tick.
+A lesson starts in a new project and keeps the one you had open (unsaved work
+is saved first as `Unsaved work`):
+1. [First song](docs/lessons/01-first-song.md)
+2. [Finger drumming](docs/lessons/02-drums.md): metronome, count-in, overdub,
+   undo, erase, quantize, swing
+3. [Chop a loop](docs/lessons/03-chop.md): slices across the pads, a trimmed
+   slice, a new beat from them
+4. [Sample a sound](docs/lessons/04-sampling.md): SAMPLE REC from a microphone,
+   the threshold, trimming, saving it under a name
+5. [Shape a sound](docs/lessons/05-shape.md): tune, envelope, filter, Pad FX,
+   Knob FX, the fader, 16 Levels
+6. [Build a song](docs/lessons/06-song.md): several sequences, mutes and mute
+   groups, SONG, a WAV, resampling a part to a pad
+7. [Projects](docs/lessons/07-projects.md): Save, Save As, opening another
+   project, New Project, the recent list
 
 `PARITY.md` goes through the user guide behaviour by behaviour: what matches,
 what is approximated and how, and what proves each one.
@@ -231,9 +251,8 @@ the default background. Small tags on a pad mark Mute (M), Loop (L), Reverse
 (R) and Note On (H).
 
 The bottom line lists what is live on the current screen with its keys, from
-the same table as the lights; `?` lists every key, page by page. The
-first-song guide (`ctrl+g`) takes the meters' and speaker's place while it is
-open.
+the same table as the lights; `?` lists every key, page by page. A
+lesson (`ctrl+g`) takes the meters' and speaker's place while it is open.
 
 **Arrows**: `↑`/`↓` move up and down any list or menu (the sample browser,
 the Project menu and its lists, FX SELECT, the Song list, the Fader menu,
@@ -298,7 +317,7 @@ And the app's own keys:
 | HELP | `?` | every key, page by page |
 | EXPLAIN | `\` `ctrl+/` | explain mode: the next control says what it does on this screen instead of doing it; `\` again or `esc` leaves |
 | ↑/↓ | `↑` `↓` | up and down a list or menu (the highlight moves the way the arrow points); on a value, raise or lower it like + and − |
-| GUIDE | `ctrl+g` | show or hide the first-song guide |
+| GUIDE | `ctrl+g` | the lessons: pick one, skip or go back a step |
 | BACK | `esc` | close / disarm / back to SAMPLE |
 | SAVE | `ctrl+s` | save the project now (it also auto-saves) |
 | RELOAD | `ctrl+o` | reload the project from disk |
@@ -805,6 +824,7 @@ terminal, so these are unverified until someone listens. Exact steps are in
 | `scripts/lifecycle-pty.py` | The pty lifecycle test |
 | `demos/` | The demo tapes and their launchers (`bin/`), the recording and checking scripts, and the videos and GIFs |
 | `docs/first-song.md` | The first-song tutorial and recipes for a loop, a chop, sampling and resampling |
+| `docs/lessons/` | The lessons, written from the same steps the app shows (`npm run docs:lessons` rewrites them; a test fails when they differ) |
 
 ## Reference Documents
 

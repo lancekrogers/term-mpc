@@ -8,7 +8,7 @@ import { RECORD_DIR, link } from "./ctx.ts";
 import { syncEngine } from "./edit.ts";
 import { onKey } from "./keys.ts";
 import { projectChecks } from "./smoke-projects.ts";
-import { guideSteps } from "./guide.ts";
+import { guideSteps, offerGuide } from "./guide.ts";
 import { helpRows, legendLine } from "./legend.ts";
 import { newProject } from "../model.ts";
 import { armed } from "./modifiers.ts";
@@ -307,19 +307,21 @@ export async function smoke(): Promise<void> {
   if (!Object.values(found).every(Boolean)) process.exitCode = 1;
 }
 
-/** The first-song guide on an empty project: drawn whole at this size, its keys go to the panel, ^G hides it. */
+/** The first-song guide on an empty project: drawn whole at this size, its keys go to the panel, ^G opens the lesson menu, whose first item hides it. */
 function guideCheck(cols: number, rows: number): boolean {
   const state = makeState();
   state.project = newProject("Untitled");
-  state.guide.open = true;
+  offerGuide(state);
   const app = makeApp(state, cols, rows);
   const step = guideSteps(state)[0];
   const shown = app.screen().join("\n");
-  const whole = cols >= 88 && rows >= 36 ? step.how.every((h) => shown.includes(h)) && shown.includes("hides this guide") : shown.includes(step.line);
+  const whole = cols >= 88 && rows >= 36 ? step.how.every((h) => shown.includes(h)) && shown.includes("^N skip") : shown.includes(step.line);
   app.press("$");
   const panel = state.mode === "project";
   app.press("ctrl+g");
-  const hidden = !state.guide.open && !app.screen().join("\n").includes("FIRST SONG");
+  const menu = state.guide.menu.open && app.screen().join("\n").includes("LESSONS");
+  app.press("enter");
+  const hidden = menu && !state.guide.open && !state.guide.menu.open && !app.screen().join("\n").includes("FIRST SONG");
   if (!(whole && panel && hidden)) console.log("guide:", { whole, panel, hidden });
   return whole && panel && hidden;
 }

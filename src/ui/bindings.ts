@@ -140,7 +140,7 @@ export const BINDINGS: Binding[] = [
   { id: "arrows", group: "app", label: "↑/↓", keys: [], turn: { up: ["up"], down: ["down"] }, turnAction: "arrows", panel: false, help: "up/down a list; on a value, raise/lower it (as +/−)" },
   { id: "explain", group: "app", label: "EXPLAIN", keys: ["\\", "ctrl+/"], action: "explain", panel: false, help: "explain mode: the next control says what it does here instead of doing it" },
   { id: "help", group: "app", label: "HELP", keys: ["?"], action: "help", panel: false, help: "this list" },
-  { id: "guide", group: "app", label: "GUIDE", keys: ["ctrl+g"], action: "guide", panel: false, help: "show / hide the first-song guide" },
+  { id: "guide", group: "app", label: "GUIDE", keys: ["ctrl+g"], action: "guide", panel: false, help: "the lessons: pick one, skip or go back a step" },
   { id: "back", group: "app", label: "BACK", keys: ["escape"], action: "back", panel: false, help: "close / disarm / back to SAMPLE" },
   { id: "quit", group: "app", label: "QUIT", keys: ["ctrl+c", "ctrl+q"], action: "quit", panel: false, help: "quit (saves)" },
   { id: "save", group: "app", label: "SAVE", keys: ["ctrl+s"], action: "save", panel: false, help: "save the project now (it also auto-saves)" },
