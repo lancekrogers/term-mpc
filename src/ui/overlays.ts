@@ -23,6 +23,7 @@ export function drawIntro(state: State, frame: Frame): void {
 
   const width = Math.min(76, frame.rect.columns - 4);
   const box = center(frame.rect, width, lines.length + 3);
+  state.introRect = box;
   paint(frame, box, { bg: C.bg });
   const inner = drawBox(frame.cells, box, {
     border: "double",

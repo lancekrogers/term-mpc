@@ -5,7 +5,7 @@ import { BACK_KEY, SKIP_KEY, backStep, handleMenuKey, skipStep, syncLesson } fro
 import { KEY_INDEX, type KeyHit } from "./bindings.ts";
 import { pressControl, turnControl } from "./controls.ts";
 import { automateChanges, syncEngine } from "./edit.ts";
-import { handleMouse } from "./mouse.ts";
+import { handleMouse, insideRect } from "./mouse.ts";
 import { handleNameKey } from "./nameentry.ts";
 import { handlePickerKey } from "./screens/record.ts";
 import { type State, globalPad } from "./state.ts";
@@ -47,9 +47,12 @@ export function handleKey(state: State, key: Key): boolean {
   if (state.guide.menu.open && handleMenuKey(state, key, id)) return true;
   if (state.intro) {
     // The intro closes on any key, and that key still does its job (a pad still plays); esc only closes it.
+    // A click closes it too, and reaches the panel when it landed outside the box.
     state.intro = false;
     state.introSeen = true;
-    if (id === "escape" || key.name === "mouse") return true;
+    const m = key.mouse;
+    const throughBox = m?.action === "press" && !!state.introRect && !insideRect(m.x, m.y, state.introRect);
+    if (id === "escape" || (key.name === "mouse" && !throughBox)) return true;
   }
   if (state.picking) return handlePickerKey(state, key);
   if (state.mode === "nameentry" && handleNameKey(state, key)) return true;

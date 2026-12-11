@@ -19,6 +19,16 @@ export function trigger(state: State, pad: number, vel: number, slice?: number):
   }
 }
 
+const ARMED_STATUS = "● armed, not recording yet — space starts";
+const COUNT_IN_STATUS = "count-in — recording starts on the next bar";
+
+/** Why a pad hit is not being recorded right now (armed, or counting in), or null. */
+function notRecordingYet(state: State): string | null {
+  if (!state.seqRecord) return null;
+  if (state.counting) return COUNT_IN_STATUS;
+  return state.playing ? null : ARMED_STATUS;
+}
+
 /**
  * Plays a pad of the current bank. `heldKey` is the key (or "mouse") holding
  * it down, so Note On pads are released when it is let go.
@@ -33,7 +43,7 @@ export function fire(state: State, local: number, select: boolean, heldKey: stri
   const pad = globalPad(state, local);
   trigger(state, pad, vel);
   if (heldKey) state.held.set(pad, heldKey);
-  state.status = `▸ pad ${padName(state, local)}  ${sample.name}`;
+  state.status = notRecordingYet(state) ?? `▸ pad ${padName(state, local)}  ${sample.name}`;
 }
 
 export function releaseHeld(state: State, pad: number): void {
@@ -62,7 +72,7 @@ export function fireSlice(state: State, local: number, heldKey: string | null = 
   state.lastVel = vel;
   link.padDown(state.project, pad, vel, local);
   if (heldKey) state.held.set(pad, heldKey);
-  state.status = `▸ slice ${local + 1}/${count}  (${sample.name})`;
+  state.status = notRecordingYet(state) ?? `▸ slice ${local + 1}/${count}  (${sample.name})`;
 }
 
 export function playClick(accent: boolean): void {
@@ -96,13 +106,14 @@ export function takeReport(state: State): string {
   if (added === 0) return "nothing recorded — tap pads while ● REC shows";
   const seqs = into.map(([i]) => i);
   const where = seqs.length === 1 ? `SEQ ${seqs[0] + 1} (${now[seqs[0]]} in it)` : `SEQ ${seqs.map((i) => i + 1).join(", ")}`;
-  return `${added} note${added === 1 ? "" : "s"} recorded into ${where}`;
+  return `${added} note${added === 1 ? "" : "s"} recorded into ${where}${take.again ? " · re-arm SEQ REC" : ""}`;
 }
 
 /** The take is over: the status gets its count now, and again as late notes arrive. */
-function endTake(state: State, lead: string): void {
+function endTake(state: State, lead: string, again = false): void {
   const take = state.take;
   if (!take) return;
+  take.again = again;
   take.endedAt = state.clock();
   take.lead = lead;
   take.shown = `${lead} · ${takeReport(state)}`;
@@ -127,8 +138,11 @@ export function mirrorTransport(state: State): void {
   // A status that predates the last transport command would undo what the key just did.
   if (!st || st.frame === state.statusFrame || !link.transportSettled) return;
   state.statusFrame = st.frame;
+  const wasCounting = state.counting;
   state.playing = st.playing;
   state.seqRecord = st.recording || st.armed || st.countIn;
+  state.counting = st.countIn;
+  if (wasCounting && !st.countIn && st.recording && state.status === COUNT_IN_STATUS) state.status = "● recording";
   state.step = st.playing ? Math.floor(st.tick / STEP_TICKS) : -1;
   state.playChain = st.playing && st.songPos >= 0;
   if (st.playing) {
@@ -158,7 +172,8 @@ export function play(state: State, cont: boolean): void {
     link.play(cont);
   }
   state.playing = true;
-  state.status = state.playChain ? "▶ song" : `▶ SEQ ${state.curSeq + 1}${cont ? " (continue)" : ""}`;
+  state.counting = state.seqRecord && state.project.countIn;
+  state.status = state.counting ? COUNT_IN_STATUS : state.playChain ? "▶ song" : `▶ SEQ ${state.curSeq + 1}${cont ? " (continue)" : ""}`;
 }
 
 /** The space bar: PLAY, or STOP while playing. */
@@ -176,9 +191,10 @@ export function stopTransport(state: State): void {
   link.stop(double);
   state.playing = false;
   state.seqRecord = false;
+  state.counting = false;
   state.step = -1;
   state.status = double ? "■ stop — all audio off" : "■ stop";
-  if (recording) endTake(state, state.status);
+  if (recording) endTake(state, state.status, !double);
 }
 
 /** SEQ RECORD arms (PLAY then records) or punches in/out while playing. */
@@ -186,16 +202,17 @@ export function toggleSeqRecord(state: State): void {
   if (state.seqRecord) {
     link.record(false);
     state.seqRecord = false;
+    state.counting = false;
     state.status = state.playing ? "record off — still playing" : "record disarmed";
     if (state.playing) endTake(state, state.status);
     else state.take = null;
     return;
   }
   pushUndo(state); // one snapshot covers the whole take
-  state.take = { before: eventCounts(state), endedAt: null, lead: "", shown: "" };
+  state.take = { before: eventCounts(state), endedAt: null, lead: "", shown: "", again: false };
   link.record(true);
   state.seqRecord = true;
-  state.status = state.playing ? "● recording" : "● armed — space starts recording";
+  state.status = state.playing ? "● recording" : ARMED_STATUS;
 }
 
 /** SHIFT+SEQ RECORD: the pad hits of the last loop become events. */
