@@ -128,7 +128,7 @@ export function explainControl(state: State, id: string, how: How = "press"): tr
 export function drawExplain(state: State, frame: Frame, rect: Rect): void {
   if (!state.explain.on || rect.rows < 3 || rect.columns < 20) return;
   const lines = state.explain.lines.length ? state.explain.lines : ["Press any control (a key, a click or the wheel) to see what it does here.", "Nothing runs while explain mode is on. \\ or esc leaves."];
-  const body = wrap(lines, rect.columns - 2, Math.max(1, Math.min(4, rect.rows - 2)));
+  const body = wrap(lines, rect.columns - 2, Math.max(1, Math.min(6, rect.rows - 2)));
   const box: Rect = { x: rect.x, y: rect.y + rect.rows - body.length - 2, columns: rect.columns, rows: body.length + 2 };
   paint(frame, box, { bg: C.panel });
   const inner = drawBox(frame.cells, box, {

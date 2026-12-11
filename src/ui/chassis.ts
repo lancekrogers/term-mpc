@@ -213,9 +213,12 @@ function speaker(frame: Frame, m: ChassisModel, mx: number, lcd: Rect, bezel: Re
 
 /** A round knob, its turn keys to the left. */
 function knob(frame: Frame, rect: Rect, view: KnobView, keys: string, live: boolean, hot: boolean): void {
-  const dx = rect.x + Math.max(0, Math.floor((rect.columns - 7) / 2));
+  // Keys to the left of a centred dial when there is room, else the dial at the left and the keys after it.
+  const left = Math.floor((rect.columns - 7) / 2) - 1 >= keys.length;
+  const dx = left ? rect.x + Math.floor((rect.columns - 7) / 2) : rect.x;
   drawDial(frame, dx, rect.y, view.value, view.active || hot ? P.yellow : 39, live);
-  text(frame, rect.x, rect.y + 1, keys, { fg: P.grey, dim: !live }, { ...rect, rows: 1, y: rect.y + 1, columns: Math.max(0, dx - rect.x - 1) });
+  const kx = left ? rect.x : dx + 8;
+  text(frame, kx, rect.y + 1, keys, { fg: P.grey, dim: !live }, { ...rect, rows: 1, y: rect.y + 1, columns: rect.x + rect.columns - kx });
 }
 
 export function drawChassis(frame: Frame, rect: Rect, m: ChassisModel): { lcd: Rect; controls: Control[]; side: Rect; device: Rect } | null {
@@ -318,8 +321,12 @@ export function drawChassis(frame: Frame, rect: Rect, m: ChassisModel): { lcd: R
 
   // ---- Pads: pad 1 bottom-left; each pad's number and SHIFT function under it ----
   const padsY = knobY + 4;
-  // Full SHIFT names under every pad when they all fit, else the short ones for all.
-  const full = BINDINGS.filter((p) => p.group === "pad").every((p) => `${(p.arg ?? 0) + 1} ${p.shiftLabel ?? ""}`.length <= padW + gap - 1);
+  // Under every pad: its number and full SHIFT name when all fit; else the number moves into the pad's
+  // top edge and the full (or, failing that, short) name has the row to itself.
+  const room = padW + gap - 1;
+  const padBindings = BINDINGS.filter((p) => p.group === "pad");
+  const withNumber = padBindings.every((p) => `${(p.arg ?? 0) + 1} ${p.shiftLabel ?? ""}`.length <= room);
+  const full = withNumber || padBindings.every((p) => (p.shiftLabel ?? "").length <= room);
   for (let r = 0; r < 4; r++) {
     const rowY = padsY + r * (padH + 1);
     for (let c = 0; c < 4; c++) {
@@ -330,9 +337,11 @@ export function drawChassis(frame: Frame, rect: Rect, m: ChassisModel): { lcd: R
       const pb = BY_ID.get(`pad${i + 1}`);
       const num = String(i + 1);
       const fn = (full ? pb?.shiftLabel : pb?.short) ?? "";
-      const under: Rect = { x: pr.x, y: rowY + padH, columns: padW + gap - 1, rows: 1 };
-      text(frame, pr.x, rowY + padH, num, { fg: m.shift ? 245 : P.text, dim: m.shift }, under);
-      text(frame, pr.x + num.length + 1, rowY + padH, fn, { fg: m.shift ? 196 : 124, bold: m.shift }, under);
+      const under: Rect = { x: pr.x, y: rowY + padH, columns: room, rows: 1 };
+      const numStyle = { fg: m.shift ? 245 : P.text, dim: m.shift };
+      if (withNumber) text(frame, pr.x, rowY + padH, num, numStyle, under);
+      else text(frame, pr.x + 1, rowY, num, numStyle, { ...pr, rows: 1 });
+      text(frame, pr.x + (withNumber ? num.length + 1 : 0), rowY + padH, fn, { fg: m.shift ? 196 : 124, bold: m.shift }, under);
     }
   }
 

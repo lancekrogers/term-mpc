@@ -126,10 +126,12 @@ function drawPads(state: State, frame: Frame, rect: Rect): void {
       text(frame, inner.x + 1, inner.y, String(pad + 1).padStart(2, " "), { fg: nameFg, bg, bold: true });
       // SHIFT on: the pad shows its red SHIFT function instead of its name.
       const pb = BY_ID.get(`pad${pad + 1}`);
-      const shiftName = !shift ? "" : (pb?.shiftLabel ?? "").length <= inner.columns - 6 ? (pb?.shiftLabel ?? "") : (pb?.short ?? "");
-      text(frame, inner.x + 4, inner.y, (shiftName || cell.name).slice(0, Math.max(0, inner.columns - 6)), shiftName ? { fg: 196, bg, bold: true } : { fg: nameFg, bg, bold: selected || hot || cell.slice });
+      // SHIFT on: the red name takes the tag's place too.
+      const room = Math.max(0, inner.columns - (shift ? 4 : 6));
+      const shiftName = !shift ? "" : (pb?.shiftLabel ?? "").length <= room ? (pb?.shiftLabel ?? "") : (pb?.short ?? "");
+      text(frame, inner.x + 4, inner.y, (shiftName || cell.name).slice(0, room), shiftName ? { fg: 196, bg, bold: true } : { fg: nameFg, bg, bold: selected || hot || cell.slice });
 
-      if (inner.columns > 6) {
+      if (inner.columns > 6 && !shift) {
         const tag = cell.muted ? "M" : cell.loop ? "L" : cell.reverse ? "R" : cell.noteOn ? "H" : cell.used ? "▪" : " ";
         text(frame, inner.x + inner.columns - 2, inner.y, tag, { fg: hot ? "#000000" : cell.muted ? C.rec : cell.used || tag !== " " ? color : C.faint, bg, bold: cell.muted });
       }

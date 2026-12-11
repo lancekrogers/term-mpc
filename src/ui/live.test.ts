@@ -243,3 +243,10 @@ test("at 280x75 a click on each pad hits that pad", () => {
     assert.strictEqual(state.cursor, i, `pad ${i + 1} at ${x},${y}`);
   }
 });
+
+test("a screen that handles the pads or the fader says what they do", () => {
+  for (const screen of Object.values(screens())) {
+    if (screen.pad) assert.ok(screen.padRole, `${screen.id}: pad without padRole`);
+    if (screen.fader) assert.ok(screen.faderRole, `${screen.id}: fader without faderRole`);
+  }
+});
