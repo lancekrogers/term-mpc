@@ -178,6 +178,7 @@ export function openMenu(state: State): void {
 
 export function closeMenu(state: State): void {
   state.guide.menu = { open: false, cursor: 0, confirm: null };
+  if (state.status.startsWith("lessons: ")) state.status = "";
 }
 
 function choose(state: State): void {

@@ -61,6 +61,7 @@ test("the menu lists every lesson with its mark; arrows move, esc closes, any ot
   assert.match(h.screen(), /▸ ✓ 2 Finger drumming/);
   h.app.press("escape");
   assert.strictEqual(h.state.guide.menu.open, false);
+  assert.doesNotMatch(h.screen(), /esc closes/, "the menu's key hint goes with it");
   h.app.press("ctrl+g");
   h.app.press("z");
   assert.strictEqual(h.state.guide.menu.open, false);
