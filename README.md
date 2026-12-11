@@ -594,7 +594,7 @@ Mistakes never stop the app and never cost you the file:
 | `audio.sink` | `TERM_MPC_SINK` (`audio.sink`) | `auto` | `auto` | the output (see [Audio](#audio)) |
 | `audio.latencyMs` | `TERM_MPC_SINK_LATENCY_MS` | `30` | `30` | the buffer the Linux players are asked for |
 | `audio.leadFrames` | `TERM_MPC_LEAD_FRAMES` | `1024` | `1024` | frames queued ahead of the device |
-| `audio.input` | `TERM_MPC_INPUT` | none | none | input device index (`3` or `":3"`) or name; it wins over the one last chosen in SAMPLE RECORD |
+| `audio.input` | `TERM_MPC_INPUT` | none | none | input device index (`3` or `":3"`), name, or `default`; it wins over the one last chosen in SAMPLE RECORD |
 | `autoSave` | `TERM_MPC_AUTOSAVE` (`on`/`off`) | `true` | `true` | background saving (quit and project switches always save) |
 | `autoSaveSeconds` | `TERM_MPC_AUTOSAVE_SEC` | `1` | `1` | how often the project is checked for changes |
 
