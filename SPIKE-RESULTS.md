@@ -81,4 +81,4 @@ resident engine (`src/engine/`) runs in a worker thread and renders every voice,
 the sequencer and the effects into one long-lived output sink: the native CoreAudio
 helper (`native/sink.c`), then ffmpeg's audiotoolbox output. That is next step 1 above. `afplay` is
 kept only as a fallback when no sink can open. The "How to run" commands above
-are the spike's; the README has the current ones.
+are the spike's; the README and [docs/development.md](docs/development.md) have the current ones.

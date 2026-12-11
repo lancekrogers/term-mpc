@@ -102,7 +102,10 @@ what it plays to a file instead of a device; nothing plays through the
 speakers. Everything is written under `/tmp/term-mpc-demo` (or
 `/tmp/term-mpc-demo-song`), and `demos/` changes only when every check passes.
 
-- **`just demo record`** puts the captured audio under the video, then checks
+- **`just demo record`** (47 s) plays a few pads, the Starter Beat, a Knob FX
+  low-pass sweep, a latched Pad FX Beat Repeat, four claps recorded into the
+  sequence and played back, and CHOP. It puts the captured audio under the
+  video, then checks
   that the expected screens appeared, the audio has the hits and the filter
   sweep, the saved project holds the recorded claps, the app quit cleanly,
   and pads light with their sound throughout. It proves the engine rendered

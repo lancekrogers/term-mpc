@@ -42,7 +42,8 @@ Then the ones a terminal has room for:
 - **Delete** picks a project and asks again; only B3 goes ahead. The folder
   moves into `.trash/` in the projects folder, so nothing is erased: move it
   back out to restore it. Deleting the same name again keeps both (`Beat`,
-  `Beat (2)`). Deleting the open project opens the most recent other one.
+  `Beat (2)`). Deleting the open project takes its latest changes into the
+  trash with it and opens the most recent other one.
 - **Storage** shows the projects folder, the sample folders, and where takes,
   exports and the config file are. Push on a folder to type a new one; B2
   REMOVE drops a sample folder from the list (the folder stays). Changes go
@@ -52,7 +53,9 @@ Then the ones a terminal has room for:
 **Names.** A name keeps letters (any script), digits, spaces, `-`, `_` and
 `.`; anything else becomes `-`, leading dots go, and it is cut at 48
 characters. It needs at least one letter or digit. Names that differ only in
-case are the same project.
+case are the same project: Save Project asks before replacing it, and Save
+As, Rename and Duplicate refuse it, as they refuse a name already used by any
+file in the projects folder.
 
 **One project, one term-mpc.** A project open in another term-mpc (its
 `.term-mpc.lock` names the process) cannot be opened, renamed or deleted from

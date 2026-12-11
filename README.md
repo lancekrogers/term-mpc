@@ -30,10 +30,9 @@
 
 </div>
 
-Sixteen pads, eight banks, 128 sequences, chopping, sampling and a song
-list, laid out like the hardware with the screen above the pads. Your
-keyboard is the pads. If you have ever wanted to make a beat without leaving
-the terminal, this is for you.
+Sixteen pads, eight banks, 128 sequences, chopping, sampling and a song list,
+laid out like the hardware. Your keyboard is the pads. For anyone who wants
+to make a beat without leaving the terminal.
 
 term-mpc is an unofficial recreation, not affiliated with or endorsed by
 Akai. "MPC" and "Akai" are their trademarks.
@@ -44,20 +43,20 @@ You need **Node 24+** and **ffmpeg** (sampling and mp3/aif/flac/ogg import use
 it). On macOS, also the Xcode Command Line Tools: `cc` builds the small
 CoreAudio helpers on first launch.
 
+From a clone of this repository:
+
 ```sh
-just install    # puts term-mpc in ~/.local/bin
+just install    # puts term-mpc in ~/.local/bin (add it to your PATH)
 term-mpc
 ```
 
-No `just`? From a checkout: `npm install && npm start`.
+No `just`? `npm install && npm start` runs it from the clone.
 
 - **Linux** also needs one audio player (`pw-cat`, `pacat`/`paplay` or
   `aplay`) and `pactl` to list inputs. Linux audio is untested on real
   hardware so far.
 - `just doctor` checks all of this. `just install to <prefix>` installs
   elsewhere; `just install remove` takes it away.
-
-Your projects live outside the app, so reinstalling never touches them.
 
 ## Your first five minutes
 
@@ -127,13 +126,13 @@ then walks the whole thing. All lessons: [docs/lessons](docs/lessons/README.md).
 | Checked by automation | Not yet checked |
 | --- | --- |
 | every screen, driven headless at three sizes | how it sounds and feels: only an informal listen so far |
-| launch, signals and quit in a real terminal | a real microphone (the input test uses a loopback device) |
+| launch, signals and quit in a pty | a real microphone (the input test uses a loopback device) |
 | the demos: the engine's real output, recorded and checked | Linux audio on real hardware |
 
 **Differences from the hardware** (the full list is in [PARITY.md](PARITY.md)):
 
-- Keys have no velocity or pressure. A key hit is velocity 100; use the mouse
-  (click higher for harder, drag for pressure).
+- Keys have no velocity or pressure: a key hit is velocity 100 (127 with FULL
+  LEVEL). The mouse gives both (click higher for harder, drag for pressure).
 - Held buttons need a terminal that reports key release (kitty). Elsewhere
   they work as one-shot toggles or a short held window.
 - Inputs are your computer's devices plus Resample. No MIDI, no CV, no SD
@@ -143,8 +142,8 @@ then walks the whole thing. All lessons: [docs/lessons](docs/lessons/README.md).
 
 ## More
 
-- [Docs index](docs/README.md): the panel, sampling, projects,
-  configuration, audio.
+- [Docs](docs/README.md): [the panel](docs/panel.md), [sampling](docs/sampling.md),
+  [projects](docs/projects.md), [configuration](docs/configuration.md), [audio](docs/audio.md).
 - [Development](docs/development.md): run `just test all` before a commit
   (no audio device, scratch folders only). `just test input` records through
   a BlackHole loopback without a sound; `just demo record` re-records the demo.
