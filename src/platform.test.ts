@@ -1,14 +1,14 @@
 // Platform choices for both sides, decided on this machine by passing the
 // platform, environment and home folder in. Fake players on a private PATH.
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { autoSinks, cacheDir, captureInput, ffmpegSinks, findBin, oneShotPlayer, osOf, playerHint } from "./platform.ts";
+import { tempDir } from "./tempdir.ts";
 
 const HOME = "/home/pat";
-const dir = mkdtempSync(join(tmpdir(), "term-mpc-platform-"));
+const dir = tempDir("term-mpc-platform-");
 
 /** A PATH folder holding executable stubs with these names. */
 function fakeBins(sub: string, names: string[]): string {

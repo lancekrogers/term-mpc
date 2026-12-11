@@ -1,16 +1,17 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
-import { hostname, tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { hostname } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { createProject, moveProjects, parseArgs, printConfig, printList, projectExistsIn } from "./cli.ts";
 import { resolveConfig } from "./config.ts";
 import { newProject } from "./model.ts";
 import { layoutFor, writeTo } from "./projects.ts";
+import { tempDir } from "./tempdir.ts";
 
 const ROOT = join(import.meta.dirname, "..");
-const scratch = mkdtempSync(join(tmpdir(), "term-mpc-cli-"));
+const scratch = tempDir("term-mpc-cli-");
 let n = 0;
 const fresh = () => {
   const d = join(scratch, `t${++n}`);

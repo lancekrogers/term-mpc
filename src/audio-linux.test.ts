@@ -2,12 +2,12 @@
 // PATH holds only a fake pw-cat that logs its argv and exits. No sound.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, test } from "node:test";
+import { tempDir } from "./tempdir.ts";
 
-const dir = mkdtempSync(join(tmpdir(), "term-mpc-audio-linux-"));
+const dir = tempDir("term-mpc-audio-linux-");
 const bin = join(dir, "bin");
 mkdirSync(bin);
 const log = join(dir, "argv.log");

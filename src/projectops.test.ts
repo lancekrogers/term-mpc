@@ -1,16 +1,17 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { hostname, tmpdir } from "node:os";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { hostname } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { newProject } from "./model.ts";
 import { LOCK_FILE, acquire, heldBy, release } from "./lock.ts";
 import { STAGING, TRASH, copyProjectsFolder, duplicateProject, freeName, moveProblem, recentFirst, relocate, renameProject, trashProject } from "./projectops.ts";
 import { layoutFor, listProjects, readFrom, writeTo } from "./projects.ts";
+import { tempDir } from "./tempdir.ts";
 
 const APP = join(import.meta.dirname, "..");
-const scratch = mkdtempSync(join(tmpdir(), "term-mpc-ops-"));
+const scratch = tempDir("term-mpc-ops-");
 let n = 0;
 
 /** A projects folder with "Beat" (one sample of its own) and "Other". */

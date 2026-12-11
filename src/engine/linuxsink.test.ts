@@ -3,14 +3,14 @@
 // exits at once (a missing daemon). macOS is checked through its plan and a
 // fake ffmpeg only; nothing here opens CoreAudio, PipeWire or ALSA.
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
 import { stopAllChildren } from "../proc.ts";
 import { openSink, pipeCommand, sinkOrder, type Sink } from "./sink.ts";
+import { tempDir } from "../tempdir.ts";
 
-const root = mkdtempSync(join(tmpdir(), "term-mpc-linuxsink-"));
+const root = tempDir("term-mpc-linuxsink-");
 const NAMES = ["pw-cat", "pacat", "paplay", "ffmpeg", "aplay"];
 // A loaded machine can take a while to fork a stub; give failures time to show.
 process.env.TERM_MPC_SINK_SETTLE_MS = "1500";

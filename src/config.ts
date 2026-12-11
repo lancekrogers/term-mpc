@@ -2,10 +2,11 @@
 // over the default. The file is JSON that may hold // and /* */ comments
 // (`term-mpc config init` writes a commented template). A missing file is
 // normal; unknown keys and bad values are reported one line each and ignored.
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { cacheDir, configFile, dataDir, osOf, type Os } from "./platform.ts";
+import { tempDir } from "./tempdir.ts";
 
 type Env = Record<string, string | undefined>;
 export type Source = "env" | "file" | "default" | "app folder";
@@ -482,12 +483,12 @@ function pinSmoke(): string {
     // Unset, exports follow the takes.
     if (!v && name === "TERM_MPC_EXPORT_DIR") continue;
     const ok = v && v.split(delimiter).every((p) => inTemp(p));
-    if (!ok) process.env[name] = mkdtempSync(join(tmpdir(), `term-mpc-smoke-${name.slice(9).toLowerCase()}-`));
+    if (!ok) process.env[name] = tempDir(`term-mpc-smoke-${name.slice(9).toLowerCase()}-`);
   }
-  if (process.env.TERM_MPC_STATE && !inTemp(process.env.TERM_MPC_STATE)) process.env.TERM_MPC_STATE = join(mkdtempSync(join(tmpdir(), "term-mpc-smoke-state-")), "state.json");
+  if (process.env.TERM_MPC_STATE && !inTemp(process.env.TERM_MPC_STATE)) process.env.TERM_MPC_STATE = join(tempDir("term-mpc-smoke-state-"), "state.json");
   process.env.TERM_MPC_SINK ||= "null";
   const file = configFile(process.env, homedir());
-  return inTemp(file) ? file : join(mkdtempSync(join(tmpdir(), "term-mpc-config-")), "config.json");
+  return inTemp(file) ? file : join(tempDir("term-mpc-config-"), "config.json");
 }
 
 /** The settings this run uses, read once. */

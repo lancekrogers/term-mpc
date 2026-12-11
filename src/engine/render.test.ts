@@ -1,6 +1,5 @@
 import assert from "node:assert";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { readWav } from "../audiofile.ts";
@@ -8,6 +7,7 @@ import { defaultSequence, newProject, type Project } from "../model.ts";
 import { SR } from "./dsp.ts";
 import { BLOCK, Engine } from "./engine.ts";
 import { exportPath, exportSong, renderInWorker, renderLength, renderOffline } from "./render.ts";
+import { tempDir } from "../tempdir.ts";
 
 function spike(amp: number): Float32Array {
   const out = new Float32Array(64);
@@ -126,7 +126,7 @@ test("the worker render returns the same audio and reports progress", async () =
 });
 
 test("song export writes a named 24-bit WAV and never replaces an existing file", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "term-mpc-export-"));
+  const dir = tempDir("term-mpc-export-");
   const p = project((p) => {
     p.sequences[0] = { ...defaultSequence(), bars: 1, events: [{ tick: 0, pad: 2, vel: 127, dur: 240 }] };
     p.song = [0, 0];

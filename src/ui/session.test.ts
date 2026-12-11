@@ -2,11 +2,12 @@
 // unlike testenv.ts): name clashes in any case, Delete of the open project,
 // another running term-mpc holding a project, and moving the projects folder.
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { hostname, tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { hostname } from "node:os";
 import { join } from "node:path";
+import { tempDir } from "../tempdir.ts";
 
-const ROOT_DIR = mkdtempSync(join(tmpdir(), "term-mpc-session-"));
+const ROOT_DIR = tempDir("term-mpc-session-");
 const PROJECTS = join(ROOT_DIR, "projects");
 Object.assign(process.env, {
   TERM_MPC_RECORD_DIR: join(ROOT_DIR, "recordings"),

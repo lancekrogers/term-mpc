@@ -2,15 +2,15 @@
 // the wall clock, with a start stamp beside it. No device is opened.
 import assert from "node:assert";
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { sharedAudio } from "../audiofile.ts";
 import { EngineHost } from "./host.ts";
 import { openSink, type FileStamp } from "./sink.ts";
+import { tempDir } from "../tempdir.ts";
 
-const dir = mkdtempSync(join(tmpdir(), "term-mpc-filesink-"));
+const dir = tempDir("term-mpc-filesink-");
 const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const stampOf = (path: string): FileStamp => JSON.parse(readFileSync(`${path}.json`, "utf8"));
 
