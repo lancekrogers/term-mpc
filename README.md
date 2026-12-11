@@ -25,7 +25,9 @@
 
 <img src="demos/term-mpc.gif" alt="term-mpc playing the Starter Beat, sweeping a Knob FX filter">
 
-<a href="demos/term-mpc.mp4">Demo with sound (mp4)</a>
+With sound:
+
+https://github.com/user-attachments/assets/efc69316-0e8a-4640-b28a-c20d178288f0
 
 </div>
 
