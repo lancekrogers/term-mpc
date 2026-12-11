@@ -130,6 +130,7 @@ export const timeCorrectScreen: Screen = {
       state.status = `Q ${p.q}`;
     },
   },
+  padRole: () => "pick the pads to correct",
   pad: (state, local) => {
     togglePad(state, local);
     return true;

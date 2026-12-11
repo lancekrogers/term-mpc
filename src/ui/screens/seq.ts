@@ -63,6 +63,7 @@ export const seqScreen: Screen = {
     label: "sequence",
     press: (state, dir) => (state.seqUi.bpmWindow ? nudgeTempo(state, dir) : selectSequence(state, state.curSeq + dir)),
   },
+  padRole: (state) => (padsPlaySamples(state) ? "play the sample" : "pick a sequence"),
   pad: (state, local) => {
     if (padsPlaySamples(state)) return false;
     selectSequence(state, globalPad(state, local));
@@ -119,9 +120,10 @@ export function drawSeqScreen(state: State, frame: Frame, rect: Rect): void {
   // The playhead bar: stopped, playing or recording, then bar . beat . tick.
   const params = bottom - y >= 4 ? 2 : bottom - y >= 2 ? 1 : 0;
   const free = bottom - params - y;
-  const barRows = free >= 5 ? 3 : free >= 1 ? 1 : 0;
+  // The pad lanes get room first: a full bar with a gap around the lanes, then a thin bar, then no gaps.
+  const [barRows, gap] = free >= 7 ? [3, 1] : free >= 4 ? [1, 1] : free >= 3 ? [1, 0] : [free >= 1 ? 1 : 0, 0];
   // Without room for the pad lanes the bar sits in the middle of the space, as on the hardware.
-  if (free - barRows - 2 < 2) y += Math.floor((free - barRows) / 2);
+  if (free - barRows - 2 * gap < 2) y += Math.floor((free - barRows) / 2);
   if (barRows > 0) {
     const rec = state.seqRecord;
     const blink = Math.floor(state.clock() / 400) % 2 === 0;
@@ -149,7 +151,7 @@ export function drawSeqScreen(state: State, frame: Frame, rect: Rect): void {
         ];
     drawParamRow(frame, { x: rect.x, y: bottom - params, columns: rect.columns, rows: params }, cells, !shift);
   }
-  const lanes: Rect = { x: rect.x, y: y + 1, columns: rect.columns, rows: bottom - params - y - 2 };
+  const lanes: Rect = { x: rect.x, y: y + gap, columns: rect.columns, rows: bottom - params - y - 2 * gap };
   if (lanes.rows >= 2) drawOverview(state, frame, lanes);
   drawOverlays(state, frame, rect);
   // A locate while stopped changes no transport state the link reports: draw again once the engine answers.
@@ -171,7 +173,7 @@ export function drawOverview(state: State, frame: Frame, r: Rect): void {
   const per = len / cols;
   const head = state.playing ? Math.floor(((link.status?.tick ?? 0) % len) / per) : -1;
   // Ruler: bar numbers where they fit.
-  const showRuler = r.rows > 2;
+  const showRuler = r.rows > Math.min(4, pads.length + 1);
   if (showRuler) {
     let last = -99;
     for (let b = 0; b < seq.bars; b++) {

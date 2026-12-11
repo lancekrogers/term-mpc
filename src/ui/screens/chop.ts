@@ -221,6 +221,7 @@ export const chopScreen: Screen = {
   get minusPlus() {
     return paramControls.minusPlus;
   },
+  padRole: (state) => (marking(state) ? "drop a slice point" : "play and pick a slice"),
   pad: (state, local, hit) => {
     const p = sourcePad(state);
     if (marking(state)) {

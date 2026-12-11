@@ -51,6 +51,12 @@ export interface Screen {
   leave?: (state: State) => void;
   /** The fader, when the screen uses it (otherwise it moves the fader target). */
   fader?: (state: State, dir: number, shift: boolean) => void;
+  /** What the screen's own fader does, for the legend and explain mode (required with `fader`). */
+  faderRole?: string;
+  /** What a pad press does here (required with `pad`); null when pads do nothing. */
+  padRole?: (state: State) => string | null;
+  /** A vertical list has the focus: the highlighted row and a move (+1 = down). ↑/↓ and the wheel over the display move it; otherwise they act as -/+. */
+  list?: (state: State) => { index: number; move: (dir: number) => void } | null;
   /** What a pad shows instead of its sample (a sequence, an effect, a pick), or null. */
   padLook?: (state: State, local: number) => PadLook | null;
   /** Replaces the generated bottom line (a page where the keys do something else, like typing). */

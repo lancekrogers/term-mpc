@@ -326,6 +326,7 @@ export const recordScreen: Screen = {
   knobs: (state) => [knobOf(state, sourceParam, 0, false), knobOf(state, lengthParam, 1, false), knobOf(state, thresholdParam, 2, false)],
   buttons: (state) => [{ label: `MON ${state.project.record.monitor.toUpperCase()}`, press: () => cycleMonitor(state), active: state.project.record.monitor !== "off" }, null, null],
   push: { label: "record pad", press: (state) => recordTap(state, state.cursor) },
+  padRole: (state) => (takeActive(state) ? "stop the take (its pad) or drop a chop point" : "start recording into that pad"),
   pad: (state, local) => {
     recordTap(state, local);
     return true;

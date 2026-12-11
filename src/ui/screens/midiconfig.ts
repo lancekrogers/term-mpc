@@ -130,6 +130,7 @@ export const midiConfigScreen: Screen = {
     },
   },
   push: { label: "select", press: (state) => (state.fx.confirm ? undefined : push(state)) },
+  list: (state) => (state.fx.confirm || state.fx.midiEdit ? null : { index: state.fx.midiRow, move: (dir) => (state.fx.midiRow = clampI(state.fx.midiRow + dir, ROWS.length - 1)) }),
   minusPlus: { label: "value", press: (state, dir) => !state.fx.confirm && setTakeover(state, ROWS[state.fx.midiRow], dir) },
   enter: (state) => {
     state.fx.confirm = null;

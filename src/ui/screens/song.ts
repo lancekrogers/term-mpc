@@ -77,6 +77,8 @@ export const songScreen: Screen = {
   encoder: { label: "entry", turn: (state, dir) => browse(state, dir) },
   push: { label: "insert", press: (state) => songInsert(state) },
   minusPlus: { label: "entry", press: (state, dir) => browse(state, dir) },
+  padRole: () => "pick the sequence to insert",
+  list: (state) => (state.seqUi.exportStage !== "none" ? null : { index: state.songCursor, move: (dir) => browse(state, dir) }),
   pad: (state, local) => {
     pickSeq(state, globalPad(state, local));
     return true;

@@ -2,7 +2,7 @@
 import { center, drawBox, paint, text, type Frame } from "tui";
 import { join } from "node:path";
 import { BINDINGS, BY_ID, keyLabel, type Binding, type Group } from "./bindings.ts";
-import { buttonFor, knobFor } from "./controls.ts";
+import { does, padRole, type How } from "./live.ts";
 import { PROJECT_ROOT, RECORD_DIR, SAMPLE_DIR, shownPath } from "./ctx.ts";
 import { LAYOUT, currentName, overrideFile } from "./session.ts";
 import { armed } from "./modifiers.ts";
@@ -23,30 +23,36 @@ export function keysOf(b: Binding, shift: boolean): string {
 
 const bind = (id: string) => BY_ID.get(id) as Binding;
 
-/** What K1-K3, B1-B3, the encoder and -/+ do right now, with their keys. */
-export function legendLine(state: State): string {
+/** The bottom line's entries: each a control the live table says does something now, with its keys. */
+export function legendParts(state: State): { id: string; text: string }[] {
   const shift = armed(state, "shift");
-  const screen = currentScreen(state);
-  const parts: string[] = [];
-  if (state.copy) return "COPY: tap destination pads · ERASE copies · esc cancels";
-  if (screen.legend) return screen.legend(state);
-  if (armed(state, "erase")) parts.push("ERASE: tap a pad");
-  if (shift) parts.push("SHIFT:");
-  for (let i = 0; i < 3; i++) {
-    const knob = knobFor(state, i, shift);
-    if (knob) parts.push(`${keysOf(bind(`k${i + 1}`), shift)} ${knob.label}`);
-  }
-  for (let i = 0; i < 3; i++) {
-    const button = buttonFor(state, i, shift);
-    if (button) parts.push(`${keysOf(bind(`b${i + 1}`), shift)} ${button.label}`);
-  }
+  const parts: { id: string; text: string }[] = [];
+  const add = (id: string, keys: string, how: How = "press", label = does(state, id, shift, how)) => {
+    if (label) parts.push({ id, text: `${keys} ${label}` });
+  };
+  for (let i = 1; i <= 3; i++) add(`k${i}`, keysOf(bind(`k${i}`), shift), "turn");
+  for (let i = 1; i <= 3; i++) add(`b${i}`, keysOf(bind(`b${i}`), shift));
   const enc = bind("encoder");
-  if (screen.encoder) parts.push(`${keysOf(enc, false)} ${screen.encoder.label}`);
-  if (screen.push) parts.push(`${keyLabel(enc.keys[0])} ${screen.push.label}`);
-  if (screen.minusPlus && !state.noteRepeat) parts.push(`${keyLabel(bind("minus").keys[0])}/${keyLabel(bind("plus").keys[0])} ${screen.minusPlus.label}`);
-  if (state.noteRepeat) parts.push(`${keyLabel(bind("minus").keys[0])}/${keyLabel(bind("plus").keys[0])} divisions`);
-  parts.push("? help");
-  return parts.join("  ");
+  add("encoder", keysOf(enc, shift), "turn");
+  add("encoder", keyLabel(enc.keys[0]), "press");
+  if (currentScreen(state).list?.(state) && !state.noteRepeat) add("arrows", "↑/↓", "turn", "list");
+  const minus = does(state, "minus", shift);
+  if (minus) parts.push({ id: "minus", text: `${keysOf(bind("minus"), shift)}/${keysOf(bind("plus"), shift)} ${shift ? "UNDO/REDO" : minus.replace(/^nudge /, "")}` });
+  if (currentScreen(state).fader || armed(state, "erase")) add("fader", keysOf(bind("fader"), false), "turn");
+  const pads = padRole(state);
+  if (pads && !shift) parts.push({ id: "pad1", text: `pads ${pads}` });
+  return parts;
+}
+
+/** What is live now, with its keys; explain and help first so they always fit. */
+export function legendLine(state: State): string {
+  const screen = currentScreen(state);
+  if (state.explain.on) return "EXPLAIN: press any control to see what it does here · \\ or esc leaves";
+  if (screen.legend) return screen.legend(state);
+  const shift = armed(state, "shift");
+  const lead = shift ? "SHIFT: red names · " : state.copy ? "COPY: ERASE copies · " : armed(state, "erase") ? "ERASE armed · " : "";
+  const parts = legendParts(state).map((p) => p.text);
+  return [`${lead}\\ explain  ? help`, ...parts, shift ? "" : "tab then a pad = its red name"].filter(Boolean).join("  ");
 }
 
 const GROUPS: [Group, string][] = [

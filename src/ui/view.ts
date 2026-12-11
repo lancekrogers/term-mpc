@@ -6,10 +6,12 @@ import { link, rt } from "./ctx.ts";
 import { faderView } from "./edit.ts";
 import { drawGuidePanel } from "./guide.ts";
 import { drawHelp, legendLine } from "./legend.ts";
+import { drawExplain } from "./explain.ts";
+import { liveSet } from "./live.ts";
 import { armed, tickMods } from "./modifiers.ts";
 import { drawIntro, drawPicker } from "./overlays.ts";
 import { currentScreen } from "./screens/index.ts";
-import { padsPlaySamples, tempoText } from "./screens/seqtools.ts";
+import { BLINK_MS, padsPlaySamples, tempoText } from "./screens/seqtools.ts";
 import { C, PADS, type State, padAt, sixteenOn } from "./state.ts";
 import { padViews } from "./padview.ts";
 import { releaseHeld, setNoteRepeat, syncTransport } from "./transport.ts";
@@ -77,6 +79,8 @@ export function buildChassisModel(state: State): ChassisModel {
     bank: state.bank,
     meters: { ...state.meters, showInput: inputShown(state) },
     lit: litControls(state),
+    live: liveSet(state),
+    power: !link.fallback && !state.audioError,
     shift,
     encoder: screen.encoder?.label ?? (screen.push ? `⏎ ${screen.push.label}` : "—"),
     transport: transportText(state),
@@ -91,10 +95,32 @@ export function buildChassisModel(state: State): ChassisModel {
 
 /** The display: the B1-B3 tabs across the top, the current screen under them. */
 function drawDisplay(state: State, frame: Frame, rect: Rect): void {
+  state.displayRect = rect;
   if (rect.rows < 4) return;
-  if (rect.rows < 5) return currentScreen(state).draw(state, frame, rect);
-  drawTabs(state, frame, { ...rect, rows: 1 });
-  currentScreen(state).draw(state, frame, { ...rect, y: rect.y + 1, rows: rect.rows - 1 });
+  if (rect.rows < 5) currentScreen(state).draw(state, frame, rect);
+  else {
+    drawTabs(state, frame, { ...rect, rows: 1 });
+    currentScreen(state).draw(state, frame, { ...rect, y: rect.y + 1, rows: rect.rows - 1 });
+  }
+  if (armed(state, "shift")) {
+    // The hardware's Shift indicator: on while SHIFT is held or armed.
+    const tag = " ⇧ SHIFT ";
+    text(frame, rect.x + rect.columns - tag.length, rect.y, tag, { fg: 231, bg: 160, bold: true });
+  }
+  drawExplain(state, frame, rect);
+}
+
+let blinkTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** The current sequence's pad flashes while stopped: one redraw per phase, only while it shows. */
+function wakeForBlink(state: State): void {
+  if (blinkTimer || state.playing || state.mode !== "seq" || padsPlaySamples(state)) return;
+  const wait = BLINK_MS - (state.clock() % BLINK_MS) + 5;
+  blinkTimer = setTimeout(() => {
+    blinkTimer = null;
+    rt.appRef?.redraw();
+  }, wait);
+  blinkTimer.unref?.();
 }
 
 export function view(state: State, frame: Frame): void {
@@ -118,6 +144,7 @@ export function view(state: State, frame: Frame): void {
   if (takeActive(state)) frame.animate();
   for (let i = 0; i < PADS; i++) state.flash[i]?.update(frame);
 
+  wakeForBlink(state);
   const drawn = drawChassis(frame, rect, buildChassisModel(state));
   if (drawn) {
     state.hits = drawn.controls;

@@ -1,5 +1,6 @@
 // Every named action a control can run.
 import { toggleGuide } from "./guide.ts";
+import { toggleExplain } from "./explain.ts";
 import { type Division } from "../model.ts";
 import { link, rt } from "./ctx.ts";
 import type { ActionName } from "./bindings.ts";
@@ -166,6 +167,8 @@ export const ACTIONS: Record<ActionName, ActionFn> = {
   },
   inputTest: testInput,
   inputPick: (state) => openPicker(state, "choose"),
+  explain: (state) => toggleExplain(state),
+  arrows: routed,
 };
 
 /** -/+ : the NOTE REPEAT division window, the screen's own use, or the last knob turned. */

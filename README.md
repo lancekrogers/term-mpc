@@ -241,8 +241,8 @@ checks this table against it):
 | SAMPLE SEL | `;` | SAVE SAMPLE | `:` |
 | TAP TEMPO | `t` | METRO | `T` |
 | SHIFT (sticky: tap, then the control) | `tab` `shift+tab` | | |
-| − | `-` `↓` | UNDO | `_` `ctrl+z` |
-| + | `=` `↑` | REDO | `+` `ctrl+y` |
+| − | `-` | UNDO | `_` `ctrl+z` |
+| + | `=` | REDO | `+` `ctrl+y` |
 | B1 · B2 · B3 | `7` · `8` · `9` | | `&` · `*` · `(` |
 | K1 (turn up / down) | `y` / `h` | | `Y` / `H` |
 | K2 (turn up / down) | `u` / `j` | | `U` / `J` |
@@ -269,6 +269,8 @@ And the app's own keys:
 | Control | Key | Does |
 | --- | --- | --- |
 | HELP | `?` | every key, page by page |
+| EXPLAIN | `\` `ctrl+/` | explain mode: the next control says what it does on this screen instead of doing it; `\` again or `esc` leaves |
+| ↑/↓ | `↑` `↓` | up and down a list or menu (the highlight moves the way the arrow points); on a value, raise or lower it like + and − |
 | GUIDE | `ctrl+g` | show or hide the first-song guide |
 | BACK | `esc` | close / disarm / back to SAMPLE |
 | SAVE | `ctrl+s` | save the project now (it also auto-saves) |
