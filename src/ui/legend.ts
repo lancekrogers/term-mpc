@@ -99,6 +99,8 @@ function footer(): string[] {
   return [
     "SHIFT, ERASE: tap once to arm, the next control uses it (or hold, where the terminal reports key release).",
     "MUTE, NOTE REPEAT: tap to toggle.  PAD BANK, SAMPLE, SEQ, TAP TEMPO: hold, then the pad/encoder.",
+    "Dark buttons do nothing on this screen. \\ (explain): the next control says what it does instead of doing it.",
+    "Red names: tab, then the control (or its shifted key).  ↑/↓ move up and down lists; on a value they raise/lower it.",
     "Mouse: click higher on a pad = harder; drag on a pad = pressure; drag knobs/fader; wheel turns them.",
     `samples: ${where(SAMPLE_DIR)}/  new recordings: ${where(RECORD_DIR)}/  project: ${where(overrideFile() ?? join(LAYOUT.projectsDir, currentName()))}`,
     `audio: ${engineLine()}`,

@@ -27,8 +27,8 @@ smoke cols="100" rows="40":
 pty:
     {{env}} python3 scripts/lifecycle-pty.py
 
-# Unit, smoke at both layouts, pty
-all: unit (smoke "100" "40") (smoke "80" "24") pty
+# Unit, smoke at three sizes, pty
+all: unit (smoke "100" "40") (smoke "123" "36") (smoke "80" "24") pty
 
 # Record from the BlackHole 16ch loopback, silently: capture layer, then the app in a pty (skips without BlackHole)
 input:

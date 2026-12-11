@@ -12,7 +12,7 @@ How term-mpc measures up to the MPC Sample User Guide v1.3.0. Each behaviour in 
 
 **Where the evidence runs**
 - Tests run with `npm test`.
-- The smoke runs at 100x40, where it draws the hardware chassis, and at 80x24, where it draws the compact console.
+- The smoke runs at 100x40 and 123x36, where it draws the hardware chassis (at most 122x46, centred in a bigger terminal), and at 80x24, where it draws the compact console.
 - `src/ui/worker-ui.test.ts` drives the interface through the worker engine host, which the app uses, with the null sink.
 
 Every row was checked against the guide text and the code. The cited test names and smoke flags were matched by script against the test files and the smoke output.
@@ -21,15 +21,15 @@ Every row was checked against the guide text and the code. The cited test names 
 
 | Status | Acceptance rows | Features chapter rows |
 | --- | --- | --- |
-| done | 200 | 22 |
-| approximated | 33 | 9 |
+| done | 200 | 24 |
+| approximated | 33 | 8 |
 | not possible in a terminal | 0 | 6 |
-| missing | 0 | 1 |
+| missing | 0 | 0 |
 | **total** | **233** | **38** |
 
 A Features row is counted by its first status. A row such as ERASE (done) with COPY (approximated) also appears among the acceptance rows, where each part has its own status.
 
-7 acceptance rows also carry an *unverified* note: P23, P28, P29, P33, P47, S25, S36. The missing Features item is listed under "Open".
+7 acceptance rows also carry an *unverified* note: P23, P28, P29, P33, P47, S25, S36. No Features item is missing.
 
 ## Features chapter, control by control (guide pp.15-23)
 
@@ -86,15 +86,13 @@ Every numbered control and every SHIFT function printed on the panel, with the r
 | PAD 14 | | | TIME CORRECT | **done** S44-S51 |
 | PAD 15 | | | WARP | **done** P45 |
 | PAD 16 | | | PROJECT | **done** J2-J8; the microSD access it mentions is **not possible in a terminal** |
-| — | Button lights | bright = active, dim = available, off = unavailable | SHIFT lights its functions red | **approximated**: active buttons are drawn inverse and SHIFT lights its labels red. There is no "off" state (next row) |
-| — | Unavailable buttons dark (p.23) | a button with no function in this mode is off | — | **missing**: see Open |
-| — | Shift icon (p.17) | shows that a page has SHIFT parameters | — | **approximated**: ⇧ at the end of the K1-K3 row on the Sample and Sequence pages when the page has SHIFT parameters; other screens show none |
+| — | Button lights | bright = active, dim = available, off = unavailable | SHIFT lights its functions red | **done**: buttons are filled caps in the panel's colours, bright when in effect, normal when available, dark when they do nothing here; SHIFT lights the red names and dims the pad names. `src/ui/live.test.ts` "a control the table calls dead changes nothing; a live one never says it does nothing" |
+| — | Unavailable buttons dark (p.23) | a button with no function in this mode is off | — | **done**: one table of live controls (`src/ui/live.ts`) dims the panel, refuses the press, writes the bottom line and explain mode. CHOP, LOOP and 16 LEVELS are dark on the sequence screens and the menus. `src/ui/live.test.ts` "CHOP, LOOP and 16 LEVELS are dark in Sequence Mode and lit in Sample Mode"; "the legend lists only live controls, and every live knob and B button is in it" |
+| — | Shift icon (p.17) | shows that a page has SHIFT parameters | — | **approximated**: ⇧ at the end of the K1-K3 row on the Sample and Sequence pages when the page has SHIFT parameters (other screens show none), and a ⇧ SHIFT tag on the display while SHIFT is held or armed |
 
 ## Open
 
-- **Unavailable buttons are not dark** (p.23): missing. For example, CHOP and 16 LEVELS in Sequence Mode look the same as when they are available. Pressing them still does nothing harmful: the status line says why.
-
-Both need a per-screen statement of which controls are live. No such table exists yet, so neither is a contained change.
+Nothing in the Features chapter is missing. The approximations are listed in their rows.
 
 ## Needs a listening check
 
@@ -235,7 +233,7 @@ Row IDs: P = pads and Sample Mode, C = Chop, R = Sample Record, S = Sequence Mod
 | R6 | Input meters replace the output meters | p.17 | **approximated**: the chassis draws one IN meter in place of L/R; the compact console has no level meters | `src/ui/controls.test.ts` "the input meter replaces the output meters in Sample Record and Input Config only" |
 | R7 | Tap a pad to record | p.38 | **done** | `src/engine/record.test.ts` "threshold auto-start begins on the first sample above the threshold"; `src/ui/worker-ui.test.ts` "worker: a Sample Record take from synthetic input lands on its pad as a 24-bit WAV"; smoke `recordTake` |
 | R8 | Tap the pad again stops; stays in Sample Record | p.38 | **done** | `src/engine/record.test.ts` "threshold at -96 dB records from the tap, silence included"; `src/ui/worker-ui.test.ts` "worker: a Sample Record take from synthetic input lands on its pad as a 24-bit WAV"; smoke `recordTake` |
-| R9 | STOP stops; stays in Sample Record | p.38 | **done** | smoke `recordTake` |
+| R9 | STOP stops; stays in Sample Record | p.38 | **done** | smoke `recordTake`; `src/engine/record.test.ts` "a take stopped before any audio arrives reports that nothing was recorded" |
 | R10 | SAMPLE RECORD stops; lands in Sample Mode with the take selected | p.38 | **done** | smoke `recordTake` |
 | R11 | Tapping other pads while recording chops | p.38 | **done** | `src/engine/record.test.ts` "tapping other pads while recording drops chop points"; `src/ui/worker-ui.test.ts` "worker: a Sample Record take from synthetic input lands on its pad as a 24-bit WAV"; smoke `recordTake` |
 | R12 | Seq length + playing: starts at the end of the current loop | p.37 | **done** | `src/engine/record.test.ts` "Seq length while playing starts at the end of the loop (…)"; `src/engine/record.test.ts` "Seq wait falls back to the threshold when the transport stops" |
@@ -329,7 +327,7 @@ Row IDs: P = pads and Sample Mode, C = Chop, R = Sample Record, S = Sequence Mod
 | G7 | PLAY plays the song from the top | p.44 | **done** | `src/engine/seq.test.ts` "song plays its sequences in order; once stops at the end" |
 | G8 | SHIFT+PLAY from the highlight | p.44 | **done** | smoke `songScreens` |
 | G9 | B1 opens export | p.45 | **done** | smoke `songScreens` |
-| G10 | B1 then B2: audio mixdown, a named WAV in `recordings/` | p.45 | **done** | `src/engine/render.test.ts` "song export writes a named 24-bit WAV and never replaces an existing file"; smoke `songScreens` |
+| G10 | B1 then B2: audio mixdown, a named WAV in `recordings/` | p.45 | **done** | `src/engine/render.test.ts` "song export writes a named 24-bit WAV and never replaces an existing file"; `src/engine/render.test.ts` "the master limiter keeps a loud mixdown from clipping and leaves material under 0 dBFS untouched"; smoke `songScreens` |
 | G11 | B1 then B3: a new sequence in the next free slot | p.45 | **done** | `src/model.test.ts` "songToSequence joins the song into the next free slot, over 128 bars if it must"; smoke `songScreens`; smoke `song` |
 | G12 | Song sequence over 128 bars has a fixed length | p.45 | **done** | `src/model.test.ts` "setBars keeps events past the new end; K1 steps 1, 2, 4 … 128" |
 | G13 | B1 cancels the export | p.45 | **done** | `src/ui/controls.test.ts` "Song: -/+ and the encoder browse the list; B1 in the export menu cancels" |

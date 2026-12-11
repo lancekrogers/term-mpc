@@ -170,21 +170,41 @@ With a large terminal (≥ 88×36), term-mpc draws the **whole MPC Sample panel
 in the hardware's arrangement**:
 
 - across the top: AKAI, the three B1-B3 buttons over the display, MPC SAMPLE;
-  under them MAIN VOLUME with the bank letters (E F G H over A B C D, the
-  current one lit), the display, the L/R meters (IN while sampling) and the
-  speaker grille
+  under them the round MAIN VOLUME knob, the current bank as one large letter
+  with a green LED (lit while the audio output runs), the display, the
+  five-LED L/R meters (IN while sampling) and the speaker grille
 - the left column: MODE (SAMPLE, SEQ, PAD FX, KNOB FX), SHIFT and PAD BANK,
   the fader with its LED, then ERASE and NOTE REPEAT
-- the middle: K1-K3 over the 4×4 pads, each pad's number and SHIFT function
-  printed under it, as on the panel
+- the middle: the round K1-K3 knobs over the 4×4 pads, each pad's number and
+  SHIFT function printed under it, as on the panel
 - the right column: PAD PLAY (CHOP, MUTE, LOOP, 16 LEVELS), SAMPLE SELECT and
-  TAP TEMPO, the encoder with − and + under it, SAMPLE REC and SEQ REC, then
-  STOP and PLAY
+  TAP TEMPO, the encoder wheel with − and + under it, SAMPLE REC and SEQ REC,
+  then STOP and PLAY
 
-Buttons take the hardware's colours: the FX pair orange, PAD PLAY blue, the
-record pair red, PLAY green. Pads glow blue in Sample Mode and green in
-Sequence Mode (a sequence with notes; empty ones stay dim), the selected pad
-outlined white; MUTE lights them red and yellow.
+Buttons are filled caps in the hardware's colours: SAMPLE and SEQ dark grey,
+the FX pair orange, PAD PLAY blue, SHIFT darker, the rest grey, with a red bar
+on the record pair, white on STOP and green on PLAY. Pads are grey, outlined
+blue in Sample Mode and green in Sequence Mode (a sequence with notes), the
+selected pad outlined yellow; MUTE lights them red and yellow.
+
+**The panel shows what does something right now.** A button is bright while
+it is in effect, normal when pressing it does something on this screen, and
+dark when it does nothing here (CHOP, LOOP and 16 LEVELS in Sequence Mode, for
+example). Pressing a dark control does nothing but say so. Knobs, B1-B3, the
+encoder and the fader go dark the same way. One table (`src/ui/live.ts`)
+decides all of it, so the lights, the bottom line and explain mode always
+agree.
+
+**Explain mode** (`\`, or `ctrl+/` where the terminal sends it): press any
+control (a key, a click or the wheel) and the display says what it does on
+this screen, its SHIFT function and its key, in plain words, instead of doing
+it. Sampler words (chop, resample, 16 levels, note repeat, quantize, swing,
+pad bank, sequence vs song, Pad FX vs Knob FX, takeover) get a one-line
+definition. `\` again or `esc` leaves.
+
+**SHIFT**: tap `tab`, then a control, for its red function (the shifted key,
+`Z`, `!` and so on, does both at once). While SHIFT is on, a ⇧ SHIFT tag
+shows on the display, the red names light up and the pad names dim.
 
 The display shows what the hardware's does. A row of B1-B3 tabs runs across
 the top, the one in effect highlighted. **Sample Mode** has the pad and sample
@@ -193,27 +213,34 @@ waveform between two rulers with its start, end and loop markers, and the
 three knob parameters along the bottom, the selected one bracketed.
 **Sequence Mode** has the tempo, SEQ/GBL and Rec Quant tabs, `Seq A01`, the
 time signature, metronome setting and count-in icon, the playhead as
-`001 . 01 . 000` (bar, beat, tick), and the length, Q and RT Swing along the
-bottom. B1 opens the BPM window with the tempo in large digits.
+`001 . 01 . 000` (bar, beat, tick), a lane per pad with notes, and the length,
+Q and RT Swing along the bottom. The current sequence's pad flashes while
+stopped. B1 opens the BPM window with the tempo in large digits.
 
 What a terminal needs and the panel lacks: the transport (playhead, sequence,
-tempo) sits under MAIN VOLUME, each control shows its key, and in Sequence
-Mode a tall enough display adds a lane per pad under the playhead.
+tempo) sits under MAIN VOLUME, and each control shows its key.
 
-It **scales with the window**: a taller terminal gets a bigger display and
-taller pads instead of empty space. Smaller terminals get a compact console:
-the same display, a pad grid and the same keys, without the panel.
+The panel has a **natural size** (up to 122×46). A bigger terminal shows it at
+that size, centred, rather than stretching the display or spreading the
+columns apart. Smaller terminals get a compact console: the same display, a
+pad grid and the same keys, without the panel.
 
-**Every control is clickable, and the sliders are draggable**: press and drag
-K1-K3, MAIN VOLUME and the fader. Each button shows its key and, in red, its
-SHIFT function. Colour follows **your terminal's palette** (ANSI colours,
-default background) apart from the hardware's orange and blue, and a fill is
-used only for a hit or an active control, so nothing glares. Small tags on a
-pad mark Mute (M), Loop (L), Reverse (R) and Note On (H).
+**Every control is clickable, and the knobs and fader are draggable** (drag
+sideways on a knob). Colour follows **your terminal's palette** for text and
+the default background. Small tags on a pad mark Mute (M), Loop (L), Reverse
+(R) and Note On (H).
 
-The bottom line always shows what K1-K3, B1-B3, the encoder and -/+ do on the
-current screen; `?` lists every key, page by page. The first-song guide
-(`ctrl+g`) takes the meters' and speaker's place while it is open.
+The bottom line lists what is live on the current screen with its keys, from
+the same table as the lights; `?` lists every key, page by page. The
+first-song guide (`ctrl+g`) takes the meters' and speaker's place while it is
+open.
+
+**Arrows**: `↑`/`↓` move up and down any list or menu (the sample browser,
+the Project menu and its lists, FX SELECT, the Song list, the Fader menu,
+Input Config and MIDI Config rows). On a value they raise and lower it, as +
+and − do. The encoder (`←`/`→`) turns as the hardware's does: right
+(clockwise) is the next item, further down a list. The wheel over the display
+scrolls a list the same way.
 
 ## Keys
 
