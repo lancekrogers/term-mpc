@@ -18,11 +18,15 @@ sequencer itself, so a hit costs no process start.
 the two modes, SAMPLE for your sounds and SEQ for patterns. Then it walks a
 song step by step: load a kit, record a pattern, record a sample onto a pad,
 record a second pattern, chain them in Song, export a WAV and save.
-In the app, `ctrl+g` shows the same steps beside the pads and ticks them off as
-you go.
+In the app, the same steps show beside the pads and tick off as you go; it is
+the first lesson in the `ctrl+g` menu.
 
-**Then the [lessons](docs/lessons/README.md)**, each a few minutes long, each
-also in the app under `ctrl+g`, which ticks every step off as you do it:
+**Then the [lessons](docs/lessons/README.md)**, each a few minutes long and
+each in the app under `ctrl+g`. A lesson shows one step at a time, what to do
+and why, with the exact keys, and moves on when the app shows you did it;
+`ctrl+n` skips a step, `ctrl+b` goes back one. Finished lessons keep their tick.
+A lesson starts in a new project and keeps the one you had open (unsaved work
+is saved first as `Unsaved work`):
 1. [First song](docs/lessons/01-first-song.md)
 2. [Finger drumming](docs/lessons/02-drums.md): metronome, count-in, overdub,
    undo, erase, quantize, swing
@@ -228,8 +232,8 @@ used only for a hit or an active control, so nothing glares. Small tags on a
 pad mark Mute (M), Loop (L), Reverse (R) and Note On (H).
 
 The bottom line always shows what K1-K3, B1-B3, the encoder and -/+ do on the
-current screen; `?` lists every key, page by page. The first-song guide
-(`ctrl+g`) takes the meters' and speaker's place while it is open.
+current screen; `?` lists every key, page by page. A lesson (`ctrl+g`) takes
+the meters' and speaker's place while it is open.
 
 ## Keys
 
@@ -792,6 +796,7 @@ terminal, so these are unverified until someone listens. Exact steps are in
 | `scripts/lifecycle-pty.py` | The pty lifecycle test |
 | `demos/` | The demo tapes and their launchers (`bin/`), the recording and checking scripts, and the videos and GIFs |
 | `docs/first-song.md` | The first-song tutorial and recipes for a loop, a chop, sampling and resampling |
+| `docs/lessons/` | The lessons, written from the same steps the app shows (`npm run docs:lessons` rewrites them; a test fails when they differ) |
 
 ## Reference Documents
 

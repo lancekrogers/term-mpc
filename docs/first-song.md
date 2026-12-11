@@ -1,9 +1,12 @@
 # Your first song
 
 This page explains how term-mpc thinks first, then walks a first song from an
-empty project. Press `ctrl+g` in the app to see the same steps beside the pads.
+empty project. In the app it is lesson 1 of the [lessons](lessons/README.md):
+an empty project opens it beside the pads, and `ctrl+g` opens the lesson menu.
 The guide shows which mode each step happens in and ticks the step off when
-the project changes. It never takes a key from the device.
+the project changes. It takes no key from the device: only `ctrl+g` (the
+menu), `ctrl+n` (skip a step) and `ctrl+b` (back a step), which nothing else
+uses.
 
 ![A first song from an empty project, following the in-app guide](../demos/first-song.gif)
 
