@@ -33,7 +33,7 @@ if [ "$mode" = "--link" ]; then
 else
   app="$prefix/share/term-mpc"
   mkdir -p "$app"
-  set -- "$root/src" "$root/native" "$root/samples" "$root/content" \
+  set -- "$root/src" "$root/native" "$root/samples" "$root/content" "$root/docs" "$root/assets" \
     "$root/package.json" "$root/package-lock.json" "$root/README.md" "$root/PARITY.md"
   if command -v rsync >/dev/null; then
     rsync -a --delete --exclude node_modules "$@" "$app/"

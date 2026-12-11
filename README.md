@@ -25,7 +25,6 @@
 
 <img src="demos/term-mpc.gif" alt="term-mpc playing the Starter Beat, sweeping a Knob FX filter">
 
-<!-- demo-video: paste the GitHub-hosted video URL on the next line -->
 <a href="demos/term-mpc.mp4">Demo with sound (mp4)</a>
 
 </div>
