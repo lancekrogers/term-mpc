@@ -12,6 +12,7 @@
   <a href="src"><img src="https://img.shields.io/badge/TypeScript-no%20build%20step-3178C6?logo=typescript&amp;logoColor=white" alt="TypeScript, no build step"></a>
   <a href="#install"><img src="https://img.shields.io/badge/platform-macOS%20%7C%20Linux-555" alt="Platform: macOS and Linux"></a>
   <a href="PARITY.md"><img src="https://img.shields.io/badge/guide%20parity-row%20by%20row-2ea44f" alt="Guide parity, row by row"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-blue" alt="License: GPL-3.0"></a>
   <a href="https://github.com/Obedience-Corp/festival"><img src="https://img.shields.io/badge/built%20with-Festival-7c3aed.svg" alt="Built with Festival"></a>
 </p>
 
@@ -148,3 +149,13 @@ then walks the whole thing. All lessons: [docs/lessons](docs/lessons/README.md).
 - [Development](docs/development.md): run `just test all` before a commit
   (no audio device, scratch folders only). `just test input` records through
   a BlackHole loopback without a sound; `just demo record` re-records the demo.
+
+## License
+
+Copyright (C) 2026 lancekrogers. term-mpc is free software under the [GNU General Public
+License, version 3](LICENSE): use it, change it and share it, and if you distribute your
+version, share its source under the same license. It comes with no warranty.
+
+The sounds in `samples/` are the exception. They were synthesized for this project and are dedicated to the
+public domain under [CC0 1.0](LICENSES/CC0-1.0.txt), so use them in any music. What you make
+with term-mpc is yours.
